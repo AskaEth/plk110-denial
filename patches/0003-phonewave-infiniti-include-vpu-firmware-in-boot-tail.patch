@@ -1,0 +1,25 @@
+From eb8a16e45bdb31b9ed2b04bc607d8cf63891a3ee Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Thu, 24 Dec 2026 15:34:11 +0800
+Subject: [PATCH] infiniti: include VPU firmware in boot tail
+
+---
+ devices/infiniti/boot/build-boot.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/devices/infiniti/boot/build-boot.sh b/devices/infiniti/boot/build-boot.sh
+index 6b9e99d..4af17f7 100755
+--- a/devices/infiniti/boot/build-boot.sh
++++ b/devices/infiniti/boot/build-boot.sh
+@@ -38,7 +38,7 @@ cp -a $HERE/tail/. $T/device/
+ # partition (tail/stock-firmware.conf).
+ (cd $V/firmware/tail && sha256sum -c --quiet SHA256SUMS)
+ mkdir -p $T/device/firmware
+-(cd $V/firmware/tail && find qcom/gen80200_* qcom/kaanapali/OnePlus/Infiniti ath12k qca -type f -print0 | cpio -0 -pdm --quiet $T/device/firmware)
++(cd $V/firmware/tail && find qcom/gen80200_* qcom/kaanapali/OnePlus/Infiniti qcom/kaanapali/oneplus/infiniti-vendor ath12k qca -type f -print0 | cpio -0 -pdm --quiet $T/device/firmware)
+ ${HERE:h:h:h}/image/boot-tail $OUT $T/device $T/tail.erofs
+ 
+ mkdir -p $V/boot
+-- 
+2.34.1
+

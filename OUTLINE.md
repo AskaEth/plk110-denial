@@ -4,7 +4,7 @@
 
 最后调研日期：2026-12-24
 
-全硬件/全模块适配流程与进度见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)。
+全硬件/全模块适配流程与进度见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)；原厂设备树/固件差异见 [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md)。
 
 ---
 
