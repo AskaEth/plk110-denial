@@ -47,7 +47,7 @@
 ### 1.3 安全原则（必须遵守）
 
 - 保留原厂 ABL / bootloader / 分区表，**绝不刷写** `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth` 等底层分区
-- 只操作当前 slot 的 `boot` / `init_boot`；保留另一个 slot 的 Android 作为退路
+- 只操作当前 slot 的 `boot` / `init_boot`；另一槽保留原 Android 引导链（`userdata` 可能被清空，且 TrustZone 变化可能影响其加密数据）
 - 每次写分区前：记录分区名、镜像路径、slot、原因、恢复方法
 - 操作前先做好 `boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b` 的完整备份并校验 SHA-256
 - 首次测试尽量先用 RAM 启动（`fastboot boot`）验证内核，再考虑写入分区
@@ -59,9 +59,9 @@
 - 已确认：OnePlus 15 各版本机型（CPH2745 / CPH2747 / CPH2749 / PLK110 等）**硬件相同，仅型号代号/区域版本不同**；上游 `devices/infiniti` 的 DT、面板、触摸、摄像头、传感器、充电等硬件配置可直接复用
 - 上游 `devices/infiniti` 与 Phonewave 的默认目标是 `CPH2747`，测试基线固件为 `CPH2747_16.0.3.503(EX01)`
 - 需要核对/适配的非硬件差异：
-  - **项目号**：测试设备 PLK110 的 bootloader 传入 `oplusboot.prjname=24831`，上游 DT 的 `fdt-handoff` 只接受 `24863`；不补充会导致内置 DT 不生效。补丁见 `patches/`
-  - **面板**：测试设备原厂面板字符串为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`），上游面板驱动只匹配 `oneplus,infiniti-aa601`（`AA601 P-7-A0020`）且不校验面板 ID；需要真机验证显示，可能需补 AD296 支持
-  - **stock boot 模板**：`phonewave` 脚本校验 CPH2747 模板 SHA-256；PLK110 应使用本机原厂 `boot.img` 作为模板并重新验证 AVB/header
+  - **项目号**：PLK110 的 bootloader 传入 `oplusboot.prjname=24831`，上游 DT 的 `fdt-handoff` 只接受 `24863`；不补充会导致内置 DT 不生效。补丁见 `patches/`
+  - **面板**：PLK110 原厂面板字符串为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`），上游面板驱动只匹配 `oneplus,infiniti-aa601`（`AA601 P-7-A0020`）且不校验面板 ID；需要真机验证显示，可能需补 AD296 支持
+  - **stock boot 模板**：`phonewave` 脚本校验 CPH2747 模板 SHA-256；PLK110 应使用对应区域型号的原厂 `boot.img` 作为模板并重新验证 AVB/header
   - **固件版本**：`stock-firmware.conf` 对应 `Kaanapali.LA.1.0.r1-00850-STD.PROD-1`；实测设备 `modem` 分区固件哈希与上游 CPH2747 基线不同，建议生成 PLK110 自己的 `stock-firmware.sha256`。`image/stock-firmware` 对哈希不匹配只打印警告并继续，但 `required` 文件必须存在
   - 区域相关的 modem/运营商配置（双卡、频段、eSIM）属于软件/固件层，按实际固件与原厂配置验证
 
@@ -105,7 +105,7 @@
 - [ ] 确认设备型号、当前 slot、bootloader 解锁状态
 - [ ] 完整备份 boot chain 分区（`boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`）并校验 SHA-256
 - [ ] 备份/导出 `modem`、`bluetooth` 分区固件及 `super` 内 `vendor/odm` 相关固件（只读）
-- [ ] 记录当前 crDroid 版本、内核版本、原厂固件/基带版本
+- [ ] 记录当前 Android/固件版本、内核版本、基带版本
 - [ ] 检查是否存在 `denial` 分区；确认用 `userdata` 的后果并备份 Android 数据
 - [ ] 确认 fastboot 可用与恢复方式（`fastboot oem restore boot`、另一 slot 是否可启动 Android）
 
@@ -131,7 +131,7 @@
 
 ### 阶段 3：准备私有 Vault 与设备 `boot.img`
 
-- [ ] 从本机获取 stock `boot.img` 模板（硬件相同，但模板必须匹配本机 stock 版本；不直接套用 CPH2747 模板校验）
+- [ ] 从目标设备获取 stock `boot.img` 模板（硬件相同，但模板必须匹配目标设备/槽位的 stock 版本；不直接套用 CPH2747 模板校验）
 - [ ] 从 `modem` 分区提取 ADSP/CDSP/modem/IPA 固件，从 `bluetooth` 分区提取蓝牙固件，准备 GPU/zap/WCN7860 固件
 - [ ] 生成 `SHA256SUMS`，按 `phonewave/devices/infiniti/boot/` 的布局放入 vault
 - [ ] 修改/适配 `build-boot.sh`、`stock-firmware.conf`、`stock-firmware.sha256` 中的 stock 模板哈希、固件版本与设备标识（仅区域/固件层适配）
@@ -147,9 +147,9 @@
 
 ### 阶段 5：备份后刷入与首次启动
 
-- [ ] 用 `fastboot getvar current-slot` 确认当前 active slot（之前备份文件名显示本机可能是 `_b`；官方 CPH2747 README 示例为 `_a`），只操作 active slot，另一个 slot 保留 Android
+- [ ] 用 `fastboot getvar current-slot` 确认当前 active slot，只操作 active slot，另一个 slot 保留原 Android 引导链
 - [ ] 先用 `fastboot boot` 尝试 RAM 启动内核（若 bootloader 支持）验证基础启动
-- [ ] 正式刷入（把 `<slot>` 替换为确认后的 active slot，例如 `boot_b` / `init_boot_b`，或直接不带后缀让 fastboot 写入 active slot）：
+- [ ] 正式刷入（把 `<slot>` 替换为确认后的 active slot，例如 `boot_<slot>` / `init_boot_<slot>`，或直接不带后缀让 fastboot 写入 active slot）：
   ```sh
   fastboot flash boot boot.img
   fastboot flash init_boot init_boot.img
@@ -189,8 +189,8 @@
 
 ## 5. 主要风险与待确认项
 
-- **stock 模板不匹配**：上游脚本硬编码 CPH2747 的 stock `boot.img` SHA；PLK110 硬件虽相同，但仍需使用本机 stock 模板并重新验证 AVB/header。
-- **固件版本不匹配**：`stock-firmware.conf` 对应 `Kaanapali.LA.1.0.r1-00850-STD.PROD-1`，本机 crDroid 基线可能不同，需要确认或准备匹配固件。
+- **stock 模板不匹配**：上游脚本硬编码 CPH2747 的 stock `boot.img` SHA；PLK110 硬件虽相同，但仍需使用目标设备/槽位对应的 stock 模板并重新验证 AVB/header。
+- **固件版本不匹配**：`stock-firmware.conf` 对应 `Kaanapali.LA.1.0.r1-00850-STD.PROD-1`，实际设备固件基线可能不同，需要确认或准备匹配固件。
 - **数据丢失**：没有 `denial` 分区时写入 `userdata` 会清空 Android 数据；即使保留另一 slot，Android 加密数据也可能受 TrustZone 密钥影响。
 - **上游状态**：OnePlus 15 尚未出现在官网“可安装”设备表，可能存在尚未发布的 boot image 或进行中的适配；先使用代码自己构建，失败时保留完整恢复路径。
 - **构建依赖**：需要 Rust >= 1.85、`avbtool`、`unpack_bootimg`、`erofs-utils` 等工具。
@@ -202,8 +202,8 @@
 
 ### 6.1 设备与分区检查（只读）
 
-- 测试设备：OnePlus 15 `PLK110`（Android 17 基线）
-- active slot：`_b`；A/B 槽位均有完整 boot chain 分区
+- 设备系列：OnePlus 15 `PLK110`
+- 分区：A/B 双槽均有完整 boot chain 分区，当前活动槽以 `fastboot getvar current-slot` 为准
 - 没有 `denial` 分区 → 官方安装器将根文件系统写入 `userdata`（会清空 Android 数据）
 - stock 设备树根节点：
   - model：`Qualcomm Technologies, Inc. Canoe MTP,infiniti`
@@ -212,14 +212,14 @@
 - stock bootargs 面板：`msm_drm.dsi_display0=qcom,mdss_dsi_panel_AD296_P_3_A0020_dsc_cmd:PanelID-0x00670400:...`、`touch_panel0=0:synaptics-s3910:boe`
 - 原厂 boot 镜像：AVB `SHA256_RSA4096`，header v4，kernel-only，无 ramdisk；`vendor_boot` 含约 6.3 MB DTB；`dtbo` 为原厂签名
 - `modem` 分区每槽 350 MB、`bluetooth` 分区每槽 12 MB；`modem` 内含 ADSP/CDSP/modem/IPA 固件，`bluetooth` 内含蓝牙 patch/NVM
-- 已对 boot chain（boot/init_boot/vendor_boot/dtbo）、modem/bluetooth、persist、modemst 等分区做过完整备份并校验；备份属于私有材料，不公开
+- 刷机前应完整备份 boot chain（boot/init_boot/vendor_boot/dtbo）、modem/bluetooth、persist、modemst 等分区并校验；备份属于私有材料，不公开
 
 ### 6.2 已知差异与验证结论
 
-- 测试设备的 `modem` 固件哈希与上游 CPH2747 `stock-firmware.sha256` 全部不同；`stock-firmware` 对哈希不匹配只警告，只要 `required` 文件存在即可继续
+- PLK110 的 `modem` 固件哈希与上游 CPH2747 `stock-firmware.sha256` 不同；`stock-firmware` 对哈希不匹配只警告，只要 `required` 文件存在即可继续
 - 面板驱动没有读取/校验面板 ID，只按 `oneplus,infiniti-aa601` 匹配；`AD296_P_3_A0020` 是否与 `AA601_P-7-A0020` 共用 DDIC/初始化序列需要真机验证
 - `fdt-handoff` 要求 bootloader bootargs 命中 `stock-bootargs` 之一；已将 `oplusboot.prjname=24831` 加入 `patches/` 中的补丁，并在 DTB 中验证包含 `24831` 与 `24863`
-- 已用 `devices/boot/android-gki` 对本机 stock boot 模板生成新 boot 镜像，保留 header/AVB 属性并生成 `Algorithm: NONE` hash footer；`avbtool verify_image` 与 `unpack_bootimg` 静态验证通过
+- 已用 `devices/boot/android-gki` 对 PLK110 stock boot 模板生成新 boot 镜像，保留 header/AVB 属性并生成 `Algorithm: NONE` hash footer；`avbtool verify_image` 与 `unpack_bootimg` 静态验证通过
 
 ### 6.3 构建记录与环境注意事项
 
@@ -229,6 +229,6 @@
   - 不 strip 模块会导致 tail 超出 boot 分区，需要 `INSTALL_MOD_STRIP=1`；strip 后模块约 19 MB、`tail.erofs` 约 22 MiB
   - `phonewave` 的私有 `linux-perpetua-build` 工具不可公开获得，本地可用 `devices/config` + `make` 构建 `Image modules`，再用 `image/boot-tail` 和 `devices/boot/android-gki` 打包
 - Denial 官方通用镜像 `denial-mobile-2026.12.20.zip`（SHA-256 `5c6fee7189dc1f8c2fb385076c4c1c7839cdae2698aeaa251054efd169bcba18`）已校验；其中 `userdata.img` 约 4.88 GB（解压后）、`init_boot.img` 8 MB（header v4、无 kernel、ramdisk 约 3.46 MB）、`flash.sh`
-- 当前未执行刷机；`flash.sh` 会把根文件写入 `userdata`（无 `denial` 分区），会清空 Android 数据，刷写前需要先备份用户数据并明确确认
+- `flash.sh` 在没有 `denial` 分区的设备上会把根文件写入 `userdata`，会清空 Android 数据，刷写前需要先备份用户数据并明确确认
 
 所有原厂 `boot.img`、固件、分区备份、设备序列号和令牌均属于私有材料，不进入本仓库。

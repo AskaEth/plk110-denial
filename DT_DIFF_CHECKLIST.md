@@ -18,7 +18,7 @@
 | 根 compatible | `qcom,canoe-mtp qcom,canoe qcom,canoep-mtp qcom,canoep qcom,mtp` | DT 中 `stock-compatible = "qcom,canoe"` | ✅ 静态匹配 |
 | bootargs 项目号 | `oplusboot.prjname=24831` | 原来仅有 `24863` | ✅ 补丁 `0001` 已加入 `24831`；待真机确认 handoff |
 | 根分区 / slot | 无 `denial` 分区；A/B 槽位 | 官方安装器写入 `userdata` 或 `denial` | ⚠️ 刷机会清空 Android 数据 |
-| boot 模板 | PLK110 原厂 `boot_b` 签名级 boot，header v4、kernel-only、无 ramdisk | `devices/boot/android-gki` 使用本机 stock 模板 | ✅ 已生成并静态验证 |
+| boot 模板 | PLK110 原厂 `boot` 签名级 boot，header v4、kernel-only、无 ramdisk | `devices/boot/android-gki` 使用 PLK110 stock 模板 | ✅ 已生成并静态验证 |
 | AVB | 原厂 `SHA256_RSA4096` footer | 重新打包后保留 header/salt/props，生成 `Algorithm: NONE` hash footer | ✅ 静态验证通过 |
 
 ## 3. 面板：AD296 P-3-A0020 vs AA601 P-7-A0020

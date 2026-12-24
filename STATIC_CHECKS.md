@@ -32,7 +32,7 @@
 ## 2. 编译与 boot 镜像静态验证
 
 - `make -j8 ARCH=arm64 LLVM=1 O=../build-infiniti Image modules`：**exit 0**，无 warning/error。
-- 使用本机原厂 boot 模板重新打包 `boot.img`：96 MiB，`avbtool verify_image` 通过（NONE hash footer）。
+- 使用 PLK110 原厂 boot 模板重新打包 `boot.img`：96 MiB，`avbtool verify_image` 通过（NONE hash footer）。
 - 设备树内置到 Image；解包验证内核镜像与分区大小一致。
 - `devices/check` 的 `no added board checks / no textual includes / no module params / Image carries this device tree` 均通过。
 
@@ -56,6 +56,6 @@
 ## 4. 其他静态发现
 
 - WSL 私有补丁目录曾同时存在两个命名不同的 0001 补丁（内容相同）；已删除重复项，公开仓库只保留标准命名版本。
-- `phonewave` 本地副本有环境适配改动 `image/boot-tail`（去掉 `mkfs.erofs -b4096`，兼容 Ubuntu 22.04 自带 erofs-utils 1.4）；该改动属于本机构建环境适配，未混入 `0003` 的 VPU 路径补丁。
+- `phonewave` 本地副本有环境适配改动 `image/boot-tail`（去掉 `mkfs.erofs -b4096`，兼容 Ubuntu 22.04 自带 erofs-utils 1.4）；该改动属于本地构建环境适配，未混入 `0003` 的 VPU 路径补丁。
 - 原厂 `dtbo` 与上游设备树的差异见 [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md)。
 - 静态检查只能证明构建、DT 绑定和代码风格；所有硬件 probe 和功能仍需真机验证（见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)）。

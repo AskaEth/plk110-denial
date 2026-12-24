@@ -16,20 +16,20 @@
 - 上游 `linux-perpetua` 已包含 `devices/infiniti` 和
   `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`。
 - 内核版本：`7.3.10+`（clang 19.0.1，Rust 1.99.1）。
-- 本地 `boot.img`：96 MiB，AVB hash footer 验证通过，基于 PLK110 原厂 `boot_b` 模板构建，附带 22 MiB 的模块/固件 tail。
+- 本地 `boot.img`：96 MiB，AVB hash footer 验证通过，基于 PLK110 原厂 `boot` 模板构建，附带 22 MiB 的模块/固件 tail。
 
 ## PLK110 调研发现
 
 - 一加 15 各区域版本的硬件相同，仅型号/代号与固件基线不同。
 - PLK110 的 bootloader 传入 `oplusboot.prjname=24831`，而上游 DT 的 `fdt-handoff` 节点只接受 `24863`。如果不加入 `24831`，内核不会切换到内置设备树。对应补丁见 `patches/`。
-- 本机原厂面板字符串为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`）。上游 Perpetua 只匹配 `oneplus,infiniti-aa601`（`AA601 P-7-A0020`），且不校验面板 ID。首次真机启动需要重点验证显示；可能需要补充 AD296 面板支持。
-- 本机 `modem` 分区的固件与上游 CPH2747 基线不同；`stock-firmware` 的哈希不匹配只会打印警告，不会阻止启动，但应使用 PLK110 自己的 `stock-firmware.sha256`。
+- PLK110 原厂面板字符串为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`）。上游 Perpetua 只匹配 `oneplus,infiniti-aa601`（`AA601 P-7-A0020`），且不校验面板 ID。首次真机启动需要重点验证显示；可能需要补充 AD296 面板支持。
+- PLK110 的 `modem` 分区固件与上游 CPH2747 基线不同；`stock-firmware` 的哈希不匹配只会打印警告，不会阻止启动，但应使用 PLK110 自己的 `stock-firmware.sha256`。
 - 原厂一加 15 没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`，这会清空 Android 用户数据。
 
 ## 安全事项
 
 - 通过官方安装器刷入 Denial 会替换当前活动槽位的 `boot` 和 `init_boot`，并把根文件系统写入 `userdata` 或 `denial`。
-- 刷机前请备份 boot chain 分区（`boot`、`init_boot`、`vendor_boot`、`dtbo`）和用户数据，保留另一个 A/B 槽位作为恢复路径。
+- 刷机前请备份 boot chain 分区（`boot`、`init_boot`、`vendor_boot`、`dtbo`）和用户数据；另一 A/B 槽位保留原 Android 引导链，但 `userdata` 可能被清空，且 TrustZone 密钥变化可能导致其加密数据无法解锁。
 - 不要刷写 bootloader、分区表、`vbmeta`、`modem`、`bluetooth`、`persist` 或其他固件分区。
 - 原厂 `boot.img`、固件、分区备份、设备序列号等私有数据以及令牌必须保存在本仓库之外。
 

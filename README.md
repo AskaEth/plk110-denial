@@ -23,7 +23,7 @@ full per-module checklist and progress.
   `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`.
 - Kernel built: `7.3.10+` (clang 19.0.1, Rust 1.99.1).
 - Local `boot.img`: 96 MiB, AVB hash footer verified, built from the PLK110 stock
-  `boot_b` template with a 22 MiB module/firmware tail.
+  `boot` template with a 22 MiB module/firmware tail.
 
 ## PLK110 findings
 
@@ -32,11 +32,11 @@ full per-module checklist and progress.
 - The PLK110 bootloader passes `oplusboot.prjname=24831`, while upstream only
   accepts `24863` in the DT `fdt-handoff` node. Without adding `24831`, the
   built-in device tree is not selected. See the patch in `patches/`.
-- The stock panel string on this unit is `AD296_P_3_A0020` (BOE, PanelID
+- The PLK110 stock panel string is `AD296_P_3_A0020` (BOE, PanelID
   `0x00670400`). Upstream only matches `oneplus,infiniti-aa601`
   (`AA601 P-7-A0020`) and does not check a panel ID. Display bring-up must be
   verified on real hardware; AD296 support may be needed.
-- Stock firmware in this unit's `modem` partition differs from the upstream
+- PLK110 `modem` partition firmware differs from the upstream
   CPH2747 baseline; the stock-firmware hash mismatch is a warning only, but a
   PLK110-specific `stock-firmware.sha256` should be used.
 - Stock OnePlus 15 has no `denial` partition, so the official installer writes
@@ -47,7 +47,7 @@ full per-module checklist and progress.
 - Flashing Denial through the official installer replaces the active slot's
   `boot` and `init_boot` and writes the root filesystem to `userdata` or `denial`.
 - Back up boot-chain partitions (`boot`, `init_boot`, `vendor_boot`, `dtbo`) and
-  user data before flashing. Keep the other A/B slot intact as a recovery path.
+  user data before flashing. The other A/B slot keeps its Android boot chain, but `userdata` may be erased and TrustZone changes may make its encrypted data unreadable.
 - Never flash bootloader, GPT, `vbmeta`, `modem`, `bluetooth`, `persist` or other
   firmware partitions.
 - Stock `boot.img`, firmware, partition backups, device-specific serial data and

@@ -8,7 +8,7 @@
 
 只读检查了原厂 `dtbo` 反编译得到的两个面板节点：
 
-- `qcom,mdss_dsi_panel_AD296_P_3_A0020_dsc_cmd`（本机面板，BOE）
+- `qcom,mdss_dsi_panel_AD296_P_3_A0020_dsc_cmd`（PLK110 面板，BOE）
 - `qcom,mdss_dsi_panel_AA601_P_7_A0020_dsc_cmd`（上游兼容面板）
 
 从 `timing@sdc_fhd_120` 节点提取了 AD296 专属的 AOD / low-power / 动态浮帧 / HBM / gamma 命令序列，以及对应的面板能力属性。补丁只修改 `drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c`，不修改共享内核源码树，也不包含固件、设备数据或本地环境路径。

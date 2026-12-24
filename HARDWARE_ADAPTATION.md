@@ -32,7 +32,7 @@
 | --- | --- | --- |
 | 只读调研与恢复准备 | ✅ | 已确认 PLK110 分区、slot、设备树和关键差异；备份 boot chain / modem / bluetooth / persist / modemst 等并校验 |
 | 内核与设备树构建 | ✅ | Linux Perpetua `7.3.10` 构建成功；`prjname=24831`、AD296 面板补丁 `0002`/`0004` 与 dt-binding 补丁 `0005` 已提交到本地 `plk110` 分支；`devices/check`（含 dt-schema）通过 |
-| boot.img 打包与静态校验 | 🟡 | 使用本机原厂 boot 模板生成 `boot.img`，AVB/解包校验通过；尚未真机启动 |
+| boot.img 打包与静态校验 | 🟡 | 使用 PLK110 原厂 boot 模板生成 `boot.img`，AVB/解包校验通过；尚未真机启动 |
 | Denial 通用镜像 | ✅ | `denial-mobile-2026.12.20.zip` 校验并解压，含 `userdata.img`、`init_boot.img`、`flash.sh` |
 | AD296 面板核心初始化 | 🟡 | 已从原厂 `dtbo` 提取初始化序列并接入驱动，编译通过；尚未真机验证显示 |
 | AD296 AOD / low-power / HBM / gamma / dynamic-float | 🟡 | 补丁 `0004` 已接入 AD296 的 lp1/nolp、aod high/low、ulp、HBM、gamma 占位与 dynamic-float 序列并编译通过；尚未真机验证 |
@@ -54,7 +54,7 @@
 | --- | --- | --- | --- |
 | 原厂 ABL / A/B 槽位 | 🟡 | 只在活动槽写 `boot`/`init_boot`；保留另一槽 Android | `fastboot getvar current-slot`、两槽重启测试 |
 | FDT handoff（内置 DT） | 🟡 | PLK110 bootargs 为 `oplusboot.prjname=24831`，补丁已加入；需确认启动后确实切换内置 DT | `/proc/device-tree/model`、dmesg 中 handoff 记录 |
-| `boot.img` / `init_boot.img` | 🟡 | 用本机 stock boot 模板打包；官方 `init_boot.img` 为通用安装器 | 启动进入安装屏、`fastboot getvar denial-install` |
+| `boot.img` / `init_boot.img` | 🟡 | 用 PLK110 stock boot 模板打包；官方 `init_boot.img` 为通用安装器 | 启动进入安装屏、`fastboot getvar denial-install` |
 | 官方 `init_boot` 安装器 / rescue | 🟡 | 根文件系统会写入 `userdata`（无 `denial` 分区），会清空 Android 数据 | 安装屏、卷键进 rescue、`fastboot oem restore boot` |
 | 启动动画 / 显示交接 | 🟡 | 依赖面板核心初始化成功 | 启动过程无黑屏卡死，Denial 启动后接管显示 |
 | UFS 4.1 / 分区解析 / ext4 | 🟡 | 上游 `devices/infiniti` 已配置；需验证根挂载 | 挂载 `/`、读写与 trim/健康检查 |
@@ -122,7 +122,7 @@
 | Hall / 皮套 / 磁吸检测 | 🟡 | 上游 DT/GPIO 配置 | 开合皮套事件 |
 | 电池电量 / 健康 | 🟡 | `oplus,mms_gauge` / `virtual_gauge` | 电量、温度、充电状态 |
 | 有线充电 / VOOC / 旁路充电 | 🟡 | `oplus,adsp-voocphy`；SuperVOOC 需原厂兼容验证 | 各档位、旁路供电、限充 |
-| 无线充电 NU1669 | 🟡 | 驱动模块在本机构建中启用；需硬件验证 | 无线充电功率与热管理 |
+| 无线充电 NU1669 | 🟡 | 驱动模块在本项目构建中启用；需硬件验证 | 无线充电功率与热管理 |
 | 充电限流 / 温度保护 | 🟡 | `SENSORS_QCOM_SPMI_BCL`、热区配置 | 过温/限流策略 |
 | 机身温度 / 热管理 | 🟡 | 多路热敏 + 加权热传感器 | 压力测试、降频策略 |
 | 振动反馈驱动 | 🟡 | PMIH0108 haptics + `hapticd` | 强度、频率、锁屏反馈 |
@@ -175,7 +175,7 @@
 
 ### 阶段 2：boot 镜像与安装介质
 
-- 使用本机原厂 `boot.img` 作为模板，保持 header/AVB 属性，不放宽分区表。
+- 使用 PLK110 原厂 `boot.img` 作为模板，保持 header/AVB 属性，不放宽分区表。
 - 打包 `tail.erofs`（模块、必要的非私有固件与设备配置）；需要时对模块执行 `INSTALL_MOD_STRIP=1`。
 - 生成并静态校验 `boot.img`：`avbtool verify_image`、`unpack_bootimg`、DTB 检查。
 - 校验 Denial 通用镜像（`userdata.img`、`init_boot.img`、`flash.sh`）。
@@ -218,11 +218,11 @@
 ## 4. 当前关键差异与已知风险（PLK110）
 
 - **项目号差异**：PLK110 bootloader 为 `oplusboot.prjname=24831`，上游 DT 原只接受 `24863`；已在 `patches/` 提供补丁。需真机确认 FDT handoff 确实生效。
-- **面板差异**：本机面板节点为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`），上游原驱动只有 `AA601 P-7-A0020`。已从 `dtbo` 的 `timing@sdc_fhd_120` 提取 `on-command`，加入 AD296 初始化路径并编译通过；尚未真机验证显示。
+- **面板差异**：PLK110 面板节点为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`），上游原驱动只有 `AA601 P-7-A0020`。已从 `dtbo` 的 `timing@sdc_fhd_120` 提取 `on-command`，加入 AD296 初始化路径并编译通过；尚未真机验证显示。
   - 当前 AD296 与 AA601 的 off-command、时序、DSC、PHY timings 和 timing-switch 命令一致；
   - on-command 不同，且 60/90/120/144/165 各 timing 的差异集中在 rate 设置命令块；
   - 补丁 `0004` 已接入 AD296 的 AOD / low-power / HBM / gamma 占位 / dynamic-float 序列；补丁 `0006` 已接入 loading-effect/UIR、ADFR min-fps、per-rate timing-switch 与可选 timing-switch-compensation；**PWM mode2 / big-DC / 真实 gamma 校准数据仍未移植**，其中 gamma 序列在 DTBO 中为全零占位，拿到真实校准数据前不要启用。
-- **固件基线**：测试设备 `modem` 分区固件哈希与上游 CPH2747 基线不同；`stock-firmware` 只警告不阻止，但应生成 PLK110 自己的 `stock-firmware.sha256`。
+- **固件基线**：PLK110 `modem` 分区固件哈希与上游 CPH2747 基线不同；`stock-firmware` 只警告不阻止，但应生成 PLK110 自己的 `stock-firmware.sha256`。
 - **数据丢失风险**：原厂没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`；刷机前必须备份并确认。
 - **安装器兼容性**：当前使用官方通用 `init_boot.img` 与 `userdata.img`；如后续自建 `userdata.img`，需在独立 Linux 环境按 Phonewave 镜像流程构建。
 - **构建环境注意**：`erofs-utils 1.4` 不支持 `-b4096` 时需去掉该参数；模块必须 strip（`INSTALL_MOD_STRIP=1`），否则 tail 超出 boot 分区。
@@ -234,7 +234,7 @@
 
 - 完成设备只读调研、boot chain / 固件 / 持久分区备份并校验。
 - 完成 Perpetua `infiniti` 内核配置、`Image + modules` 编译（版本 `7.3.10`），补丁加入 `oplusboot.prjname=24831`。
-- 使用本机原厂 boot 模板生成 `boot.img`，AVB/解包验证通过；整理私有 tail 固件（GPU、WiFi、蓝牙）。
+- 使用 PLK110 原厂 boot 模板生成 `boot.img`，AVB/解包验证通过；整理私有 tail 固件（GPU、WiFi、蓝牙）。
 - 校验并解压 Denial 官方 `denial-mobile-2026.12.20` 镜像。
 - 补齐 DT 要求的 `qcom/kaanapali/oneplus/infiniti-vendor/vpu40_2v.mbn`（来自原厂 `/vendor/firmware`），更新 tail 并重新生成、静态校验 boot 镜像。
 - 生成原厂 `dtbo` vs 上游设备树的差异清单 `DT_DIFF_CHECKLIST.md`，并补出 Phonewave tail 打包遗漏 VPU 路径的补丁 `0003`。
@@ -245,9 +245,9 @@
 - 重新编译 `Image + modules` 并打包 `boot.img`，`devices/check`（含 dt-schema）与 AVB 静态校验均通过。
 - 构建策略更新：每次构建启动镜像默认生成 **daily（日用）** 与 **debug（调试）** 两版，输出 `boot-daily.img` / `boot-debug.img`；debug 版合并 `scripts/infiniti-debug.config`，额外启用 pstore/ftrace/printk caller/更大 log buffer，以及 `CONFIG_USB_F_ACM_CONSOLE`，通过通用 `init_boot` 创建的 `acm.usb0` 把 Type-C USB 端口作为内核串口控制台输出（`console=ttyGS0`）。补丁 `0007` 已加入；daily 版不自动开启 ACM 控制台。
 - 按需求调整 debug 的 USB 网卡策略：两个版本保留全部模块，驱动配置一致；补丁 `0008` 为 `f_ecm` 增加 `usb_f_ecm.auto_enable` 参数（默认 1），debug 配置启用 `CONFIG_USB_F_ECM_DEFER=y` 使其默认为 0。早期 `init_boot` 创建 `ecm.usb0` 失败被忽略，因此 debug 开机不会自动启用 USB 网卡，只保留 Type-C ACM 串口；root 可写 `/sys/module/usb_f_ecm/parameters/auto_enable` 后再手动启用 ECM。daily 仍沿用通用 `init_boot` 的 ECM USB SSH。刷机教程见 `docs/FLASHING.md`。
-- 从本机 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
+- 从原厂 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
-- 对照 Denial 官方手册 `install-on-a-phone` 校对 `docs/FLASHING.md`，补充官方安装屏命令边界、SSH 公钥/加密/恢复密钥、系统更新与 Packages 内核回滚细节；记录本机 PLK110（CPH2745IN，项目号 24831）与上游 CPH2747 基线的差异：本机当前活动槽 `_b`（其他设备/用户以 `current-slot` 为准；上游基线为 `_a`）、无 `denial` 分区（根写入 `userdata`，清空 Android 数据）、bootloader 原始状态 `verifiedbootstate=orange`（crDroid `getprop` 显示 green/locked 为伪装）、当前槽 `modem_b` 固件哈希与上游 CPH2747 基线不同但已生成本机 `stock-firmware.sha256`、自定义 boot 镜像基于槽 B 的 stock boot 模板。
+- 对照 Denial 官方手册 `install-on-a-phone` 校对 `docs/FLASHING.md`，补充官方安装屏命令边界、SSH 公钥/加密/恢复密钥、系统更新与 Packages 内核回滚细节；通用化槽位、分区、固件校验与自定义镜像更新说明：以 `current-slot` 动态判断槽位、按设备分区表选择 `denial`/`userdata`、保持 bootloader 解锁、启动槽 `modem` 固件校验语义，以及自定义 boot 不在官方签名更新源中。
 - **尚未执行真机刷机与硬件验证。**
 
 ## 6. 进度更新规则
