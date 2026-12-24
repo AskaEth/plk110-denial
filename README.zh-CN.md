@@ -51,6 +51,7 @@
 - `scripts/bringup-check.sh` — 刷机后只读诊断脚本。
 - `scripts/build-boot-local.sh` — 脱敏的本地构建脚本（同时生成 daily/debug 两版启动镜像）。
 - `scripts/infiniti-debug.config` — debug 版内核配置片段（pstore/ftrace + Type-C ACM 串口控制台）。
+- `notes/dp-audio.md` — USB-C DisplayPort 音频适配说明与验证步骤。
 - `notes/ad296-display-features.md` — AD296 显示特性移植说明。
 - `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR、ADFR、timing-switch compensation 说明。
 - `notes/patch-hygiene.md` — checkpatch 与补丁可应用性清理记录。
