@@ -233,6 +233,7 @@
 - 完成 Perpetua `infiniti` 内核配置、`Image + modules` 编译（版本 `7.3.10`），补丁加入 `oplusboot.prjname=24831`。
 - 使用本机原厂 boot 模板生成 `boot.img`，AVB/解包验证通过；整理私有 tail 固件（GPU、WiFi、蓝牙）。
 - 校验并解压 Denial 官方 `denial-mobile-2026.12.20` 镜像。
+- 补齐 DT 要求的 `qcom/kaanapali/oneplus/infiniti-vendor/vpu40_2v.mbn`（来自原厂 `/vendor/firmware`），更新 tail 并重新生成、静态校验 boot 镜像。
 - 从本机 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
 - **尚未执行真机刷机与硬件验证。**
