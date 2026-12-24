@@ -1,0 +1,48 @@
+From d669de20dda064c557129b432f7f23c8d32e3821 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Thu, 24 Dec 2026 19:42:06 +0800
+Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: add ramoops
+ region
+
+Add a ramoops reserved-memory node with the stock dynamic placement and
+region size (0x240000), split into two crash dumps, a console log and
+userspace messages, so the debug kernel can keep logs across a reset.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../dts/qcom/kaanapali-oneplus-infiniti.dts   | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index c06ea8b94..9e96cd10c 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -423,6 +423,25 @@ adsp_rpc_remote_heap_mem: adsp-rpc-remote-heap {
+ 			size = <0x0 0x800000>;
+ 			no-map;
+ 		};
++
++		/*
++		 * Kernel log across a reset, using the stock dynamic placement
++		 * and region size: two 512 KiB crash dumps, a 256 KiB console
++		 * log and 1 MiB of userspace messages. Write-combined
++		 * (mem-type 0) so a hard reset does not lose the log in the
++		 * CPU caches.
++		 */
++		ramoops: ramoops-region {
++			compatible = "ramoops";
++			alloc-ranges = <0x1 0x0 0xfffffffe 0xffffffff>;
++			alignment = <0x0 0x1000>;
++			size = <0x0 0x240000>;
++			record-size = <0x80000>;
++			console-size = <0x40000>;
++			pmsg-size = <0x100000>;
++			mem-type = <0>;
++			no-map;
++		};
+ 	};
+ 
+ 	sound {
+-- 
+2.34.1
+

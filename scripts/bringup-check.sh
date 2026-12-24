@@ -309,6 +309,21 @@ check_kernel() {
     fi
   fi
 
+  if [ -r /sys/module/ramoops/parameters/mem_size ]; then
+    rs=$(read_one /sys/module/ramoops/parameters/mem_size)
+    if is_uint "$rs" && [ "$rs" -gt 0 ]; then
+      pass "ramoops backend registered (mem_size=$rs)"
+    else
+      warn "ramoops backend present but mem_size is not positive"
+    fi
+  else
+    note "ramoops backend not registered (check reserved-memory ramoops node)"
+  fi
+
+  if [ -r /sys/kernel/debug/usb_f_ecm_auto_enable ]; then
+    note "debugfs USB ECM auto-enable=$(read_one /sys/kernel/debug/usb_f_ecm_auto_enable) (0 means deferred at boot)"
+  fi
+
   if [ -d /sys/fs/pstore ]; then
     pf=$(ls -1 /sys/fs/pstore 2>/dev/null || true)
     if [ -n "$pf" ]; then

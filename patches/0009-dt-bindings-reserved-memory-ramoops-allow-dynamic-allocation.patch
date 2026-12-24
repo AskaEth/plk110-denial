@@ -1,0 +1,32 @@
+From 9e477b22ae47c35b51b5fc999430fb9cd37531ef Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Thu, 24 Dec 2026 19:41:56 +0800
+Subject: [PATCH] dt-bindings: reserved-memory: ramoops: allow dynamic
+ allocation
+
+The reserved-memory core supports regions placed with alloc-ranges and
+size instead of a fixed reg, and the RAM oops driver can look up the
+resulting reserved_mem region. Drop the unconditional reg requirement so
+ramoops nodes can use dynamic placement; the parent reserved-memory
+schema still requires either reg or size.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ Documentation/devicetree/bindings/reserved-memory/ramoops.yaml | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/Documentation/devicetree/bindings/reserved-memory/ramoops.yaml b/Documentation/devicetree/bindings/reserved-memory/ramoops.yaml
+index 45cc39ecc..5e690c4ce 100644
+--- a/Documentation/devicetree/bindings/reserved-memory/ramoops.yaml
++++ b/Documentation/devicetree/bindings/reserved-memory/ramoops.yaml
+@@ -112,7 +112,6 @@ unevaluatedProperties: false
+ 
+ required:
+   - compatible
+-  - reg
+ 
+ anyOf:
+   - required: [record-size]
+-- 
+2.34.1
+

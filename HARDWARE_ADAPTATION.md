@@ -59,7 +59,7 @@
 | 启动动画 / 显示交接 | 🟡 | 依赖面板核心初始化成功 | 启动过程无黑屏卡死，Denial 启动后接管显示 |
 | UFS 4.1 / 分区解析 / ext4 | 🟡 | 上游 `devices/infiniti` 已配置；需验证根挂载 | 挂载 `/`、读写与 trim/健康检查 |
 | RTC / 时钟保持 | 🟡 | 依赖 PMK8850 SDAM 偏移；需验证跨重启时间 | 重启前后时间一致性 |
-| watchdog / panic / pstore / 日志 | 🟡 | 配置与启动参数待验证 | panic 恢复、pstore 日志可读 |
+| watchdog / panic / pstore / 日志 | 🟡 | ramoops 动态保留内存节点与 debugfs/日志配置已就绪；待真机验证 | panic 恢复、pstore 日志可读 |
 | zram / swap / 内存 | 🟡 | Phonewave 提供 zram-swap 服务 | `zramctl`、内存压力测试 |
 | Denial 更新与回滚 | 🟡 | 依赖 `phonewave-boot` 的 trial 与保留镜像 | 更新失败自动回滚、`restore boot` |
 
@@ -244,11 +244,12 @@
 - 第二轮并行完成并集成：`0006` AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation、per-rate timing-switch），集成时修复编译问题（`adfr_reg` 改用 `mipi_dsi_dcs_write_var_seq_multi`）后编译通过；`0001`/`0002`/`0003`/`0005` 补丁完成 commit description/Signed-off-by 与超长行清理，checkpatch 全部 0 errors / 0 warnings；`notes/patch-hygiene.md`、`notes/ad296-remaining-display.md` 已入库。
 - 重新编译 `Image + modules` 并打包 `boot.img`，`devices/check`（含 dt-schema）与 AVB 静态校验均通过。
 - 构建策略更新：每次构建启动镜像默认生成 **daily（日用）** 与 **debug（调试）** 两版，输出 `boot-daily.img` / `boot-debug.img`；debug 版合并 `scripts/infiniti-debug.config`，额外启用 pstore/ftrace/printk caller/更大 log buffer，以及 `CONFIG_USB_F_ACM_CONSOLE`，通过通用 `init_boot` 创建的 `acm.usb0` 把 Type-C USB 端口作为内核串口控制台输出（`console=ttyGS0`）。补丁 `0007` 已加入；daily 版不自动开启 ACM 控制台。
-- 按需求调整 debug 的 USB 网卡策略：两个版本保留全部模块，驱动配置一致；补丁 `0008` 为 `f_ecm` 增加 `usb_f_ecm.auto_enable` 参数（默认 1），debug 配置启用 `CONFIG_USB_F_ECM_DEFER=y` 使其默认为 0。早期 `init_boot` 创建 `ecm.usb0` 失败被忽略，因此 debug 开机不会自动启用 USB 网卡，只保留 Type-C ACM 串口；root 可写 `/sys/module/usb_f_ecm/parameters/auto_enable` 后再手动启用 ECM。daily 仍沿用通用 `init_boot` 的 ECM USB SSH。刷机教程见 `docs/FLASHING.md`。
+- 按需求调整 debug 的 USB 网卡策略：两个版本保留全部模块，驱动配置一致；补丁 `0008` 为 `f_ecm` 增加 debugfs 开关 `usb_f_ecm_auto_enable`（默认 1），debug 配置启用 `CONFIG_USB_F_ECM_DEFER=y` 使其默认为 0。早期 `init_boot` 创建 `ecm.usb0` 失败被忽略，因此 debug 开机不会自动启用 USB 网卡，只保留 Type-C ACM 串口；root 可写 debugfs 中的 `/sys/kernel/debug/usb_f_ecm_auto_enable` 后再手动启用 ECM。daily 仍沿用通用 `init_boot` 的 ECM USB SSH。刷机教程见 `docs/FLASHING.md`。
 - 从原厂 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
 - 对照 Denial 官方手册 `install-on-a-phone` 校对 `docs/FLASHING.md`，补充官方安装屏命令边界、SSH 公钥/加密/恢复密钥、系统更新与 Packages 内核回滚细节；通用化槽位、分区、固件校验与自定义镜像更新说明：以 `current-slot` 动态判断槽位、按设备分区表选择 `denial`/`userdata`、保持 bootloader 解锁、启动槽 `modem` 固件校验语义，以及自定义 boot 不在官方签名更新源中。
-- **尚未执行真机刷机与硬件验证。**
+- 离线收尾：补丁 `0009`（dt-bindings 允许 ramoops 动态保留内存）、`0010`（pstore/ram 支持动态 reserved-memory 区域）、`0011`（infiniti 增加 stock 布局的 ramoops 节点：2×512 KiB crash dump、256 KiB console、1 MiB pmsg）；补丁 `0008` 改用 debugfs 开关 `usb_f_ecm_auto_enable`，不再使用 module_param。`devices/check`（含 dt-schema 与 hygiene）通过；daily/debug 两版镜像重编并通过 AVB/解包静态校验，模块清单一致（各 969 个模块）；`bringup-check.sh` 与 `FIRST_BOOT_CHECKLIST.md` 增加 ramoops / ECM 开关检查。
+- **尚未执行真机刷机与硬件验证；AD296 PWM mode2/big-DC 与真实 gamma 校准数据仍需原厂数据/状态机，暂无法离线补齐。**
 
 ## 6. 进度更新规则
 

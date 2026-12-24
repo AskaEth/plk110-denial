@@ -135,9 +135,11 @@
 - 命令：
   - `dmesg | grep -iE -e 'Unknown symbol' -e 'disagrees about version of symbol' -e 'module verification failed'`
   - `cat /proc/sys/kernel/tainted`
+  - `cat /sys/module/ramoops/parameters/mem_size`（ramoops 后端是否注册）
   - `ls -l /sys/fs/pstore`
-- 预期证据：无模块符号/版本错误；`tainted=0`；`pstore` 为空。
-- 通过：三项均符合预期。
+  - 仅 debug 版：`cat /sys/kernel/debug/usb_f_ecm_auto_enable`（预期 `0`，表示 ECM 开机未自动启用）
+- 预期证据：无模块符号/版本错误；`tainted=0`；ramoops `mem_size` 大于 0（补丁 `0011` 的保留内存节点生效）；`pstore` 为空；debug 版 ECM auto-enable 为 0。
+- 通过：以上均符合预期。
 - 失败 / 告警：模块符号/版本错误 → `FAIL`；`tainted` 非 0 或 `pstore` 非空 → `WARN`，说明存在过异常或/warning；若同时有 Oops/panic 记录则升级为 `FAIL` 并保留日志。
 
 ## 4. DRM / 面板 / 背光 / GPU

@@ -41,11 +41,12 @@ kernel configuration. It enables:
 - `CONFIG_PRINTK_CALLER`, `CONFIG_DYNAMIC_DEBUG`, `CONFIG_MAGIC_SYSRQ`
 - `CONFIG_U_SERIAL_CONSOLE` and `CONFIG_USB_F_ACM_CONSOLE`
 - keeps the full set of modules built in (no driver is removed) and enables
-  `CONFIG_USB_F_ECM_DEFER=y`, which defaults the `usb_f_ecm.auto_enable`
-  parameter to 0; early `init_boot` therefore fails to allocate `ecm.usb0`
+  `CONFIG_USB_F_ECM_DEFER=y`, which defaults the `usb_f_ecm_auto_enable`
+  debugfs switch to 0; early `init_boot` therefore fails to allocate `ecm.usb0`
   harmlessly and binds ACM only — no automatic USB NIC at boot. Root can
   enable ECM later with
-  `echo 1 > /sys/module/usb_f_ecm/parameters/auto_enable` (USB SSH at
+  `echo 1 > /sys/kernel/debug/usb_f_ecm_auto_enable` (mount debugfs if
+  needed; USB SSH at
   `10.77.71.2` is unavailable in debug by default)
 
 The bootargs include `console=ttyGS0` and patch `0007` registers the first ACM
@@ -68,9 +69,10 @@ primarily streams kernel console output. The daily variant leaves
 `CONFIG_USB_F_ACM_CONSOLE` disabled and does not enable the ACM console
 automatically.
 
-Persistent `ramoops` memory still requires a `ramoops` node in the device tree
-(see `DT_DIFF_CHECKLIST.md`); the debug configuration enables pstore support
-but does not by itself reserve a ramoops region.
+The `kaanapali-oneplus-infiniti` device tree includes a dynamically allocated
+`ramoops` reserved-memory node (patch `0011`), with crash dump, console and
+pmsg zones sized from the stock region; persistent logs still need hardware
+verification.
 
 ## 2. Prerequisites
 

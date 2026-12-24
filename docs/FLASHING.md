@@ -41,7 +41,7 @@ Denial 的通用 `init_boot` 每次启动都会尝试创建 USB gadget 组合：
 ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的驱动模块完整一致，区别只在启动时是否自动启用：
 
 - **daily**：保留 `init_boot` 的 ECM 网卡，系统/救援模式通过它提供 `10.77.71.2` USB SSH 网络。
-- **debug**：ECM 驱动仍完整编译在内核中（未移除任何模块），但启用了延迟分配（`CONFIG_USB_F_ECM_DEFER=y`）：在 root 写入 `1` 到 `/sys/module/usb_f_ecm/parameters/auto_enable` 之前，创建 `ecm.usb0` 会失败并被 `init_boot` 忽略，因此 **开机不会自动出现 USB 网卡**，只绑定 ACM 串口。需要时可在 Denial 系统中执行 `echo 1 > /sys/module/usb_f_ecm/parameters/auto_enable` 后手动通过 configfs 创建 ECM 功能。debug 版的 USB SSH 网络默认不可用，排障请走 Type-C 串口（rescue 仍提供 `ttyGS0` shell）和 fastboot。
+- **debug**：ECM 驱动仍完整编译在内核中（未移除任何模块），但启用了延迟分配（`CONFIG_USB_F_ECM_DEFER=y`）：在 root 通过 debugfs 写入 `1`（`echo 1 > /sys/kernel/debug/usb_f_ecm_auto_enable`，必要时先挂载 debugfs）之前，创建 `ecm.usb0` 会失败并被 `init_boot` 忽略，因此 **开机不会自动出现 USB 网卡**，只绑定 ACM 串口。需要时可在 Denial 系统中挂载 debugfs 并执行 `echo 1 > /sys/kernel/debug/usb_f_ecm_auto_enable`，再手动通过 configfs 创建 ECM 功能。debug 版的 USB SSH 网络默认不可用，排障请走 Type-C 串口（rescue 仍提供 `ttyGS0` shell）和 fastboot。
 - debug 内核额外启用 `CONFIG_USB_F_ACM_CONSOLE=y`，ACM gadget 创建后自动把 `ttyGS0` 注册为内核 console；bootargs 中包含 `console=ttyGS0`。
 
 接上电脑后，daily 会同时看到一个 USB 串口（`/dev/ttyACM*` / COM 口）和一个 USB 网卡接口；debug 开机只会看到 USB 串口。
@@ -189,7 +189,7 @@ Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次
 
 4. 你会看到内核启动/运行时日志。debug 内核保留 ECM 驱动但默认延迟分配，主机上不会自动出现 USB 网卡接口，只出现 USB 串口。
 5. 如果启动进入 rescue（例如没有系统/要求救援），`init_boot` 会在 `ttyGS0` 上提供交互 shell，可以通过同一个串口设备操作。debug 下 rescue 的 `10.77.71.2` USB SSH 网络不可用，请使用串口 shell 或 fastboot。
-6. 日志输出从 `init_boot` 成功创建 ACM gadget 后开始；CPU 第一条指令之前的日志保存在内核 ring buffer / pstore 中，之后可通过 `dmesg` 或持久化 pstore 读取（pstore 的 ramoops 专用内存区域仍需设备树节点支持）。
+6. 日志输出从 `init_boot` 成功创建 ACM gadget 后开始；CPU 第一条指令之前的日志保存在内核 ring buffer / pstore 中，之后可通过 `dmesg` 或持久化 pstore 读取（ramoops 保留内存节点已通过补丁加入，持久化效果仍需真机验证）。
 
 ## 6. 更新、切换版本与回滚
 
@@ -277,7 +277,7 @@ sudo pacman -Syu
 - OnePlus 15 尚未进入 Denial 官方已发布设备表；本项目为本地适配构建，`boot-*.img` 为无签名 AVB hash footer，必须保持 bootloader 解锁。
 - 没有 `denial` 分区时，`userdata` 会被写入 Denial 根文件系统，Android 数据会被清空；另一槽 Android 加密数据也可能受 TrustZone 变化影响。
 - AD296 面板的部分序列（PWM mode2、big-DC、真实 gamma 校准数据）尚未移植；gamma 当前为占位，不建议开启。
-- pstore/ramoops 需要设备树中增加 `ramoops` 保留内存节点后才能跨重启保存日志；当前未加入。
+- pstore/ramoops 已通过补丁 `0009`–`0011` 加入动态保留内存节点（区域布局与 stock 区域一致）；持久日志功能仍需真机验证。
 - Type-C 串口控制台在内核启动早期（`init_boot` 建立 ACM gadget 后）开始输出，不是 CPU 第一条指令；最早日志需 pstore/earlycon。
 - 上游 `stock-firmware.conf` 的 release 名称仍是 CPH2747 基线；不同区域/固件版本需使用匹配的 `stock-firmware.sha256`。固件哈希不匹配只警告继续，缺少 required 文件会停在安装屏并提示刷入 stock firmware；升级 Android/固件前需重新确认兼容性。
 - 自定义 `boot-*.img` 不在 Packages 签名更新源中；自动 trial 回滚只适用于 Packages 写入的内核/`init_boot` 更新。
