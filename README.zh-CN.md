@@ -42,6 +42,7 @@
 
 - [`README.zh-CN.md`](README.zh-CN.md) — 中文说明。
 - [`OUTLINE.md`](OUTLINE.md) — 完整适配大纲、当前进展与构建记录。
+- [`CAPABILITY_GAPS.md`](CAPABILITY_GAPS.md) — 已知能力缺陷、设计限制与未验证项清单。
 - [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — 100% 全硬件/全模块适配流程、状态清单与验证记录。
 - [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md) — 原厂 PLK110 设备树/DTBO 与上游设备树及固件的差异清单。
 - [`STATIC_CHECKS.md`](STATIC_CHECKS.md) — 静态验证记录（dt-schema、checkpatch、构建）。

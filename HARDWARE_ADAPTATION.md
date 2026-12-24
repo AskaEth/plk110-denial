@@ -248,6 +248,7 @@
 - 从原厂 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
 - 对照 Denial 官方手册 `install-on-a-phone` 校对 `docs/FLASHING.md`，补充官方安装屏命令边界、SSH 公钥/加密/恢复密钥、系统更新与 Packages 内核回滚细节；通用化槽位、分区、固件校验与自定义镜像更新说明：以 `current-slot` 动态判断槽位、按设备分区表选择 `denial`/`userdata`、保持 bootloader 解锁、启动槽 `modem` 固件校验语义，以及自定义 boot 不在官方签名更新源中。
+- 新增 [`CAPABILITY_GAPS.md`](CAPABILITY_GAPS.md)：集中记录基带、蓝牙音频、USB-C DP 音视频及其他方面的能力缺陷、设计限制与未验证项。
 - 离线收尾：补丁 `0009`（dt-bindings 允许 ramoops 动态保留内存）、`0010`（pstore/ram 支持动态 reserved-memory 区域）、`0011`（infiniti 增加 stock 布局的 ramoops 节点：2×512 KiB crash dump、256 KiB console、1 MiB pmsg）；补丁 `0008` 改用 debugfs 开关 `usb_f_ecm_auto_enable`，不再使用 module_param；debug 配置不启用该延迟，ACM 串口 console 与 ECM 同时自动启用。`devices/check`（含 dt-schema 与 hygiene）通过；daily/debug 两版镜像重编并通过 AVB/解包静态校验，模块清单一致（各 969 个模块）；`bringup-check.sh` 与 `FIRST_BOOT_CHECKLIST.md` 增加 ramoops / ECM 开关检查。
 - 补充 DisplayPort 音频内核链路：补丁 `0012` 在 `sound` 节点增加 `DisplayPort Playback` DAI link（`mdss_dp0` ↔ `q6apmbedai DISPLAY_PORT_RX_0`），checkpatch 与 `devices/check` 通过，两版镜像重编通过 AVB/解包校验；用户态 AudioReach topology 与 UCM 路由待补。 另已完成用户态调研与 OnePlus-15 topology/UCM 草稿（m4 展开及 `alsatplg` 离线编译通过，尚未接入正式镜像/根文件系统），详见 `notes/dp-audio.md`。
 - **尚未执行真机刷机与硬件验证；AD296 PWM mode2/big-DC 与真实 gamma 校准数据仍需原厂数据/状态机，暂无法离线补齐。**
