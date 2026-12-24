@@ -1,0 +1,27 @@
+From d7d8fe58612b5b95b2abd14cce6c1ec4107bc706 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Thu, 24 Dec 2026 13:43:41 +0800
+Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: Accept PLK110
+ prjname 24831
+
+---
+ arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index 15738ada2..b0ce38421 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -1421,7 +1421,8 @@ chosen {
+ 		fdt-handoff {
+ 			stock-compatible = "qcom,canoe";
+ 			stock-model = "Qualcomm Technologies, Inc. Canoe MTP,infiniti";
+-			stock-bootargs = "oplusboot.prjname=24863";
++			stock-bootargs = "oplusboot.prjname=24831",
++					 "oplusboot.prjname=24863";
+ 			keep-initrd;
+ 		};
+ 
+-- 
+2.34.1
+

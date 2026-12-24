@@ -1,0 +1,63 @@
+# OnePlus 15 (PLK110) Denial Mobile mainline port
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+Working notes, patches and tooling for bringing **Denial Mobile** to the OnePlus 15
+(PLK110, Qualcomm SM8850 / *kaanapali*, device codename *infiniti*), following the
+official `init_boot` installer path:
+
+- kernel: [`denialwm/linux-perpetua`](https://github.com/denialwm/linux-perpetua) (`perpetua/v7.3`)
+- device integration / services: [`denialwm/phonewave`](https://github.com/denialwm/phonewave)
+- compositor / mobile shell: [`denialwm/denial`](https://github.com/denialwm/denial)
+- install guide: <https://manual.denialwm.org/docs/install-on-a-phone/>
+
+## Status
+
+Preliminary adaptation work is complete; a local `boot.img` has been built and
+statically verified, but **has not been flashed yet**.
+
+- Upstream `linux-perpetua` already contains `devices/infiniti` and
+  `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`.
+- Kernel built: `7.3.10+` (clang 19.0.1, Rust 1.99.1).
+- Local `boot.img`: 96 MiB, AVB hash footer verified, built from the PLK110 stock
+  `boot_b` template with a 22 MiB module/firmware tail.
+
+## PLK110 findings
+
+- All OnePlus 15 regional variants share the same hardware; only model/codename
+  and firmware baselines differ.
+- The PLK110 bootloader passes `oplusboot.prjname=24831`, while upstream only
+  accepts `24863` in the DT `fdt-handoff` node. Without adding `24831`, the
+  built-in device tree is not selected. See the patch in `patches/`.
+- The stock panel string on this unit is `AD296_P_3_A0020` (BOE, PanelID
+  `0x00670400`). Upstream only matches `oneplus,infiniti-aa601`
+  (`AA601 P-7-A0020`) and does not check a panel ID. Display bring-up must be
+  verified on real hardware; AD296 support may be needed.
+- Stock firmware in this unit's `modem` partition differs from the upstream
+  CPH2747 baseline; the stock-firmware hash mismatch is a warning only, but a
+  PLK110-specific `stock-firmware.sha256` should be used.
+- Stock OnePlus 15 has no `denial` partition, so the official installer writes
+  the root filesystem to `userdata`, erasing Android user data.
+
+## Safety
+
+- Flashing Denial through the official installer replaces the active slot's
+  `boot` and `init_boot` and writes the root filesystem to `userdata` or `denial`.
+- Back up boot-chain partitions (`boot`, `init_boot`, `vendor_boot`, `dtbo`) and
+  user data before flashing. Keep the other A/B slot intact as a recovery path.
+- Never flash bootloader, GPT, `vbmeta`, `modem`, `bluetooth`, `persist` or other
+  firmware partitions.
+- Stock `boot.img`, firmware, partition backups, device-specific serial data and
+  tokens are private and must stay outside this repository.
+
+## Files
+
+- [`OUTLINE.md`](OUTLINE.md) — full adaptation outline, status and build notes.
+- `patches/` — patches against `linux-perpetua` for PLK110.
+
+## References
+
+- `infiniti-mainline/linux`, `infiniti-mainline/u-boot`, `infiniti-mainline/firmware-oneplus-infiniti`
+- `mzakamin-hub/iceland-mainline` and `iceland-linux` (same SM8850 platform)
+- `map220v/sm8850-mainline`
+- `LineageOS/android_kernel_oneplus_sm8850-devicetrees`
