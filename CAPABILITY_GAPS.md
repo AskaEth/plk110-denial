@@ -9,10 +9,10 @@
 | 能力项 | 类型 | 当前状态 | 原因 / 缺口 | 离线能否补 |
 | --- | --- | --- | --- | --- |
 | 2G / 3G / 4G / 5G 驻网、频段与载波聚合 | 未验证 + 外部依赖 | 🟡 未真机验证 | 取决于 modem 固件、SIM、运营商、区域网络与射频校准；dmail 支持网络类型设置（含 5G SA/NSA 判定），但无法软件保证所有频段/运营商 | 只能补配置/诊断，实际能力必须真机与 SIM/网络验证 |
-| 移动数据（rmnet + IPA） | 集成缺口 + 未验证 | 🟡 待补配置 | 当前 phonewave 的 `devices/infiniti/boot/tail` 没有 `dmail/device.toml`，dmail 不会启动并接管 modem；IPA/DPM/QMAP 参数需与 OnePlus 15 固件对齐 | 可以离线补 `dmail/device.toml`；最终连通性需真机 |
-| 短信 SMS | 集成缺口 + 未验证 | 🟡 待补配置 | dmail 的 WMS 已实现，但依赖 `dmail/device.toml`、SIM 解锁与驻网 | 可离线补配置；需真机收发验证 |
-| 语音通话（CS/VoLTE） | 集成缺口 + 外部依赖 | 🟡 待补配置 | 需要 `dmail/device.toml` 与 `[ims]` 字段；VoLTE 还依赖运营商 PDC/IMS 支持与 modem 固件 | 可离线补配置；VoLTE 注册依赖运营商 |
-| 通话音频（听筒/扬声器/麦克风/免提） | 能力缺口 | ⬜ 当前不可用 | OnePlus 15 音频 topology/UCM 尚未接入，缺少 `Voice Call` UCM verb 与 kernel/ADSP 通话语音路由；`callaudio` 无可切换 profile | 可离线准备 topology/UCM 草稿；实际路由、回声消除和音量需真机调试 |
+| 移动数据（rmnet + IPA） | 未验证 | 🟡 配置已补，待真机 | `dmail/device.toml`（IPA/DPM/QMAP）与 `modem=dmail` 已加入 boot tail；尚未真机验证 IPA/rmnet 通路 | 配置已离线补；最终连通性需真机 |
+| 短信 SMS | 未验证 | 🟡 配置已补，待真机 | dmail 的 WMS 已实现，`dmail/device.toml` 与 `modem=dmail` 已补入 tail；依赖 SIM 解锁与驻网 | 配置已离线补；需真机收发验证 |
+| 语音通话（CS/VoLTE） | 外部依赖 + 音频缺口 | 🟡 基带配置已补，待真机 | `dmail/device.toml` 与 `modem=dmail` 已补；VoLTE 依赖运营商 PDC/IMS 支持、modem 固件与正确的 `[ims]` 字段；通话音频另见下行 | 基带配置可离线补；VoLTE 注册依赖运营商；通话音频需 voice profile/UCM |
+| 通话音频（听筒/扬声器/麦克风/免提） | 能力缺口 | ⬜ 当前不可用 | 缺少 `devices/infiniti/audio/voice.toml`、`OnePlus-15-voice.bin` 与 UCM `Voice Call` verb；`callaudio` 无可切换 profile；voice profile 依赖 stock ACDB 数据 | 可离线准备 topology/UCM 草稿与 voice profile 生成链；实际路由、回声消除和音量需真机调试 |
 | 双卡双待 | 设计限制 | 🟡 仅单卡激活 | dmail 设计为一次启用一张 SIM，可通过设置切换卡槽，不支持同时双卡待机 | 需 dmail/用户态架构开发，非当前配置可补 |
 | eSIM / eUICC | 未实现 | ⬜ 不可用 | 需要 LPA/eUICC 用户态服务与 modem 侧配置，当前未实现/未验证 | 不能仅靠当前离线配置补齐 |
 | GNSS / 定位 | 能力缺陷/阻塞 | ❌ 当前不可用 | 见下方 §3.1：OnePlus 15 上 dmail 的 LOC session 被 modem 以 GeneralError 拒绝 | 需 QMI LOC 适配，离线配置不能解决 |
@@ -46,7 +46,7 @@
 | --- | --- | --- | --- | --- |
 | Wi-Fi（WCN7860 / ath12k） | 未验证 | 🟡 配置就绪 | `ath12k` + `ath12k_wifi7` 模块、`WCN7860/hw2.0` 固件（amss/m3/board/aux/regdb）和 PCIe 节点已打包；上游参考 Wi-Fi 工作，当前构建未真机验证 | 需真机；可先用 `iw`/`nmcli` 验证 |
 | Wi-Fi 7（802.11be / EHT） | 硬件/驱动支持，特性未逐项验证 | 🟡 部分验证参考 | ath12k 支持 802.11be（wifi7 模块），同 WCN7860 参考设备验证过 160 MHz EHT 2x2；320 MHz、MLO、6 GHz 与 AP/路由器/地区 regdb 相关，当前未逐项验证 | 需真机、Wi-Fi 7 路由器与法规配置验证；不能声称所有 Wi-Fi 7 特性“完美” |
-| GNSS / GPS（modem QMI LOC） | 能力缺陷/阻塞 | ❌ 当前不可用（OnePlus 15 已知 session 拒绝） | dmail Location1 已实现，但 `services/modem/dmail/src/location.rs` / `DESIGN.md` 记录：OnePlus 15（SM8850）可注册 privileged client，随后 LOC session 返回 `GeneralError`；上游参考 GNSS 为 partial，等 `linux-perpetua #144` 与 modem 相关 PR | 需要 QMI LOC client/session 协议工作或 modem/用户态适配；仅靠当前离线配置无法解决 |
+| GNSS / GPS（modem QMI LOC） | 能力缺陷/阻塞 | ❌ 当前不可用（OnePlus 15 已知 session 拒绝） | `dmail/device.toml` 已补，但 `services/modem/dmail/src/location.rs` / `DESIGN.md` 记录：OnePlus 15（SM8850）可注册 privileged client，随后 LOC session 返回 `GeneralError`；上游参考 GNSS 为 partial，等 `linux-perpetua #144` 与 modem 相关 PR | 需要 QMI LOC client/session 协议工作或 modem/用户态适配；仅靠当前离线配置无法解决 |
 | GNSS 冷启动辅助（XTRA/粗定位） | 限制 | ⬜ 未验证 | 依赖数据网络下载 XTRA、时间同步与可选 Wi-Fi 定位；无粗定位时冷启动可能需要数分钟 | 需要真机与网络条件验证 |
 
 ## 4. 其他已明确的未完成项（非本轮提问，但同属能力缺陷）

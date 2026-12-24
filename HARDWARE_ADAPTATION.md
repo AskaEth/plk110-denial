@@ -105,8 +105,8 @@
 | IR 红外发射 | 🟡 | `LIRC` + `IR_SPI` + `oplus,kookong_ir_spi` | 发射与接收设备验证 |
 | USB Device / Host / OTG | 🟡 | DWC3 + QMP USB3/DP PHY；需 runtime PM 验证 | ADB/SSH gadget、U 盘、键盘、DP |
 | USB PD / 充电协议 | 🟡 | 依赖 USB-C 与充电驱动 | PD 档位、边充边用 |
-| Modem X85（QRTR/QMI/MBIM） | 🟡 | `modem` 固件由手机自身分区提供；Phonewave `dmail`/ModemManager | 驻网、信号、SIM PIN |
-| 通话 / 短信 / 移动数据 | 🟡 | 依赖基带、音频路由与用户态服务 | 主/被叫、短信、上下行数据 |
+| Modem X85（QRTR/QMI/MBIM） | 🟡 | `modem` 固件由手机自身分区提供；`dmail/device.toml` 与 `modem=dmail` 已加入 boot tail；待真机验证 | 驻网、信号、SIM PIN |
+| 通话 / 短信 / 移动数据 | 🟡 | 基带用户态配置已补入 tail；通话音频仍缺 voice profile 与 `Voice Call` UCM | 主/被叫、短信、上下行数据 |
 | SIM / 双卡 / 区域配置 | ⬜ | 固件与运营商配置需按区域验证 | 双卡切换、各卡数据 |
 | eSIM | ⬜ | eUICC/modem 侧与用户态服务验证 | 配置文件下载与启用 |
 | NFC / 安全元件 / eSE | ⬜ | 视系统服务与固件而定 | 安全支付/读卡场景 |
@@ -251,6 +251,7 @@
 - 新增 [`CAPABILITY_GAPS.md`](CAPABILITY_GAPS.md)：集中记录基带、蓝牙音频、USB-C DP 音视频及其他方面的能力缺陷、设计限制与未验证项。
 - 离线收尾：补丁 `0009`（dt-bindings 允许 ramoops 动态保留内存）、`0010`（pstore/ram 支持动态 reserved-memory 区域）、`0011`（infiniti 增加 stock 布局的 ramoops 节点：2×512 KiB crash dump、256 KiB console、1 MiB pmsg）；补丁 `0008` 改用 debugfs 开关 `usb_f_ecm_auto_enable`，不再使用 module_param；debug 配置不启用该延迟，ACM 串口 console 与 ECM 同时自动启用。`devices/check`（含 dt-schema 与 hygiene）通过；daily/debug 两版镜像重编并通过 AVB/解包静态校验，模块清单一致（各 969 个模块）；`bringup-check.sh` 与 `FIRST_BOOT_CHECKLIST.md` 增加 ramoops / ECM 开关检查。
 - 补充 DisplayPort 音频内核链路：补丁 `0012` 在 `sound` 节点增加 `DisplayPort Playback` DAI link（`mdss_dp0` ↔ `q6apmbedai DISPLAY_PORT_RX_0`），checkpatch 与 `devices/check` 通过，两版镜像重编通过 AVB/解包校验；用户态 AudioReach topology 与 UCM 路由待补。 另已完成用户态调研与 OnePlus-15 topology/UCM 草稿（m4 展开及 `alsatplg` 离线编译通过，尚未接入正式镜像/根文件系统），详见 `notes/dp-audio.md`。
+- 基带离线补全：`phonewave/devices/infiniti/boot/tail/dmail/device.toml` 与 `phone.conf` 的 `modem=dmail` 已加入工作副本，`phonewave-tail` 检查通过；两版 boot 镜像已重新打包并包含该配置；GNSS 的 OnePlus 15 LOC session 拒绝（`GeneralError`）与通话 voice profile/UCM 列为待适配缺陷。
 - **尚未执行真机刷机与硬件验证；AD296 PWM mode2/big-DC 与真实 gamma 校准数据仍需原厂数据/状态机，暂无法离线补齐。**
 
 ## 6. 进度更新规则

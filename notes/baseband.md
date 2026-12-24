@@ -21,26 +21,33 @@
 | modem 固件/remoteproc/IPA/QRTR | 🟡 | 配置与固件准备完成；未真机验证 |
 | SIM / PIN | 🟡 | dmail UIM 支持；需要 `dmail/device.toml` 与真机测试 |
 | 2G / 3G / 4G / 5G 驻网 | 🟡 | dmail 支持网络类型切换与 SA/NSA 判定；实际频段/运营商/固件未验证 |
-| 移动数据 | 🟡 | dmail WDS -> rmnet + IPA；需要设备配置与真机验证 |
-| 短信 SMS | 🟡 | dmail WMS 已实现，参考机验证过；OnePlus 15 待真机 |
-| 语音通话 | 🟡 | dmail Voice；通话音频依赖声卡 `Voice Call` UCM |
+| 移动数据 | 🟡 | dmail WDS -> rmnet + IPA；`dmail/device.toml`（IPA/DPM/QMAP）与 `modem=dmail` 已加入 boot tail；未真机验证 |
+| 短信 SMS | 🟡 | dmail WMS 已实现；设备配置已加入 tail；OnePlus 15 待真机 |
+| 语音通话 | 🟡 | dmail Voice 已实现；通话音频仍缺 voice profile 与 `Voice Call` UCM |
 | VoLTE / IMS | 🟡 | dmail 内置 IMS/VoLTE；需要 `[ims]` 设备配置与运营商 profile |
-| 通话音路由（听筒/免提/麦克风） | 🟡/⬜ | 依赖 OnePlus 15 音频 topology/UCM 的 `Voice Call` verb |
+| 通话音路由（听筒/免提/麦克风） | ⬜ | 缺 OnePlus 15 voice profile（`voice.toml`/`OnePlus-15-voice.bin`）与 UCM `Voice Call` verb |
 | 双卡 | 🟡 | dmail 一次只启用一张 SIM，可切换卡槽；非双卡双待 |
 | eSIM | ⬜ | 未实现/未验证 |
 
-## 3. 可离线补的项
+## 3. 离线已补 / 可补的项
 
-- `phonewave/devices/infiniti/boot/tail/dmail/device.toml`：dmail 设备配置（IPA/DPM/QMAP/MTU 与 `[ims]` 字段）。
-- 检查/补齐 `dmail`、`linux-msm`（rmtfs/tqftpserv）、`modem-setup` 相关安装与单位配置。
-- 内核/DTS 基带节点审查（对比同 SoC 的 NX809J / OnePlus Pad4）。
-- OnePlus 15 音频 topology/UCM 与 `Voice Call` verb（与 DP 音频共用基础音频适配）。
+已补（待真机验证）：
+
+- `phonewave/devices/infiniti/boot/tail/dmail/device.toml`：Kaanapali IPA/DPM/QMAP/MTU 配置 + `[ims]` 字段（按目标机 stock 的 `ro.product.*`、`ro.build.id`、Android release/SDK 可在 `/etc/dmail/device.toml` 覆盖）。
+- `phonewave/devices/infiniti/boot/tail/phone.conf`：增加 `modem=dmail`，确保 tail 生成 `dmail.service`。
+- 验证：`phonewave-tail: all checks pass`；两版 boot tail 已重新打包并包含该配置。
+
+可继续离线补：
+
+- 内核/DTS 基带节点审查（对比同 SoC 的 NX809J / OnePlus Pad4），若发现缺失可补 DTS/配置。
+- 音频 topology/UCM 基础与 `Voice Call` verb（与 DP 音频共用音频适配；仍缺 `devices/infiniti/audio/voice.toml`、`OnePlus-15-voice.bin` 与 `VoiceCall.conf`）。
 
 ## 4. 无法离线完成、必须真机/外部条件的项
 
 - 实际射频驻网、2G/3G/4G/5G 频段与载波聚合：取决于天线、modem 固件、SIM、运营商与地区网络。
-- VoLTE/IMS 注册与 PDC 载波配置：取决于运营商是否下发/支持以及 modem 固件行为。
-- 通话双向音频质量、回声消除、听筒/扬声器/麦克风实际路由：需要声卡拓扑/UCM 真机调试。
+- VoLTE/IMS 注册与 PDC 载波配置：取决于运营商是否下发/支持以及 modem 固件行为；`[ims]` 字段需与目标机 stock 属性一致。
+- 通话双向音频：除基础 topology/UCM 外，还需要 OnePlus 15 stock ACDB/voice profile、`Voice Call` policy PCM/听筒/扬声器/麦克风路由与回声消除调参。
+- GNSS/GPS：dmail 的 Location1 在 OnePlus 15 上存在 modem 以 `GeneralError` 拒绝 LOC session 的已知阻塞，需要 QMI/modem 侧适配或上游 PR。
 - eSIM/eUICC：需要 eUICC 与用户态 LPA 服务。
 - 双卡双待：dmail 设计为单卡激活。
 - 基带固件兼容性与 modem crash/重启恢复：需要真机日志。
