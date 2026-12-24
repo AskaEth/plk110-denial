@@ -53,6 +53,7 @@
 | 0009 ramoops 动态分配绑定 | **0 errors, 0 warnings** | 允许 `reg` 或 `size`/`alloc-ranges` 动态保留内存 |
 | 0010 pstore/ram 动态区域支持 | **0 errors, 0 warnings** | 无 `reg` 时通过 `of_reserved_mem_lookup()` 取区域 |
 | 0011 infiniti ramoops 节点 | **0 errors, 0 warnings** | 2×512 KiB crash dump、256 KiB console、1 MiB pmsg |
+| 0012 DisplayPort 音频 DAI link | **0 errors, 0 warnings** | 新增 `mdss_dp0` ↔ `DISPLAY_PORT_RX_0` link；用户态 topology/UCM 待补 |
 
 应用性校验与折行等价性核对详见 `notes/patch-hygiene.md`；当前所有公开补丁 checkpatch 均无 error/warning。
 
