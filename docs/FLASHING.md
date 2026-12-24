@@ -191,9 +191,63 @@ Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次
 5. 如果启动进入 rescue（例如没有系统/要求救援），`init_boot` 会在 `ttyGS0` 上提供交互 shell，可以通过同一个串口设备操作。debug 下 rescue 的 `10.77.71.2` USB SSH 网络不可用，请使用串口 shell 或 fastboot。
 6. 日志输出从 `init_boot` 成功创建 ACM gadget 后开始；CPU 第一条指令之前的日志保存在内核 ring buffer / pstore 中，之后可通过 `dmesg` 或持久化 pstore 读取（ramoops 保留内存节点已通过补丁加入，持久化效果仍需真机验证）。
 
-## 6. 更新、切换版本与回滚
+## 6. 开机失败时的日志获取与导出
 
-### 6.1 系统更新
+刷机后如果无法正常启动，按失败发生阶段选择日志通道。建议上电前就接好 USB-C 数据线，并在主机端持续保存串口输出（例如 `picocom -b 115200 -g /tmp/ttyACM0.log /dev/ttyACM0` 或 `screen -L /dev/ttyACM0 115200`）。
+
+### 6.1 内核已启动并进入 `init_boot` / rescue
+
+适用现象：能看到安装屏/rescue 画面、`fastboot getvar denial-install` 返回 `yes`，或系统服务启动失败但内核未 panic。
+
+- `init_boot` 创建的 `acm.usb0` 会注册 `ttyGS0` 内核 console；`boot-debug.img` 的日志可直接在主机串口看到。
+- rescue 屏会在 `ttyGS0` 上提供交互 shell，并自动挂载 pstore。可在 rescue shell 中执行：
+
+  ```sh
+  ls -l /sys/fs/pstore
+  cat /sys/fs/pstore/console-ramoops-0
+  cat /sys/fs/pstore/dmesg-ramoops-0
+  cat /sys/fs/pstore/pmsg-ramoops-0
+  ```
+
+- 导出方式：主机端保存的串口日志文件；或在系统可启动后执行 `sudo cp -a /sys/fs/pstore /var/tmp/pstore-$(date +%Y%m%d-%H%M)`，再通过 SSH/scp 或串口导出。
+- daily 版 rescue 默认启用 ECM 网卡，可通过 `10.77.71.2` SSH；debug 版默认不启用 ECM，使用 Type-C 串口 shell。若安装屏阶段已写入 SSH 公钥，可在 rescue 中使用。
+
+### 6.2 内核 oops / panic（ramoops 后端已注册）
+
+适用现象：串口出现 Oops/BUG/panic、设备黑屏/无响应，无法进入系统。
+
+- 项目已启用 pstore/ramoops，并在设备树中加入动态保留内存节点：2×512 KiB crash dump（`dmesg-ramoops-0/1`）、256 KiB console（`console-ramoops-0`）、1 MiB pmsg（`pmsg-ramoops-0`）。
+- 当前 bootargs 含 `panic=0`，panic 时不会自动重启，串口可以继续看到 panic 输出；记录现场后手动强制重启（按键组合/重新上电）。
+- 下次启动后读取并保存：
+
+  ```sh
+  cat /sys/module/ramoops/parameters/mem_size   # > 0 表示 ramoops 后端已注册
+  ls -l /sys/fs/pstore
+  sudo cp -a /sys/fs/pstore /var/tmp/pstore-$(date +%Y%m%d-%H%M)
+  ```
+
+  若系统无法进入但 rescue shell 可用，可直接在 rescue 中 `cat` `/sys/fs/pstore/*` 通过串口获取。
+- ramoops 只能跨热重启/短复位保留；完全断电时间过长可能丢失。当前动态分配与持久化效果仍需真机验证；若 `mem_size` 不存在或为 0，说明 ramoops 未注册，早期日志无法恢复。
+
+### 6.3 极早期失败（内核未到 ramoops probe，或 `init_boot` 未运行）
+
+适用现象：刷机后完全黑屏/无串口输出，且 `fastboot getvar denial-install` 不可用，只能进入 bootloader 的 fastboot。
+
+- 可能原因：FDT handoff 失败、极早期 panic、boot 镜像损坏等发生在 `init_boot` 与 ramoops probe 之前；设备内没有可用的日志通道。
+- 处置：
+  1. 用 bootloader fastboot 重新刷入已验证可用的 `boot-daily.img` 或 `boot-debug.img` 到当前活动槽恢复启动；不要写其他分区或切换槽位。
+  2. 再次尝试时优先使用 `boot-debug.img`，上电前接好 Type-C 串口并让主机持续记录串口日志，配合调试配置的更大 log buffer 与 pstore 尽量覆盖早期阶段。
+  3. 若需要定位极早期问题，只能调整内核配置/调试选项重新构建后复现；这类失败无法从设备存储中导出日志。
+
+### 6.4 日志导出注意事项
+
+- 不要反复盲目重启：先保存串口输出与 pstore 内容。
+- pstore 文件正常读取不会删除记录；`rm` 会触发后端擦除，导出前不要删除 pstore 文件。
+- 提交日志前删除序列号、MAC、IMEI/IMSI/ICCID、运营商账号等私有信息。
+
+## 7. 更新、切换版本与回滚
+
+### 7.1 系统更新
 
 Denial 已安装系统的系统更新走 Arch 方式：
 
@@ -203,16 +257,16 @@ sudo pacman -Syu
 
 它更新 Denial、应用、Droidloom 和设备服务；**不会更新内核和 `init_boot`**。内核和安装器的更新需要单独处理。
 
-### 6.2 官方 Packages 内核更新与自动回滚
+### 7.2 官方 Packages 内核更新与自动回滚
 
 官方安装的系统通过 Packages 的 “Updates” 更新内核/启动镜像：
 
 - Packages 会对照 Denial 签名列表校验更新，并在写入前保留当前镜像；
 - 新镜像启动后需要 Denial 运行满一分钟才算通过；连续三次启动失败会自动写回保留镜像并在 Packages 中提示；
 - Packages 中 “Go back” 也可以手动切回保留镜像；
-- 这套机制只适用于通过 Packages 写入的官方版本。**本项目自定义的 `boot-daily.img` / `boot-debug.img` 不经过 Packages 签名仓库**，切换/更新需手动刷入（见 §6.3）。
+- 这套机制只适用于通过 Packages 写入的官方版本。**本项目自定义的 `boot-daily.img` / `boot-debug.img` 不经过 Packages 签名仓库**，切换/更新需手动刷入（见 §7.3）。
 
-### 6.3 手动切换/更新自定义 `boot` 镜像
+### 7.3 手动切换/更新自定义 `boot` 镜像
 
 官方推荐在已有系统时从**安装屏 fastboot** 更新内核（比 bootloader fastboot 更安全，且总是只写启动槽）：
 
@@ -227,7 +281,7 @@ sudo pacman -Syu
 
    安装屏 fastboot 只写手机启动的这个槽（手机当前活动槽），并拒绝写另一槽；`init_boot.img` 和 `userdata` 不需要重新刷。如果安装屏无法进入，可从 bootloader fastboot 写入当前槽的 `boot`（`fastboot flash boot boot-*.img`）。
 
-### 6.4 启动失败/恢复
+### 7.4 启动失败/恢复
 
 - 如果 `phonewave-boot` 在更新时保留过镜像（安装屏会显示相应提示），启动时按住音量键进入安装屏后，可在 **5 秒内连按两次音量上键**恢复保留的内核（`boot`），**连按两次音量下键**恢复保留的 `init_boot`，随后自动重启。
 - 也可在安装屏通过 USB 执行：
@@ -247,13 +301,13 @@ sudo pacman -Syu
 
 - 如果 bootloader fastboot 也不可用，需要厂商/EDL 恢复方式。
 
-### 6.5 恢复 Android 或重装
+### 7.5 恢复 Android 或重装
 
-- **切回日用版/调试版**：按 §6.3 只刷另一个 `boot-*.img` 即可；`init_boot` 与 `userdata` 不变。
+- **切回日用版/调试版**：按 §7.3 只刷另一个 `boot-*.img` 即可；`init_boot` 与 `userdata` 不变。
 - **恢复原来的 Android 引导链**：用刷机前备份的当前槽 `boot_<slot>.img` 与 `init_boot_<slot>.img` 写回当前槽。如果 `userdata` 已被 Denial 根文件系统覆盖，Android 数据需要此前的完整用户数据备份或重新刷机；另一槽的 Android 引导链虽仍在，但其加密数据可能因 TrustZone 密钥变化无法解锁。
 - **重新安装/Starting over**：启动时按住音量键进入安装屏，再按 §3.2 安装；这会擦除已安装的 Denial 系统及其数据，重新执行 `fastboot flash userdata userdata.img` 即可清空并重装。
 
-## 7. 刷后验证清单
+## 8. 刷后验证清单
 
 - [ ] 启动进入 Denial，无重启循环/黑屏（如需日志使用 `boot-debug.img` + Type-C 串口）
 - [ ] `uname -a`：Perpetua 7.3.x，aarch64
@@ -272,7 +326,7 @@ sudo pacman -Syu
 
 完整检查项见 [`FIRST_BOOT_CHECKLIST.md`](FIRST_BOOT_CHECKLIST.md)，硬件状态记录见 [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md)。
 
-## 8. 已知限制
+## 9. 已知限制
 
 - OnePlus 15 尚未进入 Denial 官方已发布设备表；本项目为本地适配构建，`boot-*.img` 为无签名 AVB hash footer，必须保持 bootloader 解锁。
 - 没有 `denial` 分区时，`userdata` 会被写入 Denial 根文件系统，Android 数据会被清空；另一槽 Android 加密数据也可能受 TrustZone 变化影响。

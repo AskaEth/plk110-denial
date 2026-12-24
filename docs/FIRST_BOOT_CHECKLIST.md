@@ -530,10 +530,21 @@
 4. **回到 Android 退路**：若另一槽仍是完整 Android 且 bootloader 允许，可通过标准 fastboot/bootloader 方式切到另一槽启动（仅在确认另一槽完整且已备份的前提下）。
 5. **更新/回滚机制**：`phonewave-boot` 的 trial/自动回滚与保留镜像可用于内核更新失败场景；每次更新前保留当前可启动镜像与恢复说明。
 
-### 13.3 日志与问题定位
+### 13.3 日志与问题定位（按失败阶段）
 
-- 启动失败但可再次启动时，先检查 `/sys/fs/pstore`（保留之前启动的 crash 记录）与串口 `ttyGS0` 输出；不要反复盲目重启。
-- 恢复后记录：日期、`current-slot`、现象、`dmesg` 关键行、执行的恢复命令与结果；公开文档中删除序列号、MAC、IMEI、IMSI、ICCID 与运营商账号。
+> 完整步骤与命令见 [`FLASHING.md`](FLASHING.md) 第 6 节“开机失败时的日志获取与导出”。
+
+- **阶段 A：内核已启动并进入 `init_boot` / rescue**（能看到安装屏、rescue、或 `denial-install: yes`）
+  - 用 USB-C 连接主机并抓取 `ttyGS0` 串口日志（`picocom -b 115200 -g <logfile> /dev/ttyACM0` 或 `screen -L`）。
+  - rescue shell 可直接读取 `/sys/fs/pstore/*`（rescue 已自动挂载 pstore）；系统可进入时把 pstore 复制到 `/var/tmp` 后再通过 SSH/scp 导出。
+- **阶段 B：内核 oops / panic，但 ramoops 已注册**
+  - `panic=0` 时不自动重启，先保存串口现场输出，再强制重启。
+  - 下次启动检查 `cat /sys/module/ramoops/parameters/mem_size`（>0 表示 ramoops 生效）与 `/sys/fs/pstore`；在 daily/debug 镜像下均可读回上次日志，先复制保存，导出前不要 `rm` pstore 文件。
+  - ramoops 仅跨热重启/短复位保留，完全断电时间过长可能丢失；动态分配与持久化仍需真机验证。
+- **阶段 C：极早期失败**（无串口输出、无法进入安装屏，只能进 bootloader fastboot）
+  - 设备内无可用日志通道；用 bootloader fastboot 重新刷入已验证可用的 `boot-daily.img` 或 `boot-debug.img` 恢复。
+  - 再次尝试时优先使用 `boot-debug.img`，上电前接好 Type-C 串口并让主机持续记录；极早期问题通常只能靠重新构建带更多调试选项的内核复现定位。
+- 不要反复盲目重启；恢复后记录日期、`current-slot`、现象、`dmesg` 关键行、执行的恢复命令与结果；公开文档中删除序列号、MAC、IMEI、IMSI、ICCID 与运营商账号。
 - 仅模块功能不通过（系统仍正常启动）时，不要整体回滚；按模块 gate 记录并继续，回滚仅在启动链回归/无法启动时使用。
 
 ## 14. 记录与回填
