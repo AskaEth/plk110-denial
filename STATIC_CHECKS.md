@@ -49,6 +49,7 @@
 | 0005 dt-bindings | **0 errors, 0 warnings** | 已补 commit description |
 | 0006 AD296 剩余显示特性 | **0 errors, 0 warnings** | 集成时修复编译问题后通过 |
 | 0007 Type-C ACM 串口控制台 | 0 errors, 1 warning | DTS bootargs 一行 115 列超长（仅风格告警）；功能代码与编译通过 |
+| 0008 ECM 延迟分配 | **0 errors, 0 warnings** | 新增 `CONFIG_USB_F_ECM_DEFER` 与 `usb_f_ecm.auto_enable` 参数 |
 
 应用性校验与折行等价性核对详见 `notes/patch-hygiene.md`；当前所有公开补丁 checkpatch 均无 error/warning。
 

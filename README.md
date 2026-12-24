@@ -60,6 +60,7 @@ full per-module checklist and progress.
 - [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md) — stock PLK110 DT/DTBO vs upstream device tree and firmware difference audit.
 - [`STATIC_CHECKS.md`](STATIC_CHECKS.md) — static validation results (dt-schema, checkpatch, build).
 - [`docs/FIRST_BOOT_CHECKLIST.md`](docs/FIRST_BOOT_CHECKLIST.md) — first-boot verification checklist.
+- [`docs/FLASHING.md`](docs/FLASHING.md) — flashing tutorial for daily and debug boot images (including Type-C serial console).
 - [`docs/BUILDING.md`](docs/BUILDING.md) — build prerequisites and boot-image workflow.
 - `scripts/bringup-check.sh` — read-only post-flash diagnostic script.
 - `scripts/build-boot-local.sh` — sanitized local build helper (emits daily + debug boot images).

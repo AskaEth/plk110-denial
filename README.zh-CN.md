@@ -41,6 +41,7 @@
 - [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md) — 原厂 PLK110 设备树/DTBO 与上游设备树及固件的差异清单。
 - [`STATIC_CHECKS.md`](STATIC_CHECKS.md) — 静态验证记录（dt-schema、checkpatch、构建）。
 - [`docs/FIRST_BOOT_CHECKLIST.md`](docs/FIRST_BOOT_CHECKLIST.md) — 首次启动验证清单。
+- [`docs/FLASHING.md`](docs/FLASHING.md) — daily/debug 双版本刷机教程（含 Type-C 串口控制台说明）。
 - [`docs/BUILDING.md`](docs/BUILDING.md) — 构建依赖与 boot 镜像流程说明。
 - `scripts/bringup-check.sh` — 刷机后只读诊断脚本。
 - `scripts/build-boot-local.sh` — 脱敏的本地构建脚本（同时生成 daily/debug 两版启动镜像）。

@@ -1,0 +1,73 @@
+From 484e267e9cd31abb17647a6c6ce30e7efea7a207 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Thu, 24 Dec 2026 18:08:04 +0800
+Subject: [PATCH] usb: gadget: f_ecm: add CONFIG_USB_F_ECM_DEFER to defer ECM
+ allocation
+
+Add a usb_f_ecm.auto_enable module parameter, defaulting to 0 when
+CONFIG_USB_F_ECM_DEFER is enabled and 1 otherwise. When disabled,
+ecm_alloc_inst() returns -EPERM so early userspace creating ecm.usb0
+fails harmlessly instead of exporting a USB Ethernet interface at boot.
+The driver and all modules remain built; root can enable ECM later by
+writing 1 to /sys/module/usb_f_ecm/parameters/auto_enable.
+
+Used by the debug boot image variant so init_boot only binds ACM by
+default while daily keeps the automatic ECM USB network.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/usb/gadget/Kconfig          | 11 +++++++++++
+ drivers/usb/gadget/function/f_ecm.c |  8 ++++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/drivers/usb/gadget/Kconfig b/drivers/usb/gadget/Kconfig
+index eeaca56cf..de8b00fc6 100644
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -184,6 +184,17 @@ config USB_F_NCM
+ config USB_F_ECM
+ 	tristate
+ 
++config USB_F_ECM_DEFER
++	bool "Require explicit enablement before allocating the ECM function"
++	depends on USB_F_ECM
++	default n
++	help
++	  When enabled, the ECM function refuses allocation until the
++	  usb_f_ecm.auto_enable parameter is set to 1. Early userspace can
++	  therefore skip autoconfiguring the ECM gadget at boot without
++	  removing the driver; root can enable it later through
++	  /sys/module/usb_f_ecm/parameters/auto_enable.
++
+ config USB_F_PHONET
+ 	tristate
+ 
+diff --git a/drivers/usb/gadget/function/f_ecm.c b/drivers/usb/gadget/function/f_ecm.c
+index c8c3a7d1c..712542540 100644
+--- a/drivers/usb/gadget/function/f_ecm.c
++++ b/drivers/usb/gadget/function/f_ecm.c
+@@ -22,6 +22,11 @@
+ #include "u_ether_configfs.h"
+ #include "u_ecm.h"
+ 
++static bool ecm_auto_enable = !IS_ENABLED(CONFIG_USB_F_ECM_DEFER);
++module_param_named(auto_enable, ecm_auto_enable, bool, 0644);
++MODULE_PARM_DESC(auto_enable,
++		 "Allow allocating the ECM function without explicit enablement");
++
+ 
+ /*
+  * This function is a "CDC Ethernet Networking Control Model" (CDC ECM)
+@@ -843,6 +848,9 @@ static struct usb_function_instance *ecm_alloc_inst(void)
+ {
+ 	struct f_ecm_opts *opts;
+ 
++	if (!ecm_auto_enable)
++		return ERR_PTR(-EPERM);
++
+ 	opts = kzalloc_obj(*opts);
+ 	if (!opts)
+ 		return ERR_PTR(-ENOMEM);
+-- 
+2.34.1
+

@@ -40,6 +40,13 @@ kernel configuration. It enables:
   `CONFIG_PSTORE_DEFAULT_KMSG_BYTES` and `CONFIG_LOG_BUF_SHIFT=19`
 - `CONFIG_PRINTK_CALLER`, `CONFIG_DYNAMIC_DEBUG`, `CONFIG_MAGIC_SYSRQ`
 - `CONFIG_U_SERIAL_CONSOLE` and `CONFIG_USB_F_ACM_CONSOLE`
+- keeps the full set of modules built in (no driver is removed) and enables
+  `CONFIG_USB_F_ECM_DEFER=y`, which defaults the `usb_f_ecm.auto_enable`
+  parameter to 0; early `init_boot` therefore fails to allocate `ecm.usb0`
+  harmlessly and binds ACM only — no automatic USB NIC at boot. Root can
+  enable ECM later with
+  `echo 1 > /sys/module/usb_f_ecm/parameters/auto_enable` (USB SSH at
+  `10.77.71.2` is unavailable in debug by default)
 
 The bootargs include `console=ttyGS0` and patch `0007` registers the first ACM
 serial function as a kernel console automatically when the generic `init_boot`
