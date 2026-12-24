@@ -62,3 +62,7 @@
 - `mzakamin-hub/iceland-mainline` 与 `iceland-linux`（同 SM8850 平台）
 - `map220v/sm8850-mainline`
 - `LineageOS/android_kernel_oneplus_sm8850-devicetrees`
+
+## 反馈问题
+
+测试阶段发现的问题都可以直接提 [Issue](https://github.com/AskaEth/plk110-denial/issues)；提交时请附上设备型号、固件/系统版本、复现步骤和脱敏后的日志（删除序列号、MAC、IMEI 等信息）。我会抽时间尽快处理。

@@ -334,3 +334,7 @@ sudo pacman -Syu
 - Type-C 串口控制台在内核启动早期（`init_boot` 建立 ACM gadget 后）开始输出，不是 CPU 第一条指令；最早日志需 pstore/earlycon。
 - 上游 `stock-firmware.conf` 的 release 名称仍是 CPH2747 基线；不同区域/固件版本需使用匹配的 `stock-firmware.sha256`。固件哈希不匹配只警告继续，缺少 required 文件会停在安装屏并提示刷入 stock firmware；升级 Android/固件前需重新确认兼容性。
 - 自定义 `boot-*.img` 不在 Packages 签名更新源中；自动 trial 回滚只适用于 Packages 写入的内核/`init_boot` 更新。
+
+## 10. 反馈问题
+
+测试阶段发现的问题都可以直接提 [Issue](https://github.com/AskaEth/plk110-denial/issues)；提交时请附上设备型号、固件/系统版本、复现步骤和脱敏后的日志（删除序列号、MAC、IMEI 等信息）。我会抽时间尽快处理。

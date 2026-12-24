@@ -81,3 +81,7 @@ full per-module checklist and progress.
 - `mzakamin-hub/iceland-mainline` and `iceland-linux` (same SM8850 platform)
 - `map220v/sm8850-mainline`
 - `LineageOS/android_kernel_oneplus_sm8850-devicetrees`
+
+## Feedback
+
+Bugs found during testing can be reported through [GitHub Issues](https://github.com/AskaEth/plk110-denial/issues). Please include the device model, firmware/OS version, steps to reproduce and sanitized logs (remove serial numbers, MAC addresses, IMEI and similar identifiers). I will look into them as soon as time allows.
