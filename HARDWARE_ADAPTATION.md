@@ -253,6 +253,7 @@
 - 补充 DisplayPort 音频内核链路：补丁 `0012` 在 `sound` 节点增加 `DisplayPort Playback` DAI link（`mdss_dp0` ↔ `q6apmbedai DISPLAY_PORT_RX_0`），checkpatch 与 `devices/check` 通过，两版镜像重编通过 AVB/解包校验；用户态 AudioReach topology 与 UCM 路由待补。 另已完成用户态调研与 OnePlus-15 topology/UCM 草稿（m4 展开及 `alsatplg` 离线编译通过，尚未接入正式镜像/根文件系统），详见 `notes/dp-audio.md`。
 - 基带离线补全：`phonewave/devices/infiniti/boot/tail/dmail/device.toml` 与 `phone.conf` 的 `modem=dmail` 已加入工作副本，`phonewave-tail` 检查通过；两版 boot 镜像已重新打包并包含该配置；GNSS 的 OnePlus 15 LOC session 拒绝（`GeneralError`）与通话 voice profile/UCM 列为待适配缺陷。
 - 基带补充：新增 `dmail/feature-map` + `oplus-feature-map.service`，启动 modem 前把 `oplusreserve1` 中的 XML `<Feature>` 写入 `/sys/devices/platform/project-info/feature_map`（规避无 IMEI）；同步 PLK110 `stock-firmware.sha256` 并扩展 `required`；`bringup-check.sh`/首启清单改用 `dmailctl` 与 feature_map/rmtfs 检查；内审确认内核/DTS 基带链路无缺口（无需改 DTS，memshare 等下游节点不需要）。
+- 上游 PR：`denialwm/linux-perpetua` 提交 PLK110 `prjname 24831`（PR #302）与 infiniti DisplayPort 音频 DAI link（PR #303）；`denialwm/phonewave` 提交 Draft PR #127（infiniti dmail 配置 + `oplusreserve1` feature map 写入）。DP 音频 topology/UCM 草稿因仍需真机确认 speaker/麦克风映射，暂未提交上游。
 - **尚未执行真机刷机与硬件验证；AD296 PWM mode2/big-DC 与真实 gamma 校准数据仍需原厂数据/状态机，暂无法离线补齐。**
 
 ## 6. 进度更新规则
