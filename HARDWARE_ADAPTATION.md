@@ -235,6 +235,8 @@
 - 校验并解压 Denial 官方 `denial-mobile-2026.12.20` 镜像。
 - 补齐 DT 要求的 `qcom/kaanapali/oneplus/infiniti-vendor/vpu40_2v.mbn`（来自原厂 `/vendor/firmware`），更新 tail 并重新生成、静态校验 boot 镜像。
 - 生成原厂 `dtbo` vs 上游设备树的差异清单 `DT_DIFF_CHECKLIST.md`，并补出 Phonewave tail 打包遗漏 VPU 路径的补丁 `0003`。
+- 并行完成并集成：AD296 AOD/HBM/gamma/dynamic-float 驱动补丁 `0004` + notes；首启诊断脚本 `scripts/bringup-check.sh` 与 `docs/FIRST_BOOT_CHECKLIST.md`（已修复 FDT 路径及告警级别）；脱敏构建脚本 `scripts/build-boot-local.sh` 与 `docs/BUILDING.md`；dt-bindings 扩展补丁 `0005`；静态检查记录 `STATIC_CHECKS.md`。
+- `devices/check` 启用 dt-schema 后已通过；重新编译并打包 `boot.img`，AVB 静态校验通过。
 - 从本机 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
 - **尚未执行真机刷机与硬件验证。**

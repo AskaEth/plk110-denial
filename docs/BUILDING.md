@@ -1,0 +1,279 @@
+# Building `boot.img` locally (OnePlus 15 / PLK110)
+
+This document describes the pre-flash build workflow for the device-specific
+`boot.img` on OnePlus 15 (PLK110, SM8850 / *kaanapali*, codename *infiniti*).
+The helper [`../scripts/build-boot-local.sh`](../scripts/build-boot-local.sh)
+packages a Linux Perpetua kernel build plus private firmware into a GKI boot
+image using the phone's own stock `boot.img` as template, and verifies it
+statically. It never talks to the device and is safe to run before flashing.
+
+For hardware status and overall plan see [`../OUTLINE.md`](../OUTLINE.md) and
+[`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md).
+
+## 1. What the workflow produces
+
+- `boot.img`: device-specific boot image carrying the Perpetua kernel and an
+  erofs tail with modules, boot-tail configuration and firmware overrides.
+  Its header and AVB hash footer come from the PLK110 stock template.
+- Install media (`init_boot.img`, `userdata.img`, `flash.sh`) are the Denial
+  official generic images and are not built here.
+
+## 2. Prerequisites
+
+Use an x86_64 Linux host or WSL2. Building on the phone is not supported; the
+phone is only for testing and flashing.
+
+### Sources
+
+- [`denialwm/linux-perpetua`](https://github.com/denialwm/linux-perpetua),
+  branch `perpetua/v7.3`, with the PLK110 patches in
+  [`../patches/`](../patches/) applied (`0001` for `oplusboot.prjname=24831`,
+  `0002` for the AD296 panel).
+- [`denialwm/phonewave`](https://github.com/denialwm/phonewave), branch `main`,
+  with `0003` applied if the upstream tail does not yet include the VPU
+  firmware path. The helper uses `image/boot-tail`.
+
+A clean kernel build and module install need several GB of free disk space;
+leave room for the 2.4 GB+ official `userdata.img` as well.
+
+### Toolchain
+
+- **clang/LLVM** >= 17 (reference build used clang 19.0.1 / Android clang
+  `r536225`) with `ld.lld`, plus GNU `make`.
+- **Rust** >= 1.85 and `bindgen` for the kernel's Rust support (reference build
+  used Rust 1.99.1). `LLVM=1` selects clang and LLVM binutils.
+- **python3** (used by `android-gki` and the helper's verification steps).
+- Coreutils `sha256sum`, `awk`, `cmp`, `mktemp`, `stat`.
+
+### Boot image tools
+
+- **`avbtool`**: inspects the stock template, adds the unsigned AVB hash footer
+  and verifies the result.
+- **`unpack_bootimg`**: unpacks the generated image for header and kernel
+  verification.
+- **`mkfs.erofs`** from **erofs-utils** with lz4hc support, used by
+  `phonewave/image/boot-tail`.
+
+These tools are often not in the distro repositories. Put them in a directory
+and expose it through `TOOLS_PATH`; expose the clang/cargo binaries through
+`TOOLCHAIN_PATH`. Both variables are colon-separated directory lists prepended
+to `PATH`.
+
+### erofs-utils 1.4 compatibility note
+
+`image/boot-tail` calls:
+
+```sh
+mkfs.erofs --quiet -zlz4hc --all-root -T0 OUTPUT STAGE
+```
+
+erofs-utils 1.4 supports this form (including `-zlz4hc`), but it does **not**
+accept `-b4096`. If you invoke `mkfs.erofs` directly, or use a wrapper that
+passes `-b4096`, remove that option on 1.4: the default block size is already
+4 KiB, so the image remains compatible. Upgrade erofs-utils if you need
+explicit block-size options. This helper does not pass `-b4096`.
+
+## 3. Private vault layout
+
+Everything in the vault is private material and must stay outside git: stock
+firmware, the stock `boot.img` and anything derived from the device. The helper
+reads it from `VAULT_DIR` (default `$WORKDIR/vault/infiniti`).
+
+```text
+vault/infiniti/
+├── stock/
+│   └── boot.img                 # stock boot.img of this phone's active slot
+├── firmware/
+│   └── tail/                    # firmware overrides not in linux-firmware
+│       ├── SHA256SUMS           # verified by the helper before packing
+│       ├── ath12k/WCN7860/hw2.0/{amss,board,m3,aux_ucode,regdb}.bin
+│       ├── ath12k/WCN7860/hw2.0/qdss.cfg
+│       ├── qca/{brhbtfw20.tlv,brhbtnv20.bin}
+│       ├── qcom/{gen80200_aqe.fw,gen80200_gmu.bin,gen80200_sqe.fw}
+│       ├── qcom/kaanapali/OnePlus/Infiniti/gen80200_zap.mbn
+│       └── qcom/kaanapali/oneplus/infiniti-vendor/vpu40_2v.mbn
+└── stock-firmware.sha256        # hashes for firmware on the phone's modem partition
+```
+
+Where the pieces come from (read-only extraction only):
+
+- `stock/boot.img`: backup of this phone's `boot` partition. Do not use the
+  upstream CPH2747 template; use the unit's own stock image so header, partition
+  size and AVB properties match.
+- `firmware/tail/ath12k`: Wi-Fi firmware and board data from the `modem`
+  partition (`image/peach` in stock vendor layout), placed at the names ath12k
+  expects.
+- `firmware/tail/qca`: Bluetooth patch and NVM from the `bluetooth` partition.
+- `firmware/tail/qcom`: GPU microcode and zap shader from vendor firmware
+  (`super`), plus the VPU firmware required by the PLK110 device tree.
+- `firmware/tail/SHA256SUMS`: one line per firmware file. List each file
+  relative to `firmware/tail`; do not include a self entry for `SHA256SUMS`
+  (the helper ignores one if present).
+- `stock-firmware.sha256`: SHA-256 of ADSP/CDSP/modem/IPA `.mdt` files taken
+  from the phone's `modem` partition. The upstream CPH2747 hash list differs
+  from PLK110 firmware; mismatches only warn at runtime, but a PLK110-specific
+  list is recommended. The file is optional here if the public phonewave tail
+  already carries one.
+
+The public tail files (`phone.conf`, `denial/outputs.conf`,
+`stock-firmware.conf`) come from `phonewave/devices/infiniti/boot/tail` and are
+staged automatically.
+
+## 4. Configuration
+
+All paths are optional environment variables with generic defaults; nothing is
+hardcoded to a particular machine.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `WORKDIR` | `$PWD` | Base directory for the other defaults |
+| `DEVICE` | `infiniti` | Device name passed to `devices/config` |
+| `KERNEL_SRC` | `$WORKDIR/linux-perpetua` | `linux-perpetua` checkout |
+| `BUILD_DIR` | `$WORKDIR/build-$DEVICE` | Out-of-tree kernel build (`O=`) |
+| `PHONEWAVE_DIR` | `$WORKDIR/phonewave` | `phonewave` checkout |
+| `VAULT_DIR` | `$WORKDIR/vault/$DEVICE` | Private vault root |
+| `STOCK_BOOT` | `$VAULT_DIR/stock/boot.img` | Stock boot template |
+| `STOCK_BOOT_SHA256` | unset | Optional expected SHA-256 of the template |
+| `OUTPUT_DIR` | `$WORKDIR/releases/local-$DEVICE` | Release output directory |
+| `FIRMWARE_TAIL_DIR` | `$VAULT_DIR/firmware/tail` | Private firmware overrides |
+| `STOCK_FIRMWARE_SHA256` | `$VAULT_DIR/stock-firmware.sha256` | Device firmware hash list |
+| `TAIL_DIR` | `$PHONEWAVE_DIR/devices/$DEVICE/boot/tail` | Public phonewave tail |
+| `BOOT_TAIL` | `$PHONEWAVE_DIR/image/boot-tail` | Erofs tail packer |
+| `ANDROID_GKI` | `$KERNEL_SRC/devices/boot/android-gki` | GKI boot image writer |
+| `TOOLCHAIN_PATH` | unset | Colon list prepended to `PATH` (clang, cargo) |
+| `TOOLS_PATH` | unset | Colon list prepended to `PATH` (`avbtool`, `unpack_bootimg`) |
+| `BUILD_KERNEL` | `0` | `1` to configure and build the kernel first |
+| `ARCH` | `arm64` | Kernel architecture |
+| `LLVM` | `1` | Kernel `LLVM=` setting |
+
+`OUTPUT_DIR` may also be passed as `--output DIR` or as the single positional
+argument; `--build-kernel` is equivalent to `BUILD_KERNEL=1`.
+`STOCK_BOOT_SHA256` can be set to pin the template, for example from your own
+backup checksums.
+
+## 5. Build steps
+
+1. Apply the PLK110 patches to the checkouts (`git apply ../patches/0001...`
+   and `0002` in `linux-perpetua`, `0003` in `phonewave` when needed).
+
+2. Configure and build the kernel. This can be done manually:
+
+   ```sh
+   cd "$KERNEL_SRC"
+   ARCH=arm64 LLVM=1 devices/config infiniti ../build-infiniti
+   make ARCH=arm64 LLVM=1 O=../build-infiniti Image modules
+   ```
+
+   or by passing `BUILD_KERNEL=1` / `--build-kernel` to the helper. The
+   reference build takes roughly 13 minutes and produces kernel `7.3.10+`.
+
+3. Populate the private vault (section 3) and make sure
+   `firmware/tail/SHA256SUMS` matches its files. Verify manually if you like:
+
+   ```sh
+   (cd "$VAULT_DIR/firmware/tail" && sha256sum -c --quiet SHA256SUMS)
+   ```
+
+4. Run the helper, for example:
+
+   ```sh
+   export WORKDIR="$PWD"
+   export TOOLCHAIN_PATH="/opt/android-clang/bin:$HOME/.cargo/bin"
+   export TOOLS_PATH="/opt/android-kernel-tools"
+   export KERNEL_SRC="$WORKDIR/linux-perpetua"
+   export BUILD_DIR="$WORKDIR/build-infiniti"
+   export PHONEWAVE_DIR="$WORKDIR/phonewave"
+   export VAULT_DIR="$WORKDIR/vault/infiniti"
+   export STOCK_BOOT="$VAULT_DIR/stock/boot.img"
+   export OUTPUT_DIR="$WORKDIR/releases/local-infiniti"
+
+   ./Project/PLK110-denial/scripts/build-boot-local.sh
+   ```
+
+The helper performs these steps:
+
+- validates every input path and required tool;
+- checks the optional template hash and verifies `firmware/tail/SHA256SUMS`;
+- copies `Image`, `.config`, `System.map` and `Module.symvers` into
+  `artifacts/` and writes `manifest.json` with the kernel release;
+- installs modules with `INSTALL_MOD_STRIP=1` (unstripped modules make the
+  tail exceed the boot partition);
+- stages `phonewave/devices/infiniti/boot/tail`, the private firmware tail and
+  `stock-firmware.sha256`, then packs `tail.erofs` with `image/boot-tail`;
+- writes `boot.img` with `devices/boot/android-gki boot` from the stock
+  template, saving `avbtool` output, the unpacked header and unpacked payload
+  under `evidence/`;
+- verifies the result statically and writes `SHA256SUMS`.
+
+## 6. Outputs and static verification
+
+The output directory contains:
+
+```text
+artifacts/Image, kernel.config, System.map, Module.symvers
+modules-root/lib/modules/<release>/
+manifest.json
+tail.erofs
+boot.img
+evidence/
+  boot-verification.txt       # avbtool verify_image from android-gki
+  boot-header.txt             # unpack_bootimg header dump
+  boot-unpacked/              # payload unpacked by android-gki
+  boot.img-verify.txt         # explicit avbtool verify_image run
+  verify-header.txt           # explicit unpack_bootimg run
+  verify-unpacked/            # explicit unpack of boot.img
+SHA256SUMS
+```
+
+Static verification performed by the helper:
+
+- `avbtool verify_image` succeeds for the new image;
+- `unpack_bootimg` reads the header and the unpacked kernel is byte-identical
+  to `artifacts/Image`;
+- `boot.img` size equals the stock template partition size, so header and AVB
+  footer match the partition;
+- `tail.erofs` is present at the page-aligned offset after kernel and ramdisk
+  in `boot.img`;
+- `SHA256SUMS` records the image, tail, kernel and config hashes.
+
+Reference sizes on the current PLK110 build: `boot.img` 96 MiB, stripped
+modules about 19 MB, `tail.erofs` about 23–24 MiB. `android-gki` rejects a
+tail that does not fit the template partition.
+
+## 7. Safety rules
+
+- This workflow only builds images and never flashes, writes or reboots the
+  device.
+- Only the active slot's `boot` and `init_boot` are written when installing.
+  Keep the other A/B slot intact as the Android recovery path.
+- Before flashing, back up `boot`, `init_boot`, `vendor_boot` and `dtbo` for
+  both slots and verify their SHA-256. Record partition, image, slot, reason
+  and recovery method for every write.
+- Never flash or write `abl`, `xbl`, `aop`, `tz`, `hyp`, `keymaster`, `vbmeta`,
+  `modem`, `bluetooth`, `persist`, `modemst` or the partition table. Extract
+  firmware from `modem`, `bluetooth` and `super` read-only.
+- Use the unit's own stock `boot.img` as template. The generated AVB hash
+  footer is unsigned (`Algorithm: NONE`), which an unlocked bootloader accepts.
+- Stock firmware hash mismatches only warn at runtime, but generate a
+  PLK110-specific `stock-firmware.sha256` from the phone's `modem` partition.
+- The phone has no `denial` partition, so the official installer writes the
+  root filesystem to `userdata` and erases Android data. Back up user data and
+  confirm before flashing.
+- Prefer a RAM boot (`fastboot boot`) to validate the kernel before writing
+  partitions, if the bootloader supports it.
+- Stock `boot.img`, firmware, partition backups, serial numbers and tokens are
+  private: keep them in the vault or local backups, never in this repository.
+  Keep `STOCK_BOOT_SHA256` and checksums free of any device-identifying data.
+
+## 8. Troubleshooting
+
+- **`mkfs.erofs: unrecognized option '-b4096'`**: erofs-utils 1.4 limitation;
+  drop `-b4096` (default block size is 4 KiB). `image/boot-tail` already does.
+- **Tail too large / `avbtool add_hash_footer` partition size error**: confirm
+  `INSTALL_MOD_STRIP=1` was used and that the vault firmware is not duplicated.
+- **`required tool not found in PATH`**: export `TOOLCHAIN_PATH` for clang and
+  cargo, `TOOLS_PATH` for `avbtool` and `unpack_bootimg`.
+- **Built-in DT not used after boot**: make sure patch `0001` is applied so
+  `fdt-handoff` accepts `oplusboot.prjname=24831`.
+- **Firmware hash warnings at boot**: expected when using the upstream CPH2747
+  `stock-firmware.sha256`; generate the PLK110 list instead.

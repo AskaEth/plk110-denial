@@ -58,6 +58,12 @@ full per-module checklist and progress.
 - [`OUTLINE.md`](OUTLINE.md) — full adaptation outline, status and build notes.
 - [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — 100% hardware/module adaptation workflow, status and checklist.
 - [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md) — stock PLK110 DT/DTBO vs upstream device tree and firmware difference audit.
+- [`STATIC_CHECKS.md`](STATIC_CHECKS.md) — static validation results (dt-schema, checkpatch, build).
+- [`docs/FIRST_BOOT_CHECKLIST.md`](docs/FIRST_BOOT_CHECKLIST.md) — first-boot verification checklist.
+- [`docs/BUILDING.md`](docs/BUILDING.md) — build prerequisites and boot-image workflow.
+- `scripts/bringup-check.sh` — read-only post-flash diagnostic script.
+- `scripts/build-boot-local.sh` — sanitized local boot-image build helper.
+- `notes/ad296-display-features.md` — AD296 display feature porting notes.
 - `patches/` — patches against `linux-perpetua` for PLK110.
 
 ## References

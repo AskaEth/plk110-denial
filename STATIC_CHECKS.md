@@ -1,0 +1,58 @@
+# 静态检查记录
+
+最后更新：2026-12-24
+
+本文件记录不刷机即可完成的静态验证、脚本规范和设备树 schema 检查结果。
+
+## 1. 设备树 schema 校验（devices/check）
+
+### 环境
+
+- `devices/check infiniti ../build-infiniti a3529d729`（在 Linux Perpetua 源码树运行）。
+- 使用隔离虚拟环境安装 `dtschema 2026.12` 后执行；未改系统 Python 环境。
+
+### 初次结果（修复前）
+
+- 不带 dt-schema：**exit 0**，所有检查 `ok`，仅 `dt-schema` 步骤 `skip`。
+- 带 dt-schema：**exit 1**，3 个 FAIL 均来自面板 compatible 与 binding 不一致：
+  - DTS：`compatible = "oneplus,infiniti-ad296", "oneplus,infiniti-aa601";`
+  - 原 binding `Documentation/devicetree/bindings/display/panel/oneplus,infiniti-aa601.yaml` 只允许 `const: oneplus,infiniti-aa601`
+  - 驱动和数据都支持新 compatible，但 schema 未更新。
+
+### 修复与复验
+
+- 已将 binding 扩展为允许：
+  - `oneplus,infiniti-aa601`
+  - `oneplus,infiniti-ad296`
+  - `["oneplus,infiniti-ad296", "oneplus,infiniti-aa601"]`
+- 补丁：`patches/0005-dt-bindings-panel-oneplus-infiniti-allow-ad296.patch`
+- 重新执行 `devices/check`（带 dt-schema）：**exit 0**，`dt-schema: no findings beyond devices/infiniti/dt-schema.known`，其余检查全部 `ok`。
+- 未使用 `dt-schema.known` 白名单绕过问题。
+
+## 2. 编译与 boot 镜像静态验证
+
+- `make -j8 ARCH=arm64 LLVM=1 O=../build-infiniti Image modules`：**exit 0**，无 warning/error。
+- 使用本机原厂 boot 模板重新打包 `boot.img`：96 MiB，`avbtool verify_image` 通过（NONE hash footer）。
+- 设备树内置到 Image；解包验证内核镜像与分区大小一致。
+- `devices/check` 的 `no added board checks / no textual includes / no module params / Image carries this device tree` 均通过。
+
+## 3. checkpatch.pl 结果
+
+对 `patches/` 中全部补丁执行 `scripts/checkpatch.pl --no-tree`：
+
+| 补丁 | 结果 | 备注 |
+| --- | --- | --- |
+| 0001 prjname 24831 | 1 error, 1 warning | 缺少 commit description / `Signed-off-by` |
+| 0002 AD296 面板核心 | 1 error, 11 warnings | 缺少 description / `Signed-off-by`；生成代码有 10 处 >100 列 |
+| 0003 Phonewave VPU 路径 | 1 error, 3 warnings | 缺少 description / `Signed-off-by`；build-boot.sh 一行 185 列 |
+| 0004 AD296 显示特性 | **0 errors, 0 warnings** | 通过 |
+| 0005 dt-bindings | 0 errors, 1 warning | 缺少 commit description |
+
+待办：在向上游提交前为 0001/0002/0003/0005 补 commit message body 与 `Signed-off-by`，并处理 0002/0003 的超长行；0004 已可直接作为提交格式参考。
+
+## 4. 其他静态发现
+
+- WSL 私有补丁目录曾同时存在两个命名不同的 0001 补丁（内容相同）；已删除重复项，公开仓库只保留标准命名版本。
+- `phonewave` 本地副本有环境适配改动 `image/boot-tail`（去掉 `mkfs.erofs -b4096`，兼容 Ubuntu 22.04 自带 erofs-utils 1.4）；该改动属于本机构建环境适配，未混入 `0003` 的 VPU 路径补丁。
+- 原厂 `dtbo` 与上游设备树的差异见 [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md)。
+- 静态检查只能证明构建、DT 绑定和代码风格；所有硬件 probe 和功能仍需真机验证（见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)）。
