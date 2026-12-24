@@ -27,7 +27,7 @@
 | 文件 | 版本 | 特点 | 用途 |
 | --- | --- | --- | --- |
 | `boot-daily.img` | 日用版 | 正常 Perpetua 内核配置；不自动打开 Type-C ACM 内核 console；自动启用 ECM USB 网卡 | 日常使用 |
-| `boot-debug.img` | 调试版 | 日用配置 + `scripts/infiniti-debug.config`：pstore/ftrace、`PRINTK_CALLER`、较大内核日志缓冲区，Type-C USB ACM 串口 console；保留全部模块，仅 ECM 默认不自动启用 | 首次启动/排障/收集日志 |
+| `boot-debug.img` | 调试版 | 日用配置 + `scripts/infiniti-debug.config`：pstore/ftrace、`PRINTK_CALLER`、较大内核日志缓冲区、Type-C USB ACM 串口 console；与 daily 一样自动启用 ECM USB 网卡，保留全部模块 | 首次启动/排障/收集日志 |
 
 两个版本使用相同的原厂 `boot` 分区模板特性，AVB hash footer、内核模块清单（各 969 个模块）和分区大小校验一致，只是内核配置和启动时的启用状态不同。切换版本只需要重新刷入对应的 `boot-*.img`，无需重刷 `init_boot` 或 `userdata`。
 
@@ -38,13 +38,12 @@ Denial 的通用 `init_boot` 每次启动都会尝试创建 USB gadget 组合：
 - `acm.usb0`（USB CDC ACM 串口）
 - `ecm.usb0`（USB 网卡 / ECM）
 
-ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的驱动模块完整一致，区别只在启动时是否自动启用：
+ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的驱动模块完整一致，均在开机时自动启用 ECM，并保留 `acm.usb0` 串口：
 
-- **daily**：保留 `init_boot` 的 ECM 网卡，系统/救援模式通过它提供 `10.77.71.2` USB SSH 网络。
-- **debug**：ECM 驱动仍完整编译在内核中（未移除任何模块），但启用了延迟分配（`CONFIG_USB_F_ECM_DEFER=y`）：在 root 通过 debugfs 写入 `1`（`echo 1 > /sys/kernel/debug/usb_f_ecm_auto_enable`，必要时先挂载 debugfs）之前，创建 `ecm.usb0` 会失败并被 `init_boot` 忽略，因此 **开机不会自动出现 USB 网卡**，只绑定 ACM 串口。需要时可在 Denial 系统中挂载 debugfs 并执行 `echo 1 > /sys/kernel/debug/usb_f_ecm_auto_enable`，再手动通过 configfs 创建 ECM 功能。debug 版的 USB SSH 网络默认不可用，排障请走 Type-C 串口（rescue 仍提供 `ttyGS0` shell）和 fastboot。
-- debug 内核额外启用 `CONFIG_USB_F_ACM_CONSOLE=y`，ACM gadget 创建后自动把 `ttyGS0` 注册为内核 console；bootargs 中包含 `console=ttyGS0`。
+- **daily**：自动启用 ECM 网卡（系统/救援模式通过它提供 `10.77.71.2` USB SSH 网络）和 ACM 串口，但 ACM 不注册为内核 console。
+- **debug**：同样自动启用 ECM 网卡和 ACM 串口，并额外启用 `CONFIG_USB_F_ACM_CONSOLE=y`，在 ACM gadget 创建后自动把 `ttyGS0` 注册为内核 console；bootargs 中包含 `console=ttyGS0`。
 
-接上电脑后，daily 会同时看到一个 USB 串口（`/dev/ttyACM*` / COM 口）和一个 USB 网卡接口；debug 开机只会看到 USB 串口。
+接上电脑后，两个版本都会同时看到一个 USB 串口（`/dev/ttyACM*` / COM 口）和一个 USB 网卡接口；debug 版还会从该串口输出内核日志。
 
 ## 2. 刷机前准备
 
@@ -187,7 +186,7 @@ Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次
    screen /dev/ttyACM0 115200
    ```
 
-4. 你会看到内核启动/运行时日志。debug 内核保留 ECM 驱动但默认延迟分配，主机上不会自动出现 USB 网卡接口，只出现 USB 串口。
+4. 你会看到内核启动/运行时日志。主机上同时出现 USB 串口和 USB 网卡接口（ECM）；只调试串口时可在主机侧禁用/忽略该网卡接口，避免自动 DHCP。
 5. 如果启动进入 rescue（例如没有系统/要求救援），`init_boot` 会在 `ttyGS0` 上提供交互 shell，可以通过同一个串口设备操作。debug 下 rescue 的 `10.77.71.2` USB SSH 网络不可用，请使用串口 shell 或 fastboot。
 6. 日志输出从 `init_boot` 成功创建 ACM gadget 后开始；CPU 第一条指令之前的日志保存在内核 ring buffer / pstore 中，之后可通过 `dmesg` 或持久化 pstore 读取（ramoops 保留内存节点已通过补丁加入，持久化效果仍需真机验证）。
 
@@ -210,7 +209,7 @@ Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次
   ```
 
 - 导出方式：主机端保存的串口日志文件；或在系统可启动后执行 `sudo cp -a /sys/fs/pstore /var/tmp/pstore-$(date +%Y%m%d-%H%M)`，再通过 SSH/scp 或串口导出。
-- daily 版 rescue 默认启用 ECM 网卡，可通过 `10.77.71.2` SSH；debug 版默认不启用 ECM，使用 Type-C 串口 shell。若安装屏阶段已写入 SSH 公钥，可在 rescue 中使用。
+- daily 与 debug 版 rescue 均默认启用 ECM 网卡，可通过 `10.77.71.2` SSH；debug 版另有 Type-C 串口 shell/内核 console。若安装屏阶段已写入 SSH 公钥，可在 rescue 中使用。
 
 ### 6.2 内核 oops / panic（ramoops 后端已注册）
 

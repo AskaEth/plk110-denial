@@ -5,7 +5,7 @@
 > **刷机请先看：[`docs/FLASHING.md`](docs/FLASHING.md) — OnePlus 15（PLK110）Denial Mobile 刷机教程**
 > （daily/debug 双版本、官方 `init_boot` 安装流程、Type-C 串口日志、开机失败时的日志导出与恢复）。
 >
-> 测试版镜像与校验文件见 [Releases](https://github.com/AskaEth/plk110-denial/releases)（当前测试 tag：`v0.1.0-testing.1`）。
+> 测试版镜像与校验文件见 [Releases](https://github.com/AskaEth/plk110-denial/releases)（当前测试 tag：`v0.1.0-testing.2`）。
 
 本仓库记录将 **Denial Mobile** 带到一加 15（PLK110，Qualcomm SM8850 / *kaanapali*，代号 *infiniti*）的工作笔记、补丁与工具，采用官方 `init_boot` 安装器路线：
 

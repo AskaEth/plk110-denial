@@ -321,7 +321,7 @@ check_kernel() {
   fi
 
   if [ -r /sys/kernel/debug/usb_f_ecm_auto_enable ]; then
-    note "debugfs USB ECM auto-enable=$(read_one /sys/kernel/debug/usb_f_ecm_auto_enable) (0 means deferred at boot)"
+    note "debugfs USB ECM auto-enable=$(read_one /sys/kernel/debug/usb_f_ecm_auto_enable) (1 = auto-enabled at boot)"
   fi
 
   if [ -d /sys/fs/pstore ]; then

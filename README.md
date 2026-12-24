@@ -5,7 +5,7 @@
 > **Before flashing, read [`docs/FLASHING.md`](docs/FLASHING.md) — OnePlus 15 (PLK110) Denial Mobile flashing guide**
 > (daily/debug images, official `init_boot` installer flow, Type-C serial console, log extraction on failed boot and recovery).
 >
-> Test boot images and checksums are under [Releases](https://github.com/AskaEth/plk110-denial/releases) (current testing tag: `v0.1.0-testing.1`).
+> Test boot images and checksums are under [Releases](https://github.com/AskaEth/plk110-denial/releases) (current testing tag: `v0.1.0-testing.2`).
 
 Working notes, patches and tooling for bringing **Denial Mobile** to the OnePlus 15
 (PLK110, Qualcomm SM8850 / *kaanapali*, device codename *infiniti*), following the
