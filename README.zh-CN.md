@@ -11,7 +11,7 @@
 
 ## 当前状态
 
-前期适配工作已完成；已在本地构建并静态验证 `boot.img`，但**尚未刷机**。
+前期适配工作已完成；已在本地构建并静态验证 `boot.img`，但**尚未刷机**。AD296 面板支持已加入面板驱动并编译通过，但显示仍需真机验证。完整的全模块适配清单与进度见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)。
 
 - 上游 `linux-perpetua` 已包含 `devices/infiniti` 和
   `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`。
@@ -37,6 +37,7 @@
 
 - [`README.zh-CN.md`](README.zh-CN.md) — 中文说明。
 - [`OUTLINE.md`](OUTLINE.md) — 完整适配大纲、当前进展与构建记录。
+- [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — 100% 全硬件/全模块适配流程、状态清单与验证记录。
 - `patches/` — 面向 `linux-perpetua` 的 PLK110 补丁。
 
 ## 参考资料

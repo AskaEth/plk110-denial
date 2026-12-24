@@ -4,6 +4,8 @@
 
 最后调研日期：2026-12-24
 
+全硬件/全模块适配流程与进度见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)。
+
 ---
 
 ## 1. 关键调研结论

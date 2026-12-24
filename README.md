@@ -14,7 +14,10 @@ official `init_boot` installer path:
 ## Status
 
 Preliminary adaptation work is complete; a local `boot.img` has been built and
-statically verified, but **has not been flashed yet**.
+statically verified, but **has not been flashed yet**. AD296 panel support is
+added to the panel driver and compiles, but display bring-up is still pending
+on real hardware. See [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) for the
+full per-module checklist and progress.
 
 - Upstream `linux-perpetua` already contains `devices/infiniti` and
   `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`.
@@ -53,6 +56,7 @@ statically verified, but **has not been flashed yet**.
 ## Files
 
 - [`OUTLINE.md`](OUTLINE.md) — full adaptation outline, status and build notes.
+- [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — 100% hardware/module adaptation workflow, status and checklist.
 - `patches/` — patches against `linux-perpetua` for PLK110.
 
 ## References
