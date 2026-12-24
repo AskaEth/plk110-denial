@@ -19,7 +19,7 @@
 | 能力 | 状态 | 说明 |
 | --- | --- | --- |
 | modem 固件/remoteproc/IPA/QRTR | 🟡 | 配置与固件准备完成；未真机验证 |
-| SIM / PIN | 🟡 | dmail UIM 支持；需要 `dmail/device.toml` 与真机测试 |
+| SIM / PIN | 🟡 | dmail UIM 支持；`dmail/device.toml` 与 `modem=dmail` 已补入 tail；待真机测试 |
 | 2G / 3G / 4G / 5G 驻网 | 🟡 | dmail 支持网络类型切换与 SA/NSA 判定；实际频段/运营商/固件未验证 |
 | 移动数据 | 🟡 | dmail WDS -> rmnet + IPA；`dmail/device.toml`（IPA/DPM/QMAP）与 `modem=dmail` 已加入 boot tail；未真机验证 |
 | 短信 SMS | 🟡 | dmail WMS 已实现；设备配置已加入 tail；OnePlus 15 待真机 |
@@ -35,15 +35,19 @@
 
 - `phonewave/devices/infiniti/boot/tail/dmail/device.toml`：Kaanapali IPA/DPM/QMAP/MTU 配置 + `[ims]` 字段（按目标机 stock 的 `ro.product.*`、`ro.build.id`、Android release/SDK 可在 `/etc/dmail/device.toml` 覆盖）。
 - `phonewave/devices/infiniti/boot/tail/phone.conf`：增加 `modem=dmail`，确保 tail 生成 `dmail.service`。
-- 验证：`phonewave-tail: all checks pass`；两版 boot tail 已重新打包并包含该配置。
+- `phonewave/devices/infiniti/boot/tail/dmail/feature-map` + `systemd/system/oplus-feature-map.service` + `dmail.service.d/10-feature-map.conf`：在 dmail 启动 modem 前，从 `oplusreserve1` 读取 XML `<Feature>` 记录并写入 `/sys/devices/platform/project-info/feature_map`，避免 modem 无 IMEI / illegal ME（`oplus-project` 驱动只分配 SMEM item，不负责填充）。
+- 同步 `stock-firmware.sha256` 为 PLK110 启动槽基线，并在 `stock-firmware.conf` 的 `required` 中加入 `modem.mdt`、`modem_dtb.mdt`、`ipa_fws.mdt`，缺失时在救援屏提前拦截。
+- `scripts/bringup-check.sh` 与 `docs/FIRST_BOOT_CHECKLIST.md` 的 modem 检查改为 `dmailctl`/dmail/rmtfs/tqftpserv/`feature_map`，不再以 ModemManager/mmcli 为主。
+- 内核/DTS 基带审查：`remoteproc_mpss`、`ipa`、`rmtfs_mem`、QRTR/glink/rpmsg、`CONFIG_QCOM_OPLUS_PROJECT` 与固件路径齐全，无需额外 DTS 修改；memshare/下游 msm-imem 节点不是主线必需。
+- 验证：`phonewave-tail: all checks pass`；feature_map XML 提取逻辑在本机只读验证通过；两版 boot tail 已重新打包并包含上述配置。
 
 可继续离线补：
 
-- 内核/DTS 基带节点审查（对比同 SoC 的 NX809J / OnePlus Pad4），若发现缺失可补 DTS/配置。
 - 音频 topology/UCM 基础与 `Voice Call` verb（与 DP 音频共用音频适配；仍缺 `devices/infiniti/audio/voice.toml`、`OnePlus-15-voice.bin` 与 `VoiceCall.conf`）。
 
 ## 4. 无法离线完成、必须真机/外部条件的项
 
+- IMEI / `feature_map` 实际写入与 modem `GeneralError`/illegal ME 行为、PAS 对 PLK110 签名固件的认证：虽有服务写入 feature map，仍必须真机确认。
 - 实际射频驻网、2G/3G/4G/5G 频段与载波聚合：取决于天线、modem 固件、SIM、运营商与地区网络。
 - VoLTE/IMS 注册与 PDC 载波配置：取决于运营商是否下发/支持以及 modem 固件行为；`[ims]` 字段需与目标机 stock 属性一致。
 - 通话双向音频：除基础 topology/UCM 外，还需要 OnePlus 15 stock ACDB/voice profile、`Voice Call` policy PCM/听筒/扬声器/麦克风路由与回声消除调参。

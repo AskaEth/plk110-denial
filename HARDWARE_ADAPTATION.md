@@ -252,6 +252,7 @@
 - 离线收尾：补丁 `0009`（dt-bindings 允许 ramoops 动态保留内存）、`0010`（pstore/ram 支持动态 reserved-memory 区域）、`0011`（infiniti 增加 stock 布局的 ramoops 节点：2×512 KiB crash dump、256 KiB console、1 MiB pmsg）；补丁 `0008` 改用 debugfs 开关 `usb_f_ecm_auto_enable`，不再使用 module_param；debug 配置不启用该延迟，ACM 串口 console 与 ECM 同时自动启用。`devices/check`（含 dt-schema 与 hygiene）通过；daily/debug 两版镜像重编并通过 AVB/解包静态校验，模块清单一致（各 969 个模块）；`bringup-check.sh` 与 `FIRST_BOOT_CHECKLIST.md` 增加 ramoops / ECM 开关检查。
 - 补充 DisplayPort 音频内核链路：补丁 `0012` 在 `sound` 节点增加 `DisplayPort Playback` DAI link（`mdss_dp0` ↔ `q6apmbedai DISPLAY_PORT_RX_0`），checkpatch 与 `devices/check` 通过，两版镜像重编通过 AVB/解包校验；用户态 AudioReach topology 与 UCM 路由待补。 另已完成用户态调研与 OnePlus-15 topology/UCM 草稿（m4 展开及 `alsatplg` 离线编译通过，尚未接入正式镜像/根文件系统），详见 `notes/dp-audio.md`。
 - 基带离线补全：`phonewave/devices/infiniti/boot/tail/dmail/device.toml` 与 `phone.conf` 的 `modem=dmail` 已加入工作副本，`phonewave-tail` 检查通过；两版 boot 镜像已重新打包并包含该配置；GNSS 的 OnePlus 15 LOC session 拒绝（`GeneralError`）与通话 voice profile/UCM 列为待适配缺陷。
+- 基带补充：新增 `dmail/feature-map` + `oplus-feature-map.service`，启动 modem 前把 `oplusreserve1` 中的 XML `<Feature>` 写入 `/sys/devices/platform/project-info/feature_map`（规避无 IMEI）；同步 PLK110 `stock-firmware.sha256` 并扩展 `required`；`bringup-check.sh`/首启清单改用 `dmailctl` 与 feature_map/rmtfs 检查；内审确认内核/DTS 基带链路无缺口（无需改 DTS，memshare 等下游节点不需要）。
 - **尚未执行真机刷机与硬件验证；AD296 PWM mode2/big-DC 与真实 gamma 校准数据仍需原厂数据/状态机，暂无法离线补齐。**
 
 ## 6. 进度更新规则

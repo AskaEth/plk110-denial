@@ -332,21 +332,26 @@
 - 通过：必需的 `*.mdt` 文件存在，且第 3.2 项无 modem/DSP 固件加载失败。
 - 失败 / 告警：文件缺失 → `WARN`，先确认 `stock-firmware` 服务是否已运行/挂载（PLK110 固件哈希清单与上游不同只产生警告）。
 
-### 8.3 ModemManager / mmcli 状态
+### 8.3 dmail / modem 用户态状态
 
 - 命令：
-  - `mmcli -L`
-  - `mmcli -m 0`（**完整输出含 IMEI/设备标识，禁止原样粘贴到仓库或 issue**；只看 state、signal quality、registration 等安全字段）
-- 预期证据：列出至少一个 modem；`state` 为 `registered`（插入 SIM 且解锁 PIN 后）；可见信号质量/接入技术字段。
-- 通过：modem 对象存在且注册成功（`registered`/`home`/`roaming`）。
-- 失败 / 告警：无 modem 对象 → `FAIL`（确认 ModemManager 运行）；有 modem 但未注册 → `WARN`，检查 SIM、PIN、频段/区域配置与天线；`mmcli` 未安装或权限不足 → `SKIP`，用进程与日志证据补充。
+  - `systemctl status dmail rmtfs tqftpserv`（失败时查 `journalctl -u dmail -b`）
+  - `dmailctl status`（**完整输出含 IMEI 状态、SIM 与运营商等信息，禁止原样粘贴到仓库或 issue**；只摘取 modem/sim/network/signal 等安全字段）
+  - `dmailctl services` 或 `qrtr-lookup`（确认 QRTR 服务可用）
+  - 可选保留 `mmcli -L` / `mmcli -m 0` 作为 ModemManager 环境对照，但本项目镜像由 `dmail` 替代 ModemManager
+- 预期证据：`dmail` 运行；`modem: online`；`imei 1/2: valid`；SIM 为 `usim ready`（PIN 解锁后）；`network:` 显示 registered 及接入技术（2G/3G/4G/5G 视网络）；`signal:` 有值。
+- 通过：dmail 正常运行且驻网（registered/home/roaming）。
+- 失败 / 告警：`dmail` 未运行/无输出 → `FAIL`（确认 tail 的 `phone.conf` 含 `modem=dmail` 且 `dmail/device.toml` 存在）；有 modem 但未注册 → `WARN`，检查 SIM、PIN、频段/区域配置与天线；仅 ModemManager 而 dmail 未运行需确认是否使用正确镜像包。
 
-### 8.4 用户态进程与日志
+### 8.4 用户态进程、feature_map 与日志
 
-- 命令：`pgrep -a dmail`、`pgrep -a ModemManager`；`dmesg | grep -iE -e 'remoteproc' -e 'q6v5' -e 'mdt' -e 'modem' -e 'qrtr' -e 'ipa' | tail -n 30`
-- 预期证据：`dmail` 与/或 `ModemManager` 运行；日志无 remoteproc/QMI/modem 固件错误。
-- 通过：至少一个 modem 用户态进程运行且日志无错误。
-- 失败 / 告警：两者都未运行 → `WARN`/`FAIL`（结合系统服务节）；日志错误 → `FAIL`。
+- 命令：
+  - `pgrep -a dmail`、`pgrep -a rmtfs`、`pgrep -a tqftpserv`
+  - `ls -l /sys/devices/platform/project-info/feature_map`，`tr -d '\0' < /sys/devices/platform/project-info/feature_map | head -c 200`（只看是否包含 `<Feature>`，不要粘贴序列号/IMEI）
+  - `dmesg | grep -iE -e 'remoteproc' -e 'q6v5' -e 'mdt' -e 'modem' -e 'qrtr' -e 'ipa' -e 'oplus-project' | tail -n 30`
+- 预期证据：`dmail`（以及 rmtfs/tqftpserv）运行；`feature_map` 非空并包含 `<Feature>` 记录（来自 `oplusreserve1`）；日志无 remoteproc/QMI/modem 固件错误。
+- 通过：dmail 运行、feature_map 有内容且日志无错误。
+- 失败 / 告警：dmail 未运行 → `WARN`/`FAIL`（结合系统服务节）；`feature_map` 为空或缺失 → `WARN`，modem 可能没有 IMEI（检查 `oplus-feature-map.service` 与 `oplusreserve1` 分区）；日志错误 → `FAIL`。
 
 ### 8.5 基带手动功能测试
 

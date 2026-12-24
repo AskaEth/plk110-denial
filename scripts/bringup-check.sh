@@ -778,7 +778,24 @@ check_modem() {
     note "modem device nodes present:$wwans"
   fi
 
-  if have mmcli; then
+  if have dmailctl; then
+    dstatus=$(dmailctl status 2>/dev/null || true)
+    if [ -z "$dstatus" ]; then
+      warn "dmailctl status returned no output (dmail not on D-Bus, not started, or access denied)"
+    else
+      pass "dmailctl status succeeded"
+      safe=$(printf '%s\n' "$dstatus" | grep -E '^(modem:|imei [12]:|sessions:|sim [12]:|network:|usage |operator:|roaming:|signal:)' | head -n 20 | redact || true)
+      if [ -n "$safe" ]; then
+        note "dmail status fields (identifiers omitted):"
+        printf '%s\n' "$safe" | indent
+      fi
+      if printf '%s\n' "$dstatus" | grep -qE '^network: .*registered'; then
+        pass "dmail reports a registered network"
+      else
+        warn "dmail does not report a registered network (SIM missing, PIN locked or not attached)"
+      fi
+    fi
+  elif have mmcli; then
     mm_list=$(mmcli -L 2>/dev/null || true)
     if [ -z "$mm_list" ]; then
       warn "mmcli returned no output (ModemManager may be stopped or access denied)"
@@ -803,10 +820,26 @@ check_modem() {
       fi
     fi
   else
-    skip "mmcli not installed; modem userland checks limited to processes/sysfs"
+    skip "dmailctl/mmcli not installed; modem userland checks limited to processes/sysfs"
   fi
 
-  for n in dmail ModemManager; do
+  if [ -e /dev/qcom_rmtfs_mem1 ]; then
+    pass "qcom_rmtfs_mem1 is present"
+  else
+    note "qcom_rmtfs_mem1 is not present (rmtfs memory may be absent)"
+  fi
+  fm=/sys/devices/platform/project-info/feature_map
+  if [ -e "$fm" ]; then
+    if [ -r "$fm" ] && [ "$(tr -d '\0' < "$fm" 2>/dev/null | wc -c)" -gt 0 ]; then
+      pass "project-info feature_map is populated"
+    else
+      warn "project-info feature_map is empty (modem may start without IMEI; check oplusreserve1/service)"
+    fi
+  else
+    note "project-info feature_map attribute not present"
+  fi
+
+  for n in dmail rmtfs tqftpserv ModemManager; do
     if proc_running "$n"; then
       procs="$procs $n"
     fi

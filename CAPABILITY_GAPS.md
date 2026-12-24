@@ -16,7 +16,8 @@
 | 双卡双待 | 设计限制 | 🟡 仅单卡激活 | dmail 设计为一次启用一张 SIM，可通过设置切换卡槽，不支持同时双卡待机 | 需 dmail/用户态架构开发，非当前配置可补 |
 | eSIM / eUICC | 未实现 | ⬜ 不可用 | 需要 LPA/eUICC 用户态服务与 modem 侧配置，当前未实现/未验证 | 不能仅靠当前离线配置补齐 |
 | GNSS / 定位 | 能力缺陷/阻塞 | ❌ 当前不可用 | 见下方 §3.1：OnePlus 15 上 dmail 的 LOC session 被 modem 以 GeneralError 拒绝 | 需 QMI LOC 适配，离线配置不能解决 |
-| 基带内核/DTS 链路（MPSS remoteproc、IPA、QRTR、rmnet） | 待审计 | 🟡 静态配置基本就绪 | 设备树和模块已配置 `remoteproc_mpss`、`ipa`、`rmnet`、`qrtr`、`q6v5_pas` 等；同平台缺口审查结果待补充 | 若发现缺失可离线补 DTS/配置；modem 固件行为需真机 |
+| 基带内核/DTS 链路（MPSS remoteproc、IPA、QRTR、rmnet） | 未验证 | 🟡 静态审查无缺口 | 设备树和模块已配置 `remoteproc_mpss`、`ipa`、`rmtfs_mem`、`rmnet`、`qrtr`、`q6v5_pas`、`CONFIG_QCOM_OPLUS_PROJECT` 等；与同 SoC 参考一致，PAS 认证与 modem 固件行为需真机 | 无需离线改 DTS；真机验证 |
+| IMEI / modem feature map（`oplus-project`） | 集成缺口（已离线补，待真机） | 🟡 服务已加入 tail | `oplus-project` 只分配 SMEM item，不填充 XML `<Feature>`；无内容会导致 modem 无 IMEI。已加 `dmail/feature-map` + `oplus-feature-map.service`，启动 modem 前从 `oplusreserve1` 提取 XML 写入 sysfs | 离线逻辑已补；实际写入/IMEI 识别需真机 |
 
 ## 2. 蓝牙与蓝牙音频
 
