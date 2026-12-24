@@ -15,7 +15,7 @@
 | 通话音频（听筒/扬声器/麦克风/免提） | 能力缺口 | ⬜ 当前不可用 | OnePlus 15 音频 topology/UCM 尚未接入，缺少 `Voice Call` UCM verb 与 kernel/ADSP 通话语音路由；`callaudio` 无可切换 profile | 可离线准备 topology/UCM 草稿；实际路由、回声消除和音量需真机调试 |
 | 双卡双待 | 设计限制 | 🟡 仅单卡激活 | dmail 设计为一次启用一张 SIM，可通过设置切换卡槽，不支持同时双卡待机 | 需 dmail/用户态架构开发，非当前配置可补 |
 | eSIM / eUICC | 未实现 | ⬜ 不可用 | 需要 LPA/eUICC 用户态服务与 modem 侧配置，当前未实现/未验证 | 不能仅靠当前离线配置补齐 |
-| GNSS / 定位 | 未验证 | 🟡 未验证 | dmail Location1 已实现，但需天线、固件与真机验证 | 需真机 |
+| GNSS / 定位 | 能力缺陷/阻塞 | ❌ 当前不可用 | 见下方 §3.1：OnePlus 15 上 dmail 的 LOC session 被 modem 以 GeneralError 拒绝 | 需 QMI LOC 适配，离线配置不能解决 |
 | 基带内核/DTS 链路（MPSS remoteproc、IPA、QRTR、rmnet） | 待审计 | 🟡 静态配置基本就绪 | 设备树和模块已配置 `remoteproc_mpss`、`ipa`、`rmnet`、`qrtr`、`q6v5_pas` 等；同平台缺口审查结果待补充 | 若发现缺失可离线补 DTS/配置；modem 固件行为需真机 |
 
 ## 2. 蓝牙与蓝牙音频
@@ -39,6 +39,15 @@
 | **DP 音频输出** | **能力缺陷** | ❌ 当前不可用 | 内核 DAI link 已补（补丁 `0012`），但官方 rootfs 与 phonewave 尚未接入 OnePlus-15 的 AudioReach topology（`qcom/kaanapali/OnePlus-15-tplg.bin`）和 UCM（`OnePlus-15/HiFi.conf`）；草稿已离线编译但未打包/未真机验证 | 可离线完成 topology/UCM 草稿并打包；实际出声需真机与支持音频的 DP sink |
 | DP 音频高规格/多声道 | 限制 | ⬜ 未支持 | `sc8280xp` 机器驱动当前将 BE 固定为 48 kHz / 2 声道；需扩展 convert 属性或调整机器驱动 | 后续可修改驱动/DTS；非当前首要缺口 |
 | USB ACM 串口 + ECM 网卡同时启用 | 已验证配置，未真机 | 🟡 配置就绪 | 两版均保留 ACM+ECM；debug 额外启用 ACM 内核 console 与 ECM 自动启用；尚未真机枚举验证 | 需真机 |
+
+## 3.1 Wi-Fi 7 与 GNSS / GPS
+
+| 能力项 | 类型 | 当前状态 | 原因 / 缺口 | 离线能否补 |
+| --- | --- | --- | --- | --- |
+| Wi-Fi（WCN7860 / ath12k） | 未验证 | 🟡 配置就绪 | `ath12k` + `ath12k_wifi7` 模块、`WCN7860/hw2.0` 固件（amss/m3/board/aux/regdb）和 PCIe 节点已打包；上游参考 Wi-Fi 工作，当前构建未真机验证 | 需真机；可先用 `iw`/`nmcli` 验证 |
+| Wi-Fi 7（802.11be / EHT） | 硬件/驱动支持，特性未逐项验证 | 🟡 部分验证参考 | ath12k 支持 802.11be（wifi7 模块），同 WCN7860 参考设备验证过 160 MHz EHT 2x2；320 MHz、MLO、6 GHz 与 AP/路由器/地区 regdb 相关，当前未逐项验证 | 需真机、Wi-Fi 7 路由器与法规配置验证；不能声称所有 Wi-Fi 7 特性“完美” |
+| GNSS / GPS（modem QMI LOC） | 能力缺陷/阻塞 | ❌ 当前不可用（OnePlus 15 已知 session 拒绝） | dmail Location1 已实现，但 `services/modem/dmail/src/location.rs` / `DESIGN.md` 记录：OnePlus 15（SM8850）可注册 privileged client，随后 LOC session 返回 `GeneralError`；上游参考 GNSS 为 partial，等 `linux-perpetua #144` 与 modem 相关 PR | 需要 QMI LOC client/session 协议工作或 modem/用户态适配；仅靠当前离线配置无法解决 |
+| GNSS 冷启动辅助（XTRA/粗定位） | 限制 | ⬜ 未验证 | 依赖数据网络下载 XTRA、时间同步与可选 Wi-Fi 定位；无粗定位时冷启动可能需要数分钟 | 需要真机与网络条件验证 |
 
 ## 4. 其他已明确的未完成项（非本轮提问，但同属能力缺陷）
 
