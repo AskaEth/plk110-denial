@@ -1,0 +1,71 @@
+From 1f9453c02b556157d50d3cc1383f06f84257afa2 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Thu, 24 Dec 2026 17:40:30 +0800
+Subject: [PATCH] debug: enable Type-C ACM serial console and pass ttyGS0
+ bootargs
+
+Add a CONFIG_USB_F_ACM_CONSOLE option that registers the first ACM
+serial function as a kernel console when created, and add console=ttyGS0
+to the infiniti bootargs. Used by the debug boot image variant so kernel
+logs are available over USB-C serial once init_boot brings up the ACM
+gadget; daily builds keep the option disabled.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts |  2 +-
+ drivers/usb/gadget/Kconfig                             | 10 ++++++++++
+ drivers/usb/gadget/function/f_acm.c                    |  4 ++++
+ 3 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index 8968c704c..c06ea8b94 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -1416,7 +1416,7 @@ chosen {
+ 		ranges;
+ 
+ 		/* The init_boot every phone shares carries the boot userspace. */
+-		bootargs = "rdinit=/init console=tty0 panic=0 loglevel=7 log_buf_len=2M bootconfig";
++		bootargs = "rdinit=/init console=tty0 console=ttyGS0 panic=0 loglevel=7 log_buf_len=2M bootconfig";
+ 
+ 		fdt-handoff {
+ 			stock-compatible = "qcom,canoe";
+diff --git a/drivers/usb/gadget/Kconfig b/drivers/usb/gadget/Kconfig
+index 76521555e..eeaca56cf 100644
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -150,6 +150,16 @@ config USB_LIBCOMPOSITE
+ config USB_F_ACM
+ 	tristate
+ 
++config USB_F_ACM_CONSOLE
++	bool "Enable ACM serial console by default"
++	depends on USB_F_ACM
++	depends on U_SERIAL_CONSOLE
++	help
++	  Register the first ACM serial function as a kernel console when the
++	  function instance is created. This allows kernel boot messages to be
++	  read over the USB CDC ACM serial port without userspace writing the
++	  configfs "console" attribute. Intended for debug builds.
++
+ config USB_F_SS_LB
+ 	tristate
+ 
+diff --git a/drivers/usb/gadget/function/f_acm.c b/drivers/usb/gadget/function/f_acm.c
+index c628d02bf..d7ec43b08 100644
+--- a/drivers/usb/gadget/function/f_acm.c
++++ b/drivers/usb/gadget/function/f_acm.c
+@@ -893,6 +893,10 @@ static struct usb_function_instance *acm_alloc_instance(void)
+ 		kfree(opts);
+ 		return ERR_PTR(ret);
+ 	}
++#ifdef CONFIG_USB_F_ACM_CONSOLE
++	if (opts->port_num == 0)
++		(void)gserial_set_console(opts->port_num, "1", 1);
++#endif
+ 	config_group_init_type_name(&opts->func_inst.group, "",
+ 			&acm_func_type);
+ 	return &opts->func_inst;
+-- 
+2.34.1
+

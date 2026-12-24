@@ -62,7 +62,8 @@ full per-module checklist and progress.
 - [`docs/FIRST_BOOT_CHECKLIST.md`](docs/FIRST_BOOT_CHECKLIST.md) — first-boot verification checklist.
 - [`docs/BUILDING.md`](docs/BUILDING.md) — build prerequisites and boot-image workflow.
 - `scripts/bringup-check.sh` — read-only post-flash diagnostic script.
-- `scripts/build-boot-local.sh` — sanitized local boot-image build helper.
+- `scripts/build-boot-local.sh` — sanitized local build helper (emits daily + debug boot images).
+- `scripts/infiniti-debug.config` — debug-variant kernel config fragment (pstore/ftrace + Type-C ACM serial console).
 - `notes/ad296-display-features.md` — AD296 display feature porting notes.
 - `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR, ADFR, timing-switch compensation notes.
 - `notes/patch-hygiene.md` — checkpatch/applicability cleanup record.

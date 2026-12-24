@@ -43,7 +43,8 @@
 - [`docs/FIRST_BOOT_CHECKLIST.md`](docs/FIRST_BOOT_CHECKLIST.md) — 首次启动验证清单。
 - [`docs/BUILDING.md`](docs/BUILDING.md) — 构建依赖与 boot 镜像流程说明。
 - `scripts/bringup-check.sh` — 刷机后只读诊断脚本。
-- `scripts/build-boot-local.sh` — 脱敏的本地 boot 镜像构建脚本。
+- `scripts/build-boot-local.sh` — 脱敏的本地构建脚本（同时生成 daily/debug 两版启动镜像）。
+- `scripts/infiniti-debug.config` — debug 版内核配置片段（pstore/ftrace + Type-C ACM 串口控制台）。
 - `notes/ad296-display-features.md` — AD296 显示特性移植说明。
 - `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR、ADFR、timing-switch compensation 说明。
 - `notes/patch-hygiene.md` — checkpatch 与补丁可应用性清理记录。

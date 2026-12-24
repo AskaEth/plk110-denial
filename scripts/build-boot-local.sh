@@ -1,37 +1,49 @@
 #!/usr/bin/env bash
-# Build a Denial Mobile boot.img for OnePlus 15 (PLK110 / infiniti).
+# Build Denial Mobile boot images (daily + debug) for OnePlus 15 (PLK110 / infiniti).
 #
 # Packages an already-built linux-perpetua Image, stripped kernel modules, the
-# device boot-tail files and the private firmware overrides into an Android GKI
-# boot image, using the phone's own stock boot.img as header/AVB template, then
-# verifies the result statically. This script never talks to the device.
+# device boot-tail files and the private firmware overrides into Android GKI
+# boot images, using the phone's own stock boot.img as header/AVB template, then
+# verifies each result statically. This script never talks to the device.
+#
+# By default it builds BOTH variants:
+#   daily  normal configuration, output boot-daily.img
+#   debug  daily configuration + scripts/infiniti-debug.config, output boot-debug.img
 #
 # All local paths come from environment variables (see docs/BUILDING.md):
-#   WORKDIR, DEVICE, KERNEL_SRC, BUILD_DIR, PHONEWAVE_DIR, VAULT_DIR,
-#   STOCK_BOOT, STOCK_BOOT_SHA256, OUTPUT_DIR, FIRMWARE_TAIL_DIR,
-#   STOCK_FIRMWARE_SHA256, TAIL_DIR, BOOT_TAIL, ANDROID_GKI,
-#   TOOLCHAIN_PATH, TOOLS_PATH, BUILD_KERNEL, ARCH, LLVM
+#   WORKDIR, DEVICE, VARIANT(S), KERNEL_SRC, BUILD_DIR, DEBUG_BUILD_DIR,
+#   DEBUG_CONFIG, PHONEWAVE_DIR, VAULT_DIR, STOCK_BOOT, STOCK_BOOT_SHA256,
+#   OUTPUT_DIR, FIRMWARE_TAIL_DIR, STOCK_FIRMWARE_SHA256, TAIL_DIR, BOOT_TAIL,
+#   ANDROID_GKI, TOOLCHAIN_PATH, TOOLS_PATH, BUILD_KERNEL, JOBS, ARCH, LLVM
 set -euo pipefail
 
 usage() {
 	cat <<'EOF'
-Usage: build-boot-local.sh [--build-kernel] [--output DIR] [OUTPUT_DIR]
+Usage: build-boot-local.sh [--build-kernel] [--variant LIST] [--output DIR] [OUTPUT_DIR]
 
-Build a Denial Mobile boot.img for OnePlus 15 (PLK110 / infiniti) from a
-linux-perpetua build tree and a private vault. See docs/BUILDING.md for the
-full prerequisite list and vault layout.
+Build Denial Mobile boot images for OnePlus 15 (PLK110 / infiniti) from a
+linux-perpetua build tree and a private vault. By default two variants are
+built and written to OUTPUT_DIR:
+
+  boot-daily.img   normal configuration (daily use)
+  boot-debug.img   daily configuration + scripts/infiniti-debug.config
 
 Options:
-  --build-kernel    Run devices/config and `make Image modules` in BUILD_DIR
-                    before packaging (same as BUILD_KERNEL=1).
+  --build-kernel    Run devices/config and `make Image modules` for the
+                    selected variant(s) before packaging (same as BUILD_KERNEL=1).
+  --variant LIST    Comma/space-separated variants: daily, debug, or both
+                    (default: "daily debug").
   --output DIR      Write release output to DIR (same as OUTPUT_DIR or the
                     single positional OUTPUT_DIR).
   -h, --help        Show this help.
 
 Environment variables and defaults (WORKDIR defaults to the current directory):
   DEVICE                  infiniti
+  VARIANTS                "daily debug"
   KERNEL_SRC              $WORKDIR/linux-perpetua
   BUILD_DIR               $WORKDIR/build-$DEVICE
+  DEBUG_BUILD_DIR         $WORKDIR/build-$DEVICE-debug
+  DEBUG_CONFIG            $SCRIPT_DIR/infiniti-debug.config
   PHONEWAVE_DIR           $WORKDIR/phonewave
   VAULT_DIR               $WORKDIR/vault/$DEVICE
   STOCK_BOOT              $VAULT_DIR/stock/boot.img
@@ -44,7 +56,8 @@ Environment variables and defaults (WORKDIR defaults to the current directory):
   ANDROID_GKI             $KERNEL_SRC/devices/boot/android-gki
   TOOLCHAIN_PATH          unset (colon-separated dirs prepended to PATH)
   TOOLS_PATH              unset (colon-separated dirs prepended to PATH)
-  BUILD_KERNEL            0 (set to 1 to configure and build the kernel)
+  BUILD_KERNEL            0 (set to 1 to configure and build kernel(s))
+  JOBS                    nproc
   ARCH                    arm64
   LLVM                    1
 EOF
@@ -61,6 +74,7 @@ info() {
 
 build_kernel=${BUILD_KERNEL:-0}
 output_override=
+variants_arg=${VARIANTS:-"daily debug"}
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	-h|--help)
@@ -70,6 +84,11 @@ while [ "$#" -gt 0 ]; do
 	--build-kernel)
 		build_kernel=1
 		shift
+		;;
+	--variant)
+		[ "$#" -ge 2 ] || die "--variant requires a list"
+		variants_arg=$2
+		shift 2
 		;;
 	--output)
 		[ "$#" -ge 2 ] || die "--output requires a directory"
@@ -87,10 +106,13 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WORKDIR=${WORKDIR:-$PWD}
 DEVICE=${DEVICE:-infiniti}
 KERNEL_SRC=${KERNEL_SRC:-$WORKDIR/linux-perpetua}
 BUILD_DIR=${BUILD_DIR:-$WORKDIR/build-$DEVICE}
+DEBUG_BUILD_DIR=${DEBUG_BUILD_DIR:-$WORKDIR/build-$DEVICE-debug}
+DEBUG_CONFIG=${DEBUG_CONFIG:-$SCRIPT_DIR/infiniti-debug.config}
 PHONEWAVE_DIR=${PHONEWAVE_DIR:-$WORKDIR/phonewave}
 VAULT_DIR=${VAULT_DIR:-$WORKDIR/vault/$DEVICE}
 STOCK_BOOT=${STOCK_BOOT:-$VAULT_DIR/stock/boot.img}
@@ -102,6 +124,7 @@ BOOT_TAIL=${BOOT_TAIL:-$PHONEWAVE_DIR/image/boot-tail}
 ANDROID_GKI=${ANDROID_GKI:-$KERNEL_SRC/devices/boot/android-gki}
 ARCH=${ARCH:-arm64}
 LLVM=${LLVM:-1}
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 1)}
 
 if [ -n "${TOOLCHAIN_PATH:-}" ]; then
 	PATH=$TOOLCHAIN_PATH:$PATH
@@ -117,8 +140,27 @@ case "$OUTPUT_DIR" in
 	;;
 esac
 
+# Parse variants: accepts comma and/or whitespace separated list.
+variants=()
+for word in ${variants_arg//,/ }; do
+	case "$word" in
+	daily|debug)
+		variants+=("$word")
+		;;
+	both)
+		variants+=("daily" "debug")
+		;;
+	*)
+		die "unknown variant '$word' (expected daily, debug, or both)"
+		;;
+	esac
+done
+[ "${#variants[@]}" -gt 0 ] || die "no variants selected"
+if [[ " ${variants[*]} " == *" debug "* ]] && [ ! -f "$DEBUG_CONFIG" ]; then
+	die "debug variant selected but DEBUG_CONFIG not found: $DEBUG_CONFIG"
+fi
+
 [ -d "$KERNEL_SRC" ] || die "kernel source not found: $KERNEL_SRC"
-[ -d "$BUILD_DIR" ] || die "kernel build dir not found: $BUILD_DIR"
 [ -d "$PHONEWAVE_DIR" ] || die "phonewave checkout not found: $PHONEWAVE_DIR"
 [ -d "$TAIL_DIR" ] || die "device boot-tail dir not found: $TAIL_DIR"
 [ -x "$BOOT_TAIL" ] || die "boot-tail helper not executable: $BOOT_TAIL"
@@ -150,81 +192,104 @@ info "Verifying private firmware tail checksums"
 	awk '$2 != "SHA256SUMS" && $2 != "./SHA256SUMS"' SHA256SUMS | sha256sum -c --quiet -
 ) || die "firmware tail checksum verification failed"
 
-if [ "$build_kernel" = 1 ]; then
-	info "Configuring kernel for $DEVICE in $BUILD_DIR"
-	(
-		cd "$KERNEL_SRC"
-		ARCH="$ARCH" LLVM="$LLVM" devices/config "$DEVICE" "$BUILD_DIR"
-	)
-	info "Building kernel Image and modules"
-	make -C "$KERNEL_SRC" ARCH="$ARCH" LLVM="$LLVM" O="$BUILD_DIR" Image modules
-fi
+build_variant() {
+	local variant=$1
+	local build_dir=$2
+	local out="$OUTPUT_DIR/$variant"
 
-for f in "arch/$ARCH/boot/Image" .config System.map include/config/kernel.release; do
-	[ -f "$BUILD_DIR/$f" ] || die "missing build artifact: $BUILD_DIR/$f (build the kernel first or use --build-kernel)"
-done
+	if [ "$build_kernel" = 1 ]; then
+		info "Configuring kernel ($variant) in $build_dir"
+		(
+			cd "$KERNEL_SRC"
+			ARCH="$ARCH" LLVM="$LLVM" devices/config "$DEVICE" "$build_dir"
+		)
+		if [ "$variant" = debug ]; then
+			info "Merging debug kernel config fragment: $DEBUG_CONFIG"
+			(
+				cd "$KERNEL_SRC"
+				ARCH="$ARCH" LLVM="$LLVM" scripts/kconfig/merge_config.sh -Q \
+					-O "$build_dir" "$build_dir/.config" "$DEBUG_CONFIG" \
+					> "$build_dir/debug-config.log"
+			) || die "failed to merge debug config fragment (see $build_dir/debug-config.log)"
+			make -s -C "$KERNEL_SRC" ARCH="$ARCH" LLVM="$LLVM" O="$build_dir" olddefconfig
+		fi
+		info "Building kernel Image and modules ($variant, -j$JOBS)"
+		make -C "$KERNEL_SRC" -j"$JOBS" ARCH="$ARCH" LLVM="$LLVM" O="$build_dir" Image modules
+	fi
 
-release=$(cat "$BUILD_DIR/include/config/kernel.release")
-[ -n "$release" ] || die "empty kernel release from $BUILD_DIR/include/config/kernel.release"
-info "Kernel release: $release ($DEVICE)"
+	[ -d "$build_dir" ] || die "kernel build dir not found for $variant: $build_dir"
+	for f in "arch/$ARCH/boot/Image" .config System.map include/config/kernel.release; do
+		[ -f "$build_dir/$f" ] || die "missing build artifact ($variant): $build_dir/$f (build the kernel first or use --build-kernel)"
+	done
 
-rm -rf "$OUTPUT_DIR/artifacts" "$OUTPUT_DIR/modules-root" "$OUTPUT_DIR/evidence"
-mkdir -p "$OUTPUT_DIR/artifacts" "$OUTPUT_DIR/modules-root" "$OUTPUT_DIR/evidence"
+	local release
+	release=$(cat "$build_dir/include/config/kernel.release")
+	[ -n "$release" ] || die "empty kernel release from $build_dir/include/config/kernel.release"
+	info "Kernel release: $release ($DEVICE/$variant)"
 
-cp -f "$BUILD_DIR/arch/$ARCH/boot/Image" "$OUTPUT_DIR/artifacts/Image"
-cp -f "$BUILD_DIR/.config" "$OUTPUT_DIR/artifacts/kernel.config"
-cp -f "$BUILD_DIR/System.map" "$OUTPUT_DIR/artifacts/System.map"
-if [ -f "$BUILD_DIR/Module.symvers" ]; then
-	cp -f "$BUILD_DIR/Module.symvers" "$OUTPUT_DIR/artifacts/Module.symvers"
-fi
+	rm -rf "$out/artifacts" "$out/modules-root" "$out/evidence"
+	mkdir -p "$out/artifacts" "$out/modules-root" "$out/evidence"
 
-python3 - "$OUTPUT_DIR/manifest.json" "$release" "$DEVICE" <<'PY'
+	cp -f "$build_dir/arch/$ARCH/boot/Image" "$out/artifacts/Image"
+	cp -f "$build_dir/.config" "$out/artifacts/kernel.config"
+	cp -f "$build_dir/System.map" "$out/artifacts/System.map"
+	if [ -f "$build_dir/Module.symvers" ]; then
+		cp -f "$build_dir/Module.symvers" "$out/artifacts/Module.symvers"
+	fi
+
+	python3 - "$out/manifest.json" "$release" "$DEVICE" "$variant" <<'PY'
 import json
 import sys
 
 with open(sys.argv[1], "w") as f:
-    json.dump({"release": sys.argv[2], "device": sys.argv[3]}, f)
+    json.dump({"release": sys.argv[2], "device": sys.argv[3], "variant": sys.argv[4]}, f)
 PY
 
-info "Installing stripped modules (INSTALL_MOD_STRIP=1)"
-make -s -C "$KERNEL_SRC" ARCH="$ARCH" LLVM="$LLVM" O="$BUILD_DIR" \
-	INSTALL_MOD_PATH="$OUTPUT_DIR/modules-root" INSTALL_MOD_STRIP=1 modules_install
-[ -d "$OUTPUT_DIR/modules-root/lib/modules/$release" ] ||
-	die "modules_install did not create $OUTPUT_DIR/modules-root/lib/modules/$release"
+	info "Installing stripped modules ($variant, INSTALL_MOD_STRIP=1)"
+	make -s -C "$KERNEL_SRC" ARCH="$ARCH" LLVM="$LLVM" O="$build_dir" \
+		INSTALL_MOD_PATH="$out/modules-root" INSTALL_MOD_STRIP=1 modules_install
+	[ -d "$out/modules-root/lib/modules/$release" ] ||
+		die "modules_install did not create $out/modules-root/lib/modules/$release"
 
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/device/firmware"
-cp -a "$TAIL_DIR/." "$stage/device/"
-cp -a "$FIRMWARE_TAIL_DIR/." "$stage/device/firmware/"
-rm -f "$stage/device/firmware/SHA256SUMS"
-if [ -f "$STOCK_FIRMWARE_SHA256" ]; then
-	cp -f "$STOCK_FIRMWARE_SHA256" "$stage/device/stock-firmware.sha256"
-fi
+	local stage
+	stage=$(mktemp -d)
+	mkdir -p "$stage/device/firmware"
+	cp -a "$TAIL_DIR/." "$stage/device/"
+	cp -a "$FIRMWARE_TAIL_DIR/." "$stage/device/firmware/"
+	rm -f "$stage/device/firmware/SHA256SUMS"
+	if [ -f "$STOCK_FIRMWARE_SHA256" ]; then
+		cp -f "$STOCK_FIRMWARE_SHA256" "$stage/device/stock-firmware.sha256"
+	fi
 
-info "Packing boot tail (erofs)"
-"$BOOT_TAIL" "$OUTPUT_DIR" "$stage/device" "$OUTPUT_DIR/tail.erofs"
-[ -s "$OUTPUT_DIR/tail.erofs" ] || die "boot-tail produced an empty image"
+	info "Packing boot tail ($variant, erofs)"
+	"$BOOT_TAIL" "$out" "$stage/device" "$out/tail.erofs"
+	[ -s "$out/tail.erofs" ] || die "boot-tail produced an empty image"
+	rm -rf "$stage"
 
-info "Packing GKI boot image from stock template"
-"$ANDROID_GKI" boot "$STOCK_BOOT" "$OUTPUT_DIR/artifacts/Image" "$OUTPUT_DIR/boot.img" \
-	"$OUTPUT_DIR/evidence" --tail "$OUTPUT_DIR/tail.erofs"
-[ -f "$OUTPUT_DIR/boot.img" ] || die "boot.img was not created"
+	local boot_name="boot-$variant.img"
+	info "Packing GKI boot image ($variant) from stock template"
+	"$ANDROID_GKI" boot "$STOCK_BOOT" "$out/artifacts/Image" "$out/$boot_name" \
+		"$out/evidence" --tail "$out/tail.erofs"
+	[ -f "$out/$boot_name" ] || die "$boot_name was not created"
 
-info "Running static verification"
-stock_size=$(stat -c %s "$STOCK_BOOT")
-boot_size=$(stat -c %s "$OUTPUT_DIR/boot.img")
-[ "$stock_size" = "$boot_size" ] ||
-	die "boot.img size ($boot_size) differs from stock template partition size ($stock_size)"
+	info "Running static verification ($variant)"
+	local stock_size boot_size
+	stock_size=$(stat -c %s "$STOCK_BOOT")
+	boot_size=$(stat -c %s "$out/$boot_name")
+	[ "$stock_size" = "$boot_size" ] ||
+		die "$boot_name size ($boot_size) differs from stock template partition size ($stock_size)"
 
-avbtool verify_image --image "$OUTPUT_DIR/boot.img" > "$OUTPUT_DIR/evidence/boot.img-verify.txt"
-rm -rf "$OUTPUT_DIR/evidence/verify-unpacked"
-unpack_bootimg --boot_img "$OUTPUT_DIR/boot.img" --out "$OUTPUT_DIR/evidence/verify-unpacked" \
-	> "$OUTPUT_DIR/evidence/verify-header.txt"
-cmp -s "$OUTPUT_DIR/evidence/verify-unpacked/kernel" "$OUTPUT_DIR/artifacts/Image" ||
-	die "unpacked kernel differs from artifacts/Image"
+	# avbtool verify_image looks for <partition_name>.img next to the image.
+	ln -sf "$boot_name" "$out/boot.img"
+	avbtool verify_image --image "$out/boot.img" > "$out/evidence/boot.img-verify.txt"
+	rm -f "$out/boot.img"
+	rm -rf "$out/evidence/verify-unpacked"
+	unpack_bootimg --boot_img "$out/$boot_name" --out "$out/evidence/verify-unpacked" \
+		> "$out/evidence/verify-header.txt"
+	cmp -s "$out/evidence/verify-unpacked/kernel" "$out/artifacts/Image" ||
+		die "unpacked kernel differs from artifacts/Image ($variant)"
 
-python3 - "$OUTPUT_DIR/boot.img" "$OUTPUT_DIR/tail.erofs" <<'PY'
+	python3 - "$out/$boot_name" "$out/tail.erofs" <<'PY'
 import struct
 import sys
 
@@ -241,14 +306,36 @@ if image[start:start + len(tail)] != tail:
 print(f"tail.erofs verified: {len(tail)} bytes at offset {start}")
 PY
 
+	(
+		cd "$out"
+		sha256sum artifacts/Image artifacts/kernel.config tail.erofs "$boot_name" > SHA256SUMS
+	)
+	cp -f "$out/$boot_name" "$OUTPUT_DIR/$boot_name"
+
+	info "Done: $variant"
+	ls -lh "$out/$boot_name" "$out/tail.erofs"
+}
+
+for variant in "${variants[@]}"; do
+	if [ "$variant" = daily ]; then
+		build_variant daily "$BUILD_DIR"
+	else
+		build_variant debug "$DEBUG_BUILD_DIR"
+	fi
+done
+
 (
 	cd "$OUTPUT_DIR"
-	sha256sum artifacts/Image artifacts/kernel.config tail.erofs boot.img > SHA256SUMS
+	{
+		for variant in "${variants[@]}"; do
+			sha256sum "boot-$variant.img"
+		done
+	} > SHA256SUMS
 )
 
-info "Done"
-ls -lh "$OUTPUT_DIR/boot.img" "$OUTPUT_DIR/tail.erofs"
-echo "boot.img:  $OUTPUT_DIR/boot.img"
-echo "tail:      $OUTPUT_DIR/tail.erofs"
-echo "evidence:  $OUTPUT_DIR/evidence"
+info "Summary"
+for variant in "${variants[@]}"; do
+	echo "$variant: $OUTPUT_DIR/boot-$variant.img"
+	echo "  artifacts: $OUTPUT_DIR/$variant"
+done
 echo "checksums: $OUTPUT_DIR/SHA256SUMS"

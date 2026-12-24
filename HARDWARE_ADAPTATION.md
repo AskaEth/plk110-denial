@@ -243,6 +243,7 @@
 - 同步更新进度表：AD296 核心显示、AOD/low-power/HBM/gamma/dynamic-float 标为 🟡（代码就绪待真机），PWM mode2/loading-effect/ADFR/gamma 校准数据标为 ⬜；首启诊断与构建脚本标为 ✅。
 - 第二轮并行完成并集成：`0006` AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation、per-rate timing-switch），集成时修复编译问题（`adfr_reg` 改用 `mipi_dsi_dcs_write_var_seq_multi`）后编译通过；`0001`/`0002`/`0003`/`0005` 补丁完成 commit description/Signed-off-by 与超长行清理，checkpatch 全部 0 errors / 0 warnings；`notes/patch-hygiene.md`、`notes/ad296-remaining-display.md` 已入库。
 - 重新编译 `Image + modules` 并打包 `boot.img`，`devices/check`（含 dt-schema）与 AVB 静态校验均通过。
+- 构建策略更新：每次构建启动镜像默认生成 **daily（日用）** 与 **debug（调试）** 两版，输出 `boot-daily.img` / `boot-debug.img`；debug 版合并 `scripts/infiniti-debug.config`，额外启用 pstore/ftrace/printk caller/更大 log buffer，以及 `CONFIG_USB_F_ACM_CONSOLE`，通过通用 `init_boot` 创建的 `acm.usb0` 把 Type-C USB 端口作为内核串口控制台输出（`console=ttyGS0`）。补丁 `0007` 已加入；daily 版不自动开启 ACM 控制台。
 - 从本机 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
 - **尚未执行真机刷机与硬件验证。**

@@ -3,20 +3,67 @@
 This document describes the pre-flash build workflow for the device-specific
 `boot.img` on OnePlus 15 (PLK110, SM8850 / *kaanapali*, codename *infiniti*).
 The helper [`../scripts/build-boot-local.sh`](../scripts/build-boot-local.sh)
-packages a Linux Perpetua kernel build plus private firmware into a GKI boot
-image using the phone's own stock `boot.img` as template, and verifies it
-statically. It never talks to the device and is safe to run before flashing.
+packages a Linux Perpetua kernel build plus private firmware into GKI boot
+images using the phone's own stock `boot.img` as template, and verifies each
+result statically. It never talks to the device and is safe to run before
+flashing.
+
+Every normal build produces **two variants**:
+
+- **daily**: normal configuration; output `boot-daily.img` for everyday use.
+- **debug**: daily configuration plus
+  [`../scripts/infiniti-debug.config`](../scripts/infiniti-debug.config);
+  output `boot-debug.img` with extra kernel logging and a Type-C USB ACM
+  serial console for bring-up/debugging.
 
 For hardware status and overall plan see [`../OUTLINE.md`](../OUTLINE.md) and
 [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md).
 
 ## 1. What the workflow produces
 
-- `boot.img`: device-specific boot image carrying the Perpetua kernel and an
+- `boot-daily.img`: daily variant, carrying the normal Perpetua kernel and an
   erofs tail with modules, boot-tail configuration and firmware overrides.
-  Its header and AVB hash footer come from the PLK110 stock template.
+- `boot-debug.img`: debug variant, same structure with the debug kernel
+  configuration (pstore/ftrace/printk caller/larger log buffer and Type-C ACM
+  serial console enabled).
+- Both images use the PLK110 stock boot header/AVB template.
 - Install media (`init_boot.img`, `userdata.img`, `flash.sh`) are the Denial
   official generic images and are not built here.
+
+## 1.1 Debug variant and Type-C serial console
+
+The debug variant merges `scripts/infiniti-debug.config` on top of the daily
+kernel configuration. It enables:
+
+- `CONFIG_PSTORE`, `CONFIG_PSTORE_RAM`, `CONFIG_PSTORE_CONSOLE`,
+  `CONFIG_PSTORE_PMSG`, `CONFIG_PSTORE_FTRACE`, larger
+  `CONFIG_PSTORE_DEFAULT_KMSG_BYTES` and `CONFIG_LOG_BUF_SHIFT=19`
+- `CONFIG_PRINTK_CALLER`, `CONFIG_DYNAMIC_DEBUG`, `CONFIG_MAGIC_SYSRQ`
+- `CONFIG_U_SERIAL_CONSOLE` and `CONFIG_USB_F_ACM_CONSOLE`
+
+The bootargs include `console=ttyGS0` and patch `0007` registers the first ACM
+serial function as a kernel console automatically when the generic `init_boot`
+creates its `acm.usb0` gadget. Plug the phone into a computer over USB-C and
+use the host's CDC ACM device (Linux `/dev/ttyACM0`, Windows COM port), for
+example:
+
+```sh
+sudo picocom -b 115200 /dev/ttyACM0
+# or
+screen /dev/ttyACM0 115200
+```
+
+Kernel logs start appearing when `init_boot` sets up the ACM gadget during
+early userspace; logs before that remain in the kernel ring buffer / pstore
+and are visible via `dmesg` or the rescue shell on `ttyGS0`. A userspace
+login shell on `ttyGS0` is provided by the rescue environment; normal boot
+primarily streams kernel console output. The daily variant leaves
+`CONFIG_USB_F_ACM_CONSOLE` disabled and does not enable the ACM console
+automatically.
+
+Persistent `ramoops` memory still requires a `ramoops` node in the device tree
+(see `DT_DIFF_CHECKLIST.md`); the debug configuration enables pstore support
+but does not by itself reserve a ramoops region.
 
 ## 2. Prerequisites
 
@@ -128,6 +175,10 @@ hardcoded to a particular machine.
 | --- | --- | --- |
 | `WORKDIR` | `$PWD` | Base directory for the other defaults |
 | `DEVICE` | `infiniti` | Device name passed to `devices/config` |
+| `VARIANTS` | `daily debug` | Variants to build (`daily`, `debug`, or `both`) |
+| `DEBUG_BUILD_DIR` | `$WORKDIR/build-$DEVICE-debug` | Out-of-tree build for debug variant |
+| `DEBUG_CONFIG` | `$SCRIPT_DIR/infiniti-debug.config` | Debug kernel config fragment |
+| `JOBS` | `nproc` | Parallel kernel build jobs |
 | `KERNEL_SRC` | `$WORKDIR/linux-perpetua` | `linux-perpetua` checkout |
 | `BUILD_DIR` | `$WORKDIR/build-$DEVICE` | Out-of-tree kernel build (`O=`) |
 | `PHONEWAVE_DIR` | `$WORKDIR/phonewave` | `phonewave` checkout |
@@ -164,8 +215,11 @@ backup checksums.
    make ARCH=arm64 LLVM=1 O=../build-infiniti Image modules
    ```
 
-   or by passing `BUILD_KERNEL=1` / `--build-kernel` to the helper. The
-   reference build takes roughly 13 minutes and produces kernel `7.3.10+`.
+   or by passing `BUILD_KERNEL=1` / `--build-kernel` to the helper. With
+   `--build-kernel` the helper configures and builds both variants (`daily`
+   in `BUILD_DIR`, `debug` in `DEBUG_BUILD_DIR` after merging
+   `scripts/infiniti-debug.config`). The first full build takes roughly
+   13 minutes per configuration; incremental builds are much faster.
 
 3. Populate the private vault (section 3) and make sure
    `firmware/tail/SHA256SUMS` matches its files. Verify manually if you like:
@@ -190,6 +244,10 @@ backup checksums.
    ./Project/PLK110-denial/scripts/build-boot-local.sh
    ```
 
+   By default it packages both `daily` and `debug`. For a quick single-variant
+   run use `--variant daily` or `--variant debug`; `VARIANTS=...` has the same
+   effect.
+
 The helper performs these steps:
 
 - validates every input path and required tool;
@@ -200,29 +258,36 @@ The helper performs these steps:
   tail exceed the boot partition);
 - stages `phonewave/devices/infiniti/boot/tail`, the private firmware tail and
   `stock-firmware.sha256`, then packs `tail.erofs` with `image/boot-tail`;
-- writes `boot.img` with `devices/boot/android-gki boot` from the stock
-  template, saving `avbtool` output, the unpacked header and unpacked payload
-  under `evidence/`;
-- verifies the result statically and writes `SHA256SUMS`.
+- writes `boot-daily.img` and `boot-debug.img` with
+  `devices/boot/android-gki boot` from the stock template, saving `avbtool`
+  output, the unpacked header and unpacked payload under each variant's
+  `evidence/`;
+- verifies each result statically and writes per-variant and top-level
+  `SHA256SUMS`.
 
 ## 6. Outputs and static verification
 
 The output directory contains:
 
 ```text
-artifacts/Image, kernel.config, System.map, Module.symvers
-modules-root/lib/modules/<release>/
-manifest.json
-tail.erofs
-boot.img
-evidence/
-  boot-verification.txt       # avbtool verify_image from android-gki
-  boot-header.txt             # unpack_bootimg header dump
-  boot-unpacked/              # payload unpacked by android-gki
-  boot.img-verify.txt         # explicit avbtool verify_image run
-  verify-header.txt           # explicit unpack_bootimg run
-  verify-unpacked/            # explicit unpack of boot.img
-SHA256SUMS
+boot-daily.img                # daily variant (top-level convenience copy)
+boot-debug.img                # debug variant (top-level convenience copy)
+SHA256SUMS                    # checksums of the boot-<variant>.img files
+daily/
+  artifacts/Image, kernel.config, System.map, Module.symvers
+  modules-root/lib/modules/<release>/
+  manifest.json               # has release, device, variant=daily
+  tail.erofs
+  boot-daily.img
+  evidence/
+    boot-verification.txt     # avbtool verify_image from android-gki
+    boot-header.txt           # unpack_bootimg header dump
+    boot-unpacked/            # payload unpacked by android-gki
+    boot.img-verify.txt       # explicit avbtool verify_image run
+    verify-header.txt         # explicit unpack_bootimg run
+    verify-unpacked/          # explicit unpack of boot-daily.img
+  SHA256SUMS
+debug/                        # same layout, variant=debug, boot-debug.img
 ```
 
 Static verification performed by the helper:
