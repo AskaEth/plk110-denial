@@ -4,6 +4,12 @@ Date: Thu, 24 Dec 2026 13:43:41 +0800
 Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: Accept PLK110
  prjname 24831
 
+The PLK110 variant of the OnePlus Infiniti reports oplusboot.prjname=24831
+instead of 24863. Accept either stock-bootargs value in the fdt-handoff
+node so a single DT image boots both hardware variants.
+
+Signed-off-by: AskaEth <i@yeij.top>
+
 ---
  arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts | 3 ++-
  1 file changed, 2 insertions(+), 1 deletion(-)

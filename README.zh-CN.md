@@ -45,6 +45,8 @@
 - `scripts/bringup-check.sh` — 刷机后只读诊断脚本。
 - `scripts/build-boot-local.sh` — 脱敏的本地 boot 镜像构建脚本。
 - `notes/ad296-display-features.md` — AD296 显示特性移植说明。
+- `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR、ADFR、timing-switch compensation 说明。
+- `notes/patch-hygiene.md` — checkpatch 与补丁可应用性清理记录。
 - `patches/` — 面向 `linux-perpetua` 的 PLK110 补丁。
 
 ## 参考资料

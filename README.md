@@ -64,6 +64,8 @@ full per-module checklist and progress.
 - `scripts/bringup-check.sh` — read-only post-flash diagnostic script.
 - `scripts/build-boot-local.sh` — sanitized local boot-image build helper.
 - `notes/ad296-display-features.md` — AD296 display feature porting notes.
+- `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR, ADFR, timing-switch compensation notes.
+- `notes/patch-hygiene.md` — checkpatch/applicability cleanup record.
 - `patches/` — patches against `linux-perpetua` for PLK110.
 
 ## References

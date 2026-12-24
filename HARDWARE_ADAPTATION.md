@@ -36,7 +36,8 @@
 | Denial 通用镜像 | ✅ | `denial-mobile-2026.12.20.zip` 校验并解压，含 `userdata.img`、`init_boot.img`、`flash.sh` |
 | AD296 面板核心初始化 | 🟡 | 已从原厂 `dtbo` 提取初始化序列并接入驱动，编译通过；尚未真机验证显示 |
 | AD296 AOD / low-power / HBM / gamma / dynamic-float | 🟡 | 补丁 `0004` 已接入 AD296 的 lp1/nolp、aod high/low、ulp、HBM、gamma 占位与 dynamic-float 序列并编译通过；尚未真机验证 |
-| AD296 PWM mode2 / loading-effect / ADFR / gamma 校准数据 | ⬜ | PWM mode2、loading-effect/UIR、timing-switch-compensation、ADFR min-fps 与真实 gamma 校准数据尚未移植；gamma 当前仅为 DTBO 全零占位，不建议启用 |
+| AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation） | 🟡 | 补丁 `0006` 已接入精确命令表与可选 sysfs 控制；编译/静态校验通过；尚未真机验证 |
+| AD296 PWM mode2 / bigdc / gamma 校准数据 | ⬜ | PWM mode2、big-DC 及真实 gamma 校准数据尚未移植；gamma 当前仅为 DTBO 全零占位，不建议启用 |
 | 首启诊断与构建脚本 | ✅ | `scripts/bringup-check.sh`、`docs/FIRST_BOOT_CHECKLIST.md`、`docs/BUILDING.md`、`scripts/build-boot-local.sh` 已就绪并通过脚本语法/端到端静态验证 |
 | 全硬件功能验证 | ⬜ | 尚未刷入真机，所有硬件模块均待逐项验证 |
 | 公开文档与仓库 | ✅ | 中英文 README、OUTLINE、补丁与本文档整理在 `AskaEth/plk110-denial`（远端只保留脱敏版本） |
@@ -68,10 +69,10 @@
 | --- | --- | --- | --- |
 | 面板 AD296 P-3-A0020 核心点亮 | 🟡 | 已从 `dtbo` 提取 `qcom,mdss-dsi-on-command` 并接入驱动；patch `0004` 已加 AOD/HBM/gamma/dynamic-float 序列；待真机验证 | 开机亮屏、颜色/分辨率正确、无花屏 |
 | 面板 AA601 P-7-A0020 兼容 | 🟡 | 保留原 AA601 compat 与初始化路径 | 不影响国际版分支 |
-| DSI / DSC / 60–165 Hz | 🟡 | AD296 与 AA601 时序/DSC/PHY 参数一致；rate-switch 命令已验证提取 | `modetest` 列出模式、关键刷新率切换 |
+| DSI / DSC / 60–165 Hz | 🟡 | AD296 与 AA601 时序/DSC/PHY 参数一致；`0006` 接入 AD296 专属 per-rate timing-switch/ADFR 表；未真机验证 | `modetest` 列出模式、关键刷新率切换 |
 | 背光与亮度 | 🟡 | 沿用现有 DCS 背光控制；需确认 AD296 亮度范围 | 亮度调节、最低/最高亮度 |
-| HBM / DC 调光 / gamma / 色彩 | 🟡 | HBM 与 gamma 占位序列、dynamic-float 已加入 `0004`；PWM/DC mode2 调光与真实 gamma 校准数据待补 | 各亮度与色彩模式验证 |
-| AOD / 息屏显示 | 🟡 | AD296 lp1/nolp、aod high/low、ulp 序列已加入 `0004`；pwm-mode2 AOD 路径待补；未真机验证 | 锁屏息屏、唤醒恢复 |
+| HBM / DC 调光 / gamma / 色彩 | 🟡 | HBM、gamma 占位、dynamic-float（`0004`）与 loading-effect/UIR（`0006`）已接入；PWM/DC mode2、big-DC 与真实 gamma 校准数据待补 | 各亮度与色彩模式验证 |
+| AOD / 息屏显示 | 🟡 | AD296 lp1/nolp、aod high/low、ulp 序列已加入 `0004`；`0006` 增加可选 timing-switch-compensation/ADFR 控制；pwm-mode2 AOD 路径待补；未真机验证 | 锁屏息屏、唤醒恢复 |
 | HDR / 色彩管理 | ⬜ | 面板节点含 HDR 属性；Denial 合成器侧需验证 | HDR 内容与 EDID/10-bit 输出 |
 | GPU Adreno 840 | 🟡 | 需要内核 GPU 驱动 + Mesa/turnip + GPU 固件（已准备 tail 固件） | `glxinfo`/`vulkaninfo`、渲染与 suspend |
 | 视频硬件编解码 | 🟡 | 依赖 Venus/视频驱动与固件 | H.264/HEVC/VP9/AV1 解码与编码 |
@@ -220,7 +221,7 @@
 - **面板差异**：本机面板节点为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`），上游原驱动只有 `AA601 P-7-A0020`。已从 `dtbo` 的 `timing@sdc_fhd_120` 提取 `on-command`，加入 AD296 初始化路径并编译通过；尚未真机验证显示。
   - 当前 AD296 与 AA601 的 off-command、时序、DSC、PHY timings 和 timing-switch 命令一致；
   - on-command 不同，且 60/90/120/144/165 各 timing 的差异集中在 rate 设置命令块；
-  - 补丁 `0004` 已接入 AD296 的 AOD / low-power / HBM / gamma 占位 / dynamic-float 序列；**PWM mode2 / loading-effect / ADFR / timing-switch-compensation / 真实 gamma 校准数据仍未移植**，其中 gamma 序列在 DTBO 中为全零占位，拿到真实校准数据前不要启用。
+  - 补丁 `0004` 已接入 AD296 的 AOD / low-power / HBM / gamma 占位 / dynamic-float 序列；补丁 `0006` 已接入 loading-effect/UIR、ADFR min-fps、per-rate timing-switch 与可选 timing-switch-compensation；**PWM mode2 / big-DC / 真实 gamma 校准数据仍未移植**，其中 gamma 序列在 DTBO 中为全零占位，拿到真实校准数据前不要启用。
 - **固件基线**：测试设备 `modem` 分区固件哈希与上游 CPH2747 基线不同；`stock-firmware` 只警告不阻止，但应生成 PLK110 自己的 `stock-firmware.sha256`。
 - **数据丢失风险**：原厂没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`；刷机前必须备份并确认。
 - **安装器兼容性**：当前使用官方通用 `init_boot.img` 与 `userdata.img`；如后续自建 `userdata.img`，需在独立 Linux 环境按 Phonewave 镜像流程构建。
@@ -240,6 +241,8 @@
 - 并行完成并集成：AD296 AOD/HBM/gamma/dynamic-float 驱动补丁 `0004` + notes；首启诊断脚本 `scripts/bringup-check.sh` 与 `docs/FIRST_BOOT_CHECKLIST.md`（已修复 FDT 路径及告警级别）；脱敏构建脚本 `scripts/build-boot-local.sh` 与 `docs/BUILDING.md`；dt-bindings 扩展补丁 `0005`；静态检查记录 `STATIC_CHECKS.md`。
 - `devices/check` 启用 dt-schema 后已通过；重新编译并打包 `boot.img`，AVB 静态校验通过。
 - 同步更新进度表：AD296 核心显示、AOD/low-power/HBM/gamma/dynamic-float 标为 🟡（代码就绪待真机），PWM mode2/loading-effect/ADFR/gamma 校准数据标为 ⬜；首启诊断与构建脚本标为 ✅。
+- 第二轮并行完成并集成：`0006` AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation、per-rate timing-switch），集成时修复编译问题（`adfr_reg` 改用 `mipi_dsi_dcs_write_var_seq_multi`）后编译通过；`0001`/`0002`/`0003`/`0005` 补丁完成 commit description/Signed-off-by 与超长行清理，checkpatch 全部 0 errors / 0 warnings；`notes/patch-hygiene.md`、`notes/ad296-remaining-display.md` 已入库。
+- 重新编译 `Image + modules` 并打包 `boot.img`，`devices/check`（含 dt-schema）与 AVB 静态校验均通过。
 - 从本机 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
 - **尚未执行真机刷机与硬件验证。**

@@ -42,13 +42,14 @@
 
 | 补丁 | 结果 | 备注 |
 | --- | --- | --- |
-| 0001 prjname 24831 | 1 error, 1 warning | 缺少 commit description / `Signed-off-by` |
-| 0002 AD296 面板核心 | 1 error, 11 warnings | 缺少 description / `Signed-off-by`；生成代码有 10 处 >100 列 |
-| 0003 Phonewave VPU 路径 | 1 error, 3 warnings | 缺少 description / `Signed-off-by`；build-boot.sh 一行 185 列 |
+| 0001 prjname 24831 | **0 errors, 0 warnings** | 已补 commit description / `Signed-off-by` |
+| 0002 AD296 面板核心 | **0 errors, 0 warnings** | 已补 description / `Signed-off-by`，长行已按参数边界折行 |
+| 0003 Phonewave VPU 路径 | **0 errors, 0 warnings** | 已补 description / `Signed-off-by`，`find` 行已续行拆分 |
 | 0004 AD296 显示特性 | **0 errors, 0 warnings** | 通过 |
-| 0005 dt-bindings | 0 errors, 1 warning | 缺少 commit description |
+| 0005 dt-bindings | **0 errors, 0 warnings** | 已补 commit description |
+| 0006 AD296 剩余显示特性 | **0 errors, 0 warnings** | 集成时修复编译问题后通过 |
 
-待办：在向上游提交前为 0001/0002/0003/0005 补 commit message body 与 `Signed-off-by`，并处理 0002/0003 的超长行；0004 已可直接作为提交格式参考。
+应用性校验与折行等价性核对详见 `notes/patch-hygiene.md`；当前所有公开补丁 checkpatch 均无 error/warning。
 
 ## 4. 其他静态发现
 
