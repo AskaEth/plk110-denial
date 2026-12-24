@@ -247,6 +247,7 @@
 - 按需求调整 debug 的 USB 网卡策略：两个版本保留全部模块，驱动配置一致；补丁 `0008` 为 `f_ecm` 增加 `usb_f_ecm.auto_enable` 参数（默认 1），debug 配置启用 `CONFIG_USB_F_ECM_DEFER=y` 使其默认为 0。早期 `init_boot` 创建 `ecm.usb0` 失败被忽略，因此 debug 开机不会自动启用 USB 网卡，只保留 Type-C ACM 串口；root 可写 `/sys/module/usb_f_ecm/parameters/auto_enable` 后再手动启用 ECM。daily 仍沿用通用 `init_boot` 的 ECM USB SSH。刷机教程见 `docs/FLASHING.md`。
 - 从本机 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
+- 对照 Denial 官方手册 `install-on-a-phone` 校对 `docs/FLASHING.md`，补充官方安装屏命令边界、SSH 公钥/加密/恢复密钥、系统更新与 Packages 内核回滚细节；记录本机 PLK110（CPH2745IN，项目号 24831）与上游 CPH2747 基线的差异：活动槽 `_b`（非上游 `_a`）、无 `denial` 分区（根写入 `userdata`，清空 Android 数据）、bootloader 原始状态 `verifiedbootstate=orange`（crDroid `getprop` 显示 green/locked 为伪装）、当前槽 `modem_b` 固件哈希与上游 CPH2747 基线不同但已生成本机 `stock-firmware.sha256`、自定义 boot 镜像基于槽 B 的 stock boot 模板。
 - **尚未执行真机刷机与硬件验证。**
 
 ## 6. 进度更新规则

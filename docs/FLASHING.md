@@ -2,9 +2,22 @@
 
 最后更新：2026-12-24
 
-适用范围：OnePlus 15（PLK110，SM8850 / *kaanapali*，codename *infiniti*），使用 **Denial Mobile 官方 `init_boot` 安装器路线**。
+适用范围：OnePlus 15（本机为 **PLK110 / CPH2745IN**，项目号 `24831`，SM8850 / *kaanapali*，codename *infiniti*），当前系统 crDroid 13.1 / Android 17（`CP2A.260605.016`）。流程基于 Denial 官方手册 [Install on a phone](https://manual.denialwm.org/docs/install-on-a-phone/) 的 **官方 `init_boot` 安装器路线**，并补充本机 PLK110 的特殊要求。
 
-> 刷机会清空 Android 数据（原厂没有 `denial` 分区，系统会写入 `userdata`）。刷机前请先完整备份并确认恢复路径。
+> **官方发布状态**：OnePlus 15 目前尚未出现在官方手册的已发布设备表中；本项目的 `boot-*.img` 是按上游 `linux-perpetua` 与 `phonewave/devices/infiniti` 自行构建的镜像。上游设备配置以 **CPH2747 / 项目号 `24863` / 槽位 `_a` / 独立 `denial` 分区** 为基线，与本机不同，不能直接照抄其 `boot_a`、`init_boot_a` 或 `denial` 命令。
+>
+> **数据风险**：本机没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`，**会清空 Android 数据**；且 Denial 使用 TrustZone 保存锁定 PIN/密钥后，另一槽的 Android 加密数据也可能无法解锁。刷机前必须备份。
+
+## 0. 本机特殊要求摘要
+
+| 项目 | 本机情况 | 对刷机的要求 |
+| --- | --- | --- |
+| 活动槽位 | 当前为 `_b`（`fastboot getvar current-slot` 应为 `b`） | 只写当前槽的 `boot_b` / `init_boot_b`；`fastboot flash boot` 不带后缀即写当前槽。**不要写 `_a` 或切换活动槽**。本机 `boot-*.img` 使用槽 B 的原厂 `boot_b-current.img` 作为 96 MiB / AVB 模板，不适用于槽 A |
+| `denial` 分区 | **不存在** | 根文件系统写入 `userdata`（`fastboot flash userdata userdata.img` 或 `sh flash.sh` 自动选择）；不要执行 `fastboot flash denial`，不要自行改分区表 |
+| Bootloader | **已解锁**。原始 `/proc/bootconfig` 为 `androidboot.verifiedbootstate = "orange"`、`oplusboot.verifiedbootstate=orange`（crDroid 的 `getprop` 可能显示 green/locked，属于系统属性伪装） | `boot-*.img` 使用的是无签名 AVB hash footer（算法 NONE），必须保持 bootloader 解锁；**不要重新上锁**（可能拒绝启动并清数据） |
+| 原厂固件 | 当前为 Android 17 / crDroid 13.1（`CP2A.260605.016`），`modem_b` 固件哈希与上游 CPH2747（`CPH2747_16.0.3.503(EX01)` / `Kaanapali.LA.1.0.r1-00850-STD.PROD-1`）基线不同 | 内核会从启动槽的 `modem` 分区只读加载 ADSP/CDSP/modem/IPA 固件；本次 tail 已带本机 PLK110 自己的 `stock-firmware.sha256`（与当前 `modem_b` 备份匹配）。哈希不匹配只告警继续；**缺少 `adsp.mdt` / `adsp_dtb.mdt` 等必需文件会停在安装屏**并提示刷入对应 stock firmware。升级 Android/固件前先确认 Denial 仍可启动 |
+| 备份 | 已有分区级备份（`boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`、`modem`、`bluetooth`、`persist`、`modemst1/2` 等） | 分区备份**不包含 Android 用户数据**；如需保留 Android 数据，必须另行完整备份。刷入 `userdata.img` 后 Android 用户数据无法从这些分区备份恢复 |
+| 官方内核更新渠道 | `boot-*.img` 为本地自定义构建，不在 Denial 官方签名仓库中 | 系统/应用用 `sudo pacman -Syu` 更新；自定义 daily/debug 镜像之间的切换/更新走**手动 fastboot**（优先安装屏 fastboot，见 §6） |
 
 ## 1. 两个启动镜像版本
 
@@ -12,14 +25,14 @@
 
 | 文件 | 版本 | 特点 | 用途 |
 | --- | --- | --- | --- |
-| `boot-daily.img` | 日用版 | 正常 Perpetua 内核配置；不自动打开 Type-C ACM 内核 console | 日常使用 |
-| `boot-debug.img` | 调试版 | 日用配置 + `scripts/infiniti-debug.config`：pstore/ftrace、`PRINTK_CALLER`、较大内核日志缓冲区，以及 Type-C USB ACM 串口 console；保留全部模块，仅 ECM 默认不自动启用 | 首次启动/排障/收集日志 |
+| `boot-daily.img` | 日用版 | 正常 Perpetua 内核配置；不自动打开 Type-C ACM 内核 console；自动启用 ECM USB 网卡 | 日常使用 |
+| `boot-debug.img` | 调试版 | 日用配置 + `scripts/infiniti-debug.config`：pstore/ftrace、`PRINTK_CALLER`、较大内核日志缓冲区，Type-C USB ACM 串口 console；保留全部模块，仅 ECM 默认不自动启用 | 首次启动/排障/收集日志 |
 
-两个版本使用同一个 PLK110 原厂 `boot` 分区模板，AVB hash footer 和分区大小校验一致，只是内核配置不同。切换版本只需要重新刷入对应的 `boot-*.img`，无需重刷 `init_boot` 或 `userdata`。
+两个版本使用同一个 PLK110 槽 B 原厂 `boot` 分区模板，AVB hash footer、内核模块清单（各 969 个模块）和分区大小校验一致，只是内核配置和启动时的启用状态不同。切换版本只需要重新刷入对应的 `boot-*.img`，无需重刷 `init_boot` 或 `userdata`。
 
 ### 1.1 关于 USB 网卡（ECM）的说明
 
-Denial 的通用 `init_boot` 每次启动都会创建 USB gadget 组合：
+Denial 的通用 `init_boot` 每次启动都会尝试创建 USB gadget 组合：
 
 - `acm.usb0`（USB CDC ACM 串口）
 - `ecm.usb0`（USB 网卡 / ECM）
@@ -34,12 +47,12 @@ ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的
 
 ## 2. 刷机前准备
 
-### 2.1 必须备份
+### 2.1 解锁与备份
 
-- 当前槽位及 `fastboot getvar current-slot`（OnePlus 15 为 A/B 双槽）
-- 两个槽位的 `boot`、`init_boot`、`vendor_boot`、`dtbo` 分区（校验 SHA-256）
-- Android 用户数据（刷入 `userdata.img` 会清空数据）
-- 只读提取 `modem`、`bluetooth` 等原厂固件；不要写入这些分区
+1. 确认 bootloader 已解锁（本机已解锁；原始状态为 `verifiedbootstate=orange`）。若未解锁，需要先用厂商方式解锁（会清空数据）。
+2. 记录当前槽位并保存原始分区镜像（至少当前槽及另一槽的 `boot`、`init_boot`、`vendor_boot`、`dtbo`，以及 `modem`、`bluetooth`、`persist`、`modemst1/2`），逐项校验 SHA-256。
+3. 备份 Android 用户数据（照片、聊天、应用数据等）。本机没有 `denial` 分区，Denial 根文件系统会写入 `userdata`，**刷机将清空 userdata 中的 Android 数据**。
+4. 保持 bootloader 解锁状态；刷入自定义 `boot-*.img` 后不要重新上锁。
 
 ### 2.2 需要的主机文件
 
@@ -53,29 +66,43 @@ ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的
   - `SHA256SUMS`
 - 一台带 `fastboot` 的电脑（Linux/Windows/macOS 均可）
 
-先校验所有文件：
+按官方流程校验所有文件（官方每个下载文件旁都有 `.sha256`）：
 
 ```sh
-sha256sum -c SHA256SUMS
+sha256sum -c denial-mobile-2026.12.20.zip.sha256
+unzip denial-mobile-2026.12.20.zip
+cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 # 对 boot-daily.img / boot-debug.img 使用构建输出的 SHA256SUMS 校验
 ```
 
-### 2.3 安全边界
+### 2.3 固件要求
 
-- 只操作**当前活动 slot** 的 `boot` 和 `init_boot`，另一个 slot 保持 Android 作为退路。
+官方安装流程要求手机保留原厂固件分区（`modem`、`super` 等）。OnePlus 15 内核从**启动槽的 `modem` 分区**只读加载 ADSP、CDSP、modem、IPA 固件，从 tail 加载 GPU/Wi-Fi/蓝牙需要的一部分固件：
+
+- tail 中的 `stock-firmware.conf` 沿用上游 `release=Kaanapali.LA.1.0.r1-00850-STD.PROD-1`（CPH2747 基线）与 `required="adsp.mdt adsp_dtb.mdt"`；
+- 本次构建已用本机 PLK110 的 `modem_b` 备份生成 `stock-firmware.sha256`（哈希与当前设备一致）；
+- 如果固件哈希不匹配，启动只打印警告并继续；如果缺少 required 文件，手机会停在安装屏并提示刷入对应 stock firmware；
+- 不要写入或擦除 `modem`、`super`、`persist` 等分区，也不要从其他机型固件随意替换。
+
+### 2.4 安全边界
+
+- 只操作**当前活动 slot（`_b`）** 的 `boot` 和 `init_boot`，以及 `userdata`。另一槽保留原来的 Android 引导链，但由于 `userdata` 会被覆盖且 TrustZone 密钥可能变化，不能把它当作完整的 Android 数据退路。
 - 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth`、`persist`、`modemst` 或分区表。
-- 不要手动切换 slot，不要擦除整个 UFS 或重分分区。
+- 不要手动切换 slot，不要擦除整个 UFS 或重新分区。
 
-## 3. 刷入 boot 与 init_boot
+## 3. 首次安装流程（官方 `init_boot` 安装器）
 
-在电脑上进入 fastboot（关机后按住电源键 + 音量下，或 `adb reboot bootloader`）。确认设备与槽位：
+### 3.1 写入 `boot` 和 `init_boot`（bootloader fastboot）
+
+关机后按住电源键 + 音量下进入 bootloader fastboot（或 Android 中执行 `adb reboot bootloader`）。确认设备与槽位：
 
 ```sh
 fastboot devices
 fastboot getvar current-slot
+# 预期输出：current-slot: b（以实际为准，不要写错槽）
 ```
 
-选择版本刷入当前活动 slot（命令省略槽位后缀时，fastboot 自动写当前活动槽；也可以显式写成 `boot_a` / `boot_b`）：
+选择版本把自定义 boot 镜像和官方 `init_boot.img` 写入当前活动槽：
 
 ```sh
 # 日用版
@@ -89,45 +116,59 @@ fastboot reboot
 
 说明：
 
-- 只刷 `boot`（内核/tail）和 `init_boot`（Denial 早期用户态/安装器）。
-- 当前手机如果运行的是 Android，刷入后原 Android 的 boot 链会被 Denial 替换；另一个 slot 仍保留 Android 可作退路（但加密数据可能受 TrustZone 密钥影响，刷前务必确认备份）。
-- 如果 fastboot 拒绝直接写 `boot`/`init_boot`，按官方流程使用安装屏自带的 fastboot（见下一节）。
+- 不带槽位后缀时，fastboot 写入当前活动槽（本机为 `_b`）；也可以显式写成 `boot_b` / `init_boot_b`。**不要写 `boot_a` / `init_boot_a`**。
+- OnePlus 15 的 bootloader fastboot 在本机此前刷入内核时可用；如果 fastboot 拒绝写入 `boot`/`init_boot`，按官方说明需要用厂商自己的刷写方式完成这一次写入（此后内核更新可走安装屏 fastboot）。
+- 本机使用相同分区大小的 96 MiB boot 模板，`boot-daily.img` / `boot-debug.img` 的 AVB hash footer 与模板一致，只是内核配置不同。
 
-## 4. 首次启动与安装系统
+### 3.2 安装屏 fastboot 写入根文件系统
 
-1. 保持 USB 连接，手机重启后会进入 Denial 安装屏（此时设备从 `init_boot.img` 的早期用户态启动）。
-2. 在电脑上确认安装屏 fastboot：
+1. 手机重启后因为尚无已安装系统，会进入 Denial **安装屏**（若手机没有停住，可在启动时从 bootloader 标志到安装屏出现期间按住音量键）。
+2. 在电脑上确认当前是安装屏 fastboot，而不是 bootloader fastboot：
 
    ```sh
    fastboot getvar denial-install
    # 预期输出：denial-install: yes
    ```
 
-3. 写入根文件系统到 `userdata`（本机没有 `denial` 分区）：
+3. 安装屏只接受这些命令：`flash userdata`（有 `denial` 分区时写 `denial`）、`flash package`、`flash ssh-key`、`flash boot`、`flash init_boot`、`oem restore boot` / `oem restore init_boot`、`reboot`。它不会写分区表，也不会写另一槽。
+
+4. 写入根文件系统（本机无 `denial` 分区，写入 `userdata`；会清空 Android 数据）：
 
    ```sh
    fastboot flash userdata userdata.img
    ```
 
-   也可以使用官方 `flash.sh`：
+   也可以使用官方 `flash.sh`（会等待安装屏出现、检测是否存在 `denial` 分区并自动选择 `userdata`/`denial`，还可安装额外 pacman 包后重启）：
 
    ```sh
    sh flash.sh
    ```
 
-4. （推荐）写入 SSH 公钥，之后可通过 USB/网络 SSH 登录：
+5. 不要执行 `fastboot flash denial`（本机没有该分区）。
 
-   ```sh
-   fastboot flash ssh-key ~/.ssh/id_ed25519.pub
-   ```
+### 3.3 SSH 公钥与重启
 
-5. 重启：
+官方镜像默认只接受 SSH 公钥，不含任何 key；在离开安装屏前写入公钥（建议）：
 
-   ```sh
-   fastboot reboot
-   ```
+```sh
+fastboot flash ssh-key ~/.ssh/id_ed25519.pub
+fastboot reboot
+```
 
-6. 首次启动进入 Denial 设置界面：配置语言、Wi-Fi、时区、用户名、密码、锁屏 PIN 等；之后的验证按 [`FIRST_BOOT_CHECKLIST.md`](FIRST_BOOT_CHECKLIST.md) 和 [`../scripts/bringup-check.sh`](../scripts/bringup-check.sh) 执行。
+- 公钥会写入安装后系统中设置阶段创建的用户；之后可用 `ssh <用户名>@10.77.71.2`（USB）或手机 Wi-Fi 地址登录。
+- 如果此时没写，之后也可以在启动时按住音量键进入安装屏再 `fastboot flash ssh-key`。
+- 安装屏 SSH 账号为 `root@10.77.71.2`（rescue/安装环境）。
+
+Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次启动 Android 时自动启用；官方流程中不需要额外刷写（如需更新的 `droidloom-gapps-...pkg.tar.zst`，可在安装屏用 `fastboot flash package FILE.pkg.tar.zst`，或 `sh flash.sh PACKAGE...`）。
+
+## 4. 首次启动与加密
+
+1. 首次启动进入 Denial 设置：语言、Wi-Fi、时区、姓名、密码、锁屏 PIN、手机名称、可选恢复密钥、有指纹的机型还会录入指纹；Android 在设置完成后随当前会话启动。
+2. 你的账号可以用密码执行 `sudo`。
+3. 首次启动起，家目录与 Android 数据会用锁屏 PIN 加密：重启后只显示时间和 PIN 键盘，输入 PIN 后才解锁；Wi-Fi、蓝牙配对、指纹、短信、通话记录、系统日志也受同一密钥保护。没有设置 PIN 时会自动解锁。
+4. 如果设备的 TrustZone Denial 暂不支持，设置会先警告并询问是否仅用 PIN 保管密钥；加密失败时会明确提示，可先不启用并在之后按官方 “Encrypt an existing install” 处理。
+5. 可选的恢复密钥（48 位数字）可以绕过 TrustZone 打开数据；请离线保存，不要只存在手机上。设置时创建；之后也可在已安装系统中执行 `sudo phonewave-encryption recovery-key` 生成并打印，丢失 PIN 时可通过 SSH 用 `sudo phonewave-encryption recover` 恢复。
+6. 另一槽 Android 的加密数据可能因 TrustZone 数据变化而无法解锁；如需保留 Android，请在刷机前完成数据备份。
 
 ## 5. 调试版：Type-C 串口控制台
 
@@ -149,38 +190,74 @@ fastboot reboot
 5. 如果启动进入 rescue（例如没有系统/要求救援），`init_boot` 会在 `ttyGS0` 上提供交互 shell，可以通过同一个串口设备操作。debug 下 rescue 的 `10.77.71.2` USB SSH 网络不可用，请使用串口 shell 或 fastboot。
 6. 日志输出从 `init_boot` 成功创建 ACM gadget 后开始；CPU 第一条指令之前的日志保存在内核 ring buffer / pstore 中，之后可通过 `dmesg` 或持久化 pstore 读取（pstore 的 ramoops 专用内存区域仍需设备树节点支持）。
 
-## 6. 恢复、回滚与重刷
+## 6. 更新、切换版本与回滚
 
-### 6.1 进入救援/恢复路径
+### 6.1 系统更新
 
-- 开启时按住音量键（从 bootloader 标志到安装屏出现）可进入 `init_boot` 的 rescue 模式；进入后可通过 `fastboot getvar denial-install` 确认。
-- 安装屏/救援屏支持：
+Denial 已安装系统的系统更新走 Arch 方式：
+
+```sh
+sudo pacman -Syu
+```
+
+它更新 Denial、应用、Droidloom 和设备服务；**不会更新内核和 `init_boot`**。内核和安装器的更新需要单独处理。
+
+### 6.2 官方 Packages 内核更新与自动回滚
+
+官方安装的系统通过 Packages 的 “Updates” 更新内核/启动镜像：
+
+- Packages 会对照 Denial 签名列表校验更新，并在写入前保留当前镜像；
+- 新镜像启动后需要 Denial 运行满一分钟才算通过；连续三次启动失败会自动写回保留镜像并在 Packages 中提示；
+- Packages 中 “Go back” 也可以手动切回保留镜像；
+- 这套机制只适用于通过 Packages 写入的官方版本。**本项目自定义的 `boot-daily.img` / `boot-debug.img` 不经过 Packages 签名仓库**，切换/更新需手动刷入（见 §6.3）。
+
+### 6.3 手动切换/更新自定义 `boot` 镜像
+
+官方推荐在已有系统时从**安装屏 fastboot** 更新内核（比 bootloader fastboot 更安全，且总是只写启动槽）：
+
+1. 启动手机时从 bootloader 标志直到安装屏出现期间按住音量键，进入安装屏。
+2. 在电脑上确认 `fastboot getvar denial-install` 返回 `yes`。
+3. 刷入目标版本并重启：
+
+   ```sh
+   fastboot flash boot boot-daily.img    # 或 boot-debug.img
+   fastboot reboot
+   ```
+
+   安装屏 fastboot 只写手机启动的这个槽（`_b`），并拒绝写另一槽；`init_boot.img` 和 `userdata` 不需要重新刷。如果安装屏无法进入，可从 bootloader fastboot 写入当前槽的 `boot`（`fastboot flash boot boot-*.img`）。
+
+### 6.4 启动失败/恢复
+
+- 如果 `phonewave-boot` 在更新时保留过镜像（安装屏会显示相应提示），启动时按住音量键进入安装屏后，可在 **5 秒内连按两次音量上键**恢复保留的内核（`boot`），**连按两次音量下键**恢复保留的 `init_boot`，随后自动重启。
+- 也可在安装屏通过 USB 执行：
 
   ```sh
   fastboot oem restore boot
   fastboot oem restore init_boot
   ```
 
-  用于恢复更新前保留的镜像（具体行为见 Denial 官方安装文档）。
-
-### 6.2 恢复 Android 或切回日用版
-
-- **从 debug 切回 daily**：只需刷回另一个 boot 镜像：
+  这些命令只在保留了对应 previous 镜像时可用，并会通过 `boot-restore` 校验哈希、回读分区。手动 `fastboot flash boot` 不会自动生成保留副本。
+- 如果内核完全无法启动、连安装屏也进不去，从 bootloader 自己的 fastboot 写回已知可用的 `boot` 镜像（本机 bootloader fastboot 可用）：
 
   ```sh
   fastboot flash boot boot-daily.img
   fastboot reboot
   ```
 
-  `init_boot.img` 与 `userdata` 不需要改变。
-- **恢复 Android boot**：用刷机前备份的原厂/Android `boot_<slot>.img` 与 `init_boot_<slot>.img` 写回当前 slot，或切换到另一个保留 Android 的 slot；注意 Android 的加密数据可能因 TrustZone 密钥变化无法解锁，需使用刷机前完整备份。
-- **安装新版本/更新失败**：`init_boot` 的 trial/回滚机制会在连续启动失败后写回保留的内核；也可通过 rescue 的 `fastboot oem restore boot` 恢复。
+- 如果 bootloader fastboot 也不可用，才需要厂商/EDL 恢复方式（本机未计划使用）。
+
+### 6.5 恢复 Android 或重装
+
+- **切回日用版/调试版**：按 §6.3 只刷另一个 `boot-*.img` 即可；`init_boot` 与 `userdata` 不变。
+- **恢复原来的 Android 引导链**：用刷机前备份的当前槽 `boot_<slot>.img` 与 `init_boot_<slot>.img` 写回当前槽。由于本机 `userdata` 已被 Denial 根文件系统覆盖，Android 数据需要此前的完整用户数据备份或重新刷机；另一槽的 Android 引导链虽仍在，但其加密数据可能因 TrustZone 密钥变化无法解锁。
+- **重新安装/Starting over**：启动时按住音量键进入安装屏，再按 §3.2 安装；这会擦除已安装的 Denial 系统及其数据，重新执行 `fastboot flash userdata userdata.img` 即可清空并重装。
 
 ## 7. 刷后验证清单
 
 - [ ] 启动进入 Denial，无重启循环/黑屏（如需日志使用 `boot-debug.img` + Type-C 串口）
 - [ ] `uname -a`：Perpetua 7.3.x，aarch64
-- [ ] `dmesg`：无 Oops/BUG/panic、无关键固件加载失败、无 probe 失败
+- [ ] `dmesg`：无 Oops/BUG/panic、无关键固件加载失败、无 probe 失败；检查 `stock-firmware` 是否告警
+- [ ] 确认 `fastboot getvar current-slot` 仍为 `b`，未误写另一槽
 - [ ] DRM/面板/背光/触摸正常（AD296 面板验证）
 - [ ] Wi-Fi、蓝牙、音频、基带/通话/数据、传感器、摄像头、充电、USB/DP
 - [ ] 运行诊断脚本并保存结果（不要提交含序列号/MAC/IMEI 的原始日志）：
@@ -189,13 +266,17 @@ fastboot reboot
   sudo bash bringup-check.sh 2>&1 | tee /var/tmp/bringup-check-$(date +%Y%m%d-%H%M).log
   ```
 
-- [ ] 重启一次确认可再次进入系统；确认救援屏/恢复路径可用
+- [ ] 重启一次确认可再次进入系统；确认安装屏/恢复路径可用；设置锁屏 PIN 后验证重启解锁
+- [ ] 确认已保存恢复密钥（如创建）且不在手机上单独存放
 
 完整检查项见 [`FIRST_BOOT_CHECKLIST.md`](FIRST_BOOT_CHECKLIST.md)，硬件状态记录见 [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md)。
 
 ## 8. 已知限制
 
+- OnePlus 15 尚未进入 Denial 官方已发布设备表；本项目为本地适配构建，`boot-*.img` 为无签名 AVB hash footer，必须保持 bootloader 解锁。
+- 本机 `userdata` 会被写入 Denial 根文件系统，Android 数据会被清空；另一槽 Android 加密数据也可能受 TrustZone 变化影响。
 - AD296 面板的部分序列（PWM mode2、big-DC、真实 gamma 校准数据）尚未移植；gamma 当前为占位，不建议开启。
 - pstore/ramoops 需要设备树中增加 `ramoops` 保留内存节点后才能跨重启保存日志；当前未加入。
 - Type-C 串口控制台在内核启动早期（`init_boot` 建立 ACM gadget 后）开始输出，不是 CPU 第一条指令；最早日志需 pstore/earlycon。
-- 原厂固件哈希与上游 CPH2747 基线不同；`stock-firmware` 会给出警告但继续启动。
+- 上游 `stock-firmware.conf` 的 release 名称仍是 CPH2747 基线；本机使用 PLK110 自己的 `stock-firmware.sha256`。固件哈希不匹配只警告继续，缺少 required 文件会停在安装屏并提示刷入 stock firmware；升级 Android/固件前需重新确认兼容性。
+- 自定义 `boot-*.img` 不在 Packages 签名更新源中；自动 trial 回滚只适用于 Packages 写入的内核/`init_boot` 更新。
