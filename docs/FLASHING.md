@@ -345,7 +345,7 @@ sudo pacman -Syu
 
 配套脚本：[`scripts/bringup-check.sh`](../scripts/bringup-check.sh)
 
-相关文档：[`OUTLINE.md`](../OUTLINE.md)、[`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md)、[`DT_DIFF_CHECKLIST.md`](../DT_DIFF_CHECKLIST.md)
+相关文档：[`archive/OUTLINE.md`](archive/OUTLINE.md)、[`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md)、[`archive/DT_DIFF_CHECKLIST.md`](archive/DT_DIFF_CHECKLIST.md)
 
 用途：在 OnePlus 15（PLK110，SM8850 / kaanapali / infiniti）按官方 `init_boot` 安装器路线刷入 Denial Mobile 后，按本清单逐项采集证据并判定通过/失败。本清单与诊断脚本只做只读检查；刷机、RAM 启动和回滚操作属于真机现场步骤，不在本仓库任务范围内执行。
 
@@ -379,7 +379,7 @@ sudo pacman -Syu
 
 ### 1. 首次启动前的前提与安全边界
 
-这些项目在刷机和首次启动前完成（参见 `OUTLINE.md` 阶段 0/5 与 `HARDWARE_ADAPTATION.md` 阶段 0），首次启动后只复核：
+这些项目在刷机和首次启动前完成（参见 `docs/archive/OUTLINE.md` 阶段 0/5 与 `HARDWARE_ADAPTATION.md` 阶段 0），首次启动后只复核：
 
 - [ ] 已记录设备型号、当前 active slot、bootloader 解锁状态；boot chain（`boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`）备份存在且 SHA-256 校验通过。
 - [ ] 只操作 active slot 的 `boot` 与 `init_boot`；另一个 slot 保留完整 Android 作为退路。
@@ -504,7 +504,7 @@ sudo pacman -Syu
 - 预期证据：DSI connector 状态 `connected`、`enabled`（合成器完成 modeset 后）；`modes` 包含 `1272x2772` 及 60/90/120/144/165 Hz 模式。
 - 通过：connector 存在且 `connected`，模式含 1272x2772；合成器运行后 `enabled`。
 - 失败 / 告警：无 DSI connector 或 `status` 非 `connected` → `FAIL`；`enabled` 非 `enabled` 或缺少 1272x2772 模式 → `WARN`，确认 Denial 合成器是否已启动并点亮面板。
-- 备注：面板核心点亮依赖 AD296 初始化序列；AD296 的 AOD/gamma/HBM/PWM-DC 尚未从原厂节点完整移植，这些显示特性暂不作为首次点亮失败项，但要单独记录为已知限制（见 `HARDWARE_ADAPTATION.md` 与 `DT_DIFF_CHECKLIST.md`）。
+- 备注：面板核心点亮依赖 AD296 初始化序列；AD296 的 AOD/gamma/HBM/PWM-DC 尚未从原厂节点完整移植，这些显示特性暂不作为首次点亮失败项，但要单独记录为已知限制（见 `HARDWARE_ADAPTATION.md` 与 `docs/archive/DT_DIFF_CHECKLIST.md`）。
 
 #### 4.3 面板探测与显示错误日志
 
@@ -904,7 +904,7 @@ sudo pacman -Syu
   - 显示 / 触摸 / 传感器 / 无线 / 基带 / 音频 / 摄像头 / 服务 / 休眠：逐项通过/失败与关键证据摘要（不要粘贴带私有标识的完整原始日志）。
 - 更新 `HARDWARE_ADAPTATION.md` 中对应模块状态（遵循其第 0 节 DoD 与第 7 节更新规则）：
   - 只有真机证据充分才可从 🟡/⬜ 改为 ✅；部分可用标记 ⚠️ 并写清限制；失败项保留原状态并记录原因。
-  - 同步更新 `OUTLINE.md` 阶段 6 的相关勾选项（若适用）。
+  - 同步更新 `docs/archive/OUTLINE.md` 阶段 6 的相关勾选项（若适用）。
 - 失败项按范围拆分：属于本仓库可修的补丁/配置进入后续任务；属于上游 Perpetua/Phonewave/Denial 的问题整理成 issue/PR 描述与脱敏日志。
 
 #### 脚本与清单章节对照

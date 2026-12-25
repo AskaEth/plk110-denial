@@ -235,7 +235,7 @@
 
 - 将可复用的 PLK110 差异拆成最小补丁，向 Perpetua/Phonewave 上游提交 issue/PR。
 - 保留私有固件、stock boot 模板和设备备份在私有位置，不进入公开仓库。
-- 每次状态变化同步更新本文档、`OUTLINE.md`、英文/中文 README 和相关补丁说明。
+- 每次状态变化同步更新本文档、`docs/archive/OUTLINE.md`、英文/中文 README 和相关补丁说明。
 
 ## 4. 当前关键差异与已知风险（PLK110）
 
@@ -362,8 +362,8 @@
 - 使用 PLK110 原厂 boot 模板生成 `boot.img`，AVB/解包验证通过；整理私有 tail 固件（GPU、WiFi、蓝牙）。
 - 校验并解压 Denial 官方 `denial-mobile-2026.12.20` 镜像。
 - 补齐 DT 要求的 `qcom/kaanapali/oneplus/infiniti-vendor/vpu40_2v.mbn`（来自原厂 `/vendor/firmware`），更新 tail 并重新生成、静态校验 boot 镜像。
-- 生成原厂 `dtbo` vs 上游设备树的差异清单 `DT_DIFF_CHECKLIST.md`，并补出 Phonewave tail 打包遗漏 VPU 路径的补丁 `0003`。
-- 并行完成并集成：AD296 AOD/HBM/gamma/dynamic-float 驱动补丁 `0004` + notes；首启诊断脚本 `scripts/bringup-check.sh` 与 `docs/FLASHING.md` 附录 A（已修复 FDT 路径及告警级别）；脱敏构建脚本 `scripts/build-boot-local.sh` 与 `docs/BUILDING.md`；dt-bindings 扩展补丁 `0005`；静态检查记录 `STATIC_CHECKS.md`。
+- 生成原厂 `dtbo` vs 上游设备树的差异清单 `docs/archive/DT_DIFF_CHECKLIST.md`，并补出 Phonewave tail 打包遗漏 VPU 路径的补丁 `0003`。
+- 并行完成并集成：AD296 AOD/HBM/gamma/dynamic-float 驱动补丁 `0004` + notes；首启诊断脚本 `scripts/bringup-check.sh` 与 `docs/FLASHING.md` 附录 A（已修复 FDT 路径及告警级别）；脱敏构建脚本 `scripts/build-boot-local.sh` 与 `docs/BUILDING.md`；dt-bindings 扩展补丁 `0005`；静态检查记录 `docs/archive/STATIC_CHECKS.md`。
 - `devices/check` 启用 dt-schema 后在当时代码基线通过（未含后续 `0020`；0020 修正后 `devices/check` 已通过（HEAD `082c5e5fb`），见第 1 节）；重新编译并打包 `boot.img`，AVB 静态校验通过。
 - 同步更新进度表：AD296 核心显示、AOD/low-power/HBM/gamma/dynamic-float 标为 🟡（代码就绪待真机），PWM mode2/loading-effect/ADFR/gamma 校准数据标为 ⬜；首启诊断与构建脚本标为 ✅。
 - 第二轮并行完成并集成：`0006` AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation、per-rate timing-switch），集成时修复编译问题（`adfr_reg` 改用 `mipi_dsi_dcs_write_var_seq_multi`）后编译通过；`0001`/`0002`/`0003`/`0005` 补丁完成 commit description/Signed-off-by 与超长行清理，checkpatch 全部 0 errors / 0 warnings；`notes/patch-hygiene.md`、`notes/display.md` Part 2 已入库。

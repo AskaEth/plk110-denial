@@ -2,7 +2,7 @@
 
 最后更新：2026-12-25
 
-> 说明：本文件记录到补丁 `0012` 的阶段；后续 `0017a`–`0025` 的 checkpatch、`devices/check`（0020 修正后 HEAD `082c5e5fb` 全部 ok）与镜像静态验证见 [`notes/offline-validation.md`](notes/offline-validation.md) 与 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) 第 1 节。
+> 说明：本文件记录到补丁 `0012` 的阶段；后续 `0017a`–`0025` 的 checkpatch、`devices/check`（0020 修正后 HEAD `082c5e5fb` 全部 ok）与镜像静态验证见 [`notes/offline-validation.md`](../../notes/offline-validation.md) 与 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md) 第 1 节。
 
 本文件记录不刷机即可完成的静态验证、脚本规范和设备树 schema 检查结果。
 
@@ -66,4 +66,4 @@
 - WSL 私有补丁目录曾同时存在两个命名不同的 0001 补丁（内容相同）；已删除重复项，公开仓库只保留标准命名版本。
 - `phonewave` 本地副本有环境适配改动 `image/boot-tail`（去掉 `mkfs.erofs -b4096`，兼容 Ubuntu 22.04 自带 erofs-utils 1.4）；该改动属于本地构建环境适配，未混入 `0003` 的 VPU 路径补丁。
 - 原厂 `dtbo` 与上游设备树的差异见 [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md)。
-- 静态检查只能证明构建、DT 绑定和代码风格；所有硬件 probe 和功能仍需真机验证（见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)）。
+- 静态检查只能证明构建、DT 绑定和代码风格；所有硬件 probe 和功能仍需真机验证（见 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md)）。

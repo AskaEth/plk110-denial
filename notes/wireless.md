@@ -19,7 +19,7 @@
 
 - `patches/0017a-wcn7860-pmu-pdc.patch`（可先应用，仅 PDC 修复；格式对齐 `e82798fd6`，Signed-off-by: AskaEth <i@yeij.top>）：
   1. `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`：`wcn7860-pmu` 增加 `qcom,qmp = <&aoss_qmp>` 与 4 条 `qcom,aoss-pdc-config`（S2J1）。
-- `patches/0017b-wireless-bt-uart.patch`（待真机验证，仅蓝牙 UART 迁移；格式对齐 `e82798fd6`，Signed-off-by: AskaEth <i@yeij.top>）：
+- `patches/rejected/0017b-wireless-bt-uart.patch`（待真机验证，仅蓝牙 UART 迁移；格式对齐 `e82798fd6`，Signed-off-by: AskaEth <i@yeij.top>）：
   1. `arch/arm64/boot/dts/qcom/kaanapali.dtsi`：新增 `uart20: serial@1a84000`（SE20，`qcom,geni-uart`）与 `qup_uart20_default` pinctrl（GPIO 30/31，`qup4_se1`）；
   2. `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`：`serial1` 别名与蓝牙节点从 `uart18` 改到 `uart20`。
 - 未改 `devices/infiniti/kernel.config`：所需配置项均已在最终 `.config` 中（见 §2.4）。
@@ -121,7 +121,7 @@
   3. **BT NVM 变体 & Peri**：若蓝牙接收差或初始化失败，对照 `bluetooth_b/image/brhbtnv20.bXX` 与 `brhperifw20.*` 评估替换通用 NVM / 增加 Peri 文件；参考 `devices/pudding` 与 `devices/iceland`。
 - `phonewave/devices/infiniti/README.md` 的固件来源表未写明取自 slot B，建议后续在 README/notes 注明。
 
-## 4. 已提交补丁内容（`patches/0017a-*`、`patches/0017b-*`）
+## 4. 已提交补丁内容（`patches/0017a-*`、`patches/rejected/0017b-*`）
 
 两个补丁均为 format-patch 风格、针对 `e82798fd6`、Signed-off-by: AskaEth <i@yeij.top>，各自可独立 `git apply --check`；原合并补丁 `patches/0017-wireless.patch` 已删除。`0017a` 可先应用；`0017b` 为待真机验证改动（见 §6.1）。
 
@@ -131,7 +131,7 @@
   - `wcn7860-pmu`：新增 `qcom,qmp = <&aoss_qmp>;` 与 4 条 `qcom,aoss-pdc-config`（S2J1.m enable/1、S2J1.v enable/1、upval/876、dwnval/876），与 stock `wcn786x.qcom,pdc_init_table` 一致（先例 `kaanapali-nubia-nx809j`、`sm8750-oneplus-erhai`）。
 - 不包含 Bluetooth UART 改动。
 
-### 4.2 `patches/0017b-wireless-bt-uart.patch`（待真机验证，不含 PDC）
+### 4.2 `patches/rejected/0017b-wireless-bt-uart.patch`（待真机验证，不含 PDC）
 
 - `arch/arm64/boot/dts/qcom/kaanapali.dtsi`
   - 新增 `uart20: serial@1a84000`（`qcom,geni-uart`，IRQ GIC_SPI 857，`GCC_QUPV3_WRAP4_S1_CLK`，interconnect `qup-core`/`qup-config`/`qup-memory`，`qup_uart20_default`，默认 disabled）；

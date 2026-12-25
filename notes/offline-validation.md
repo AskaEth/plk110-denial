@@ -72,7 +72,7 @@ FAIL  fdt-handoff: panel-name-string: bad name or target
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| `devices/infiniti/dt-schema.known` 的 3 条 finding | 既有、已接受 | 与 `STATIC_CHECKS.md` 记录一致；修正正则后无新增 dt-schema finding |
+| `devices/infiniti/dt-schema.known` 的 3 条 finding | 既有、已接受 | 与 `docs/archive/STATIC_CHECKS.md` 记录一致；修正正则后无新增 dt-schema finding |
 | dt-schema 缓存重建崩溃（`nothing to repeat`） | **新增失败** | `0020`/`e8b41e959` 引入的 `"*-string$"` 非法正则；导致 `devices/check` 无法在当前 HEAD 完成 dt-schema |
 | `fdt-handoff: panel-name-string: bad name or target` | **新增失败** | `0020`/`e8b41e959` 新增 `-string` 子节点；`devices/check` 目前只接受 `-address` 子节点 |
 | 其余 registry/config/DTB/identity/Image/hygiene | 通过 | 见 §1.2 |

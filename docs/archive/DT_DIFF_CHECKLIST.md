@@ -4,7 +4,7 @@
 
 用途：把原厂 PLK110 的 `dtbo` / `vendor_boot` 信息与上游 `linux-perpetua` 的 `kaanapali-oneplus-infiniti.dts` 做静态对照，列出已知差异、已处理项和待真机/待补项。本文档不替代真机验证。
 
-> 说明：本清单为 2026-12-24 的静态对照记录；AD296 显示/刷新率等后续移植状态见 [`notes/display.md`](notes/display.md)，触控/音频/充电/摄像头等状态见 [`notes/hardware.md`](notes/hardware.md) 与 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)。
+> 说明：本清单为 2026-12-24 的静态对照记录；AD296 显示/刷新率等后续移植状态见 [`notes/display.md`](../../notes/display.md)，触控/音频/充电/摄像头等状态见 [`notes/hardware.md`](../../notes/hardware.md) 与 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md)。
 
 ## 1. 调研来源与方法
 

@@ -23,7 +23,7 @@ no profile selected the single-device flow and output layout above are
 unchanged. See [section 4.1](#41-hardware-profiles) and
 [`../profiles/infiniti-universal.conf`](../profiles/infiniti-universal.conf).
 
-For hardware status and overall plan see [`../OUTLINE.md`](../OUTLINE.md) and
+For hardware status and overall plan see [`archive/OUTLINE.md`](archive/OUTLINE.md) and
 [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md).
 
 ## 1. What the workflow produces

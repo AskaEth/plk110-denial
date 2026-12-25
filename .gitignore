@@ -1,14 +1,7 @@
-# Private vault, firmware extraction, device backups and large artifacts
-vault/
-device-backup/
-images/
 build-*/
-releases/
 *.img
-*.zip
 *.erofs
-*.ko
-*.ko.zst
-token.txt
-token.txt.bak
-.git-credentials
+*.img.sha256
+*.log
+__pycache__/
+.summary/

@@ -45,10 +45,10 @@
 ## 文件结构
 
 - [`README.zh-CN.md`](README.zh-CN.md) — 中文说明。
-- [`OUTLINE.md`](OUTLINE.md) — 完整适配大纲、当前进展与构建记录。
+- [`OUTLINE.md`](docs/archive/OUTLINE.md) — 完整适配大纲、当前进展与构建记录。
 - [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — 顶部精简状态列表、100% 全硬件/全模块适配流程、进度日志与能力缺陷（第 5 节）。
-- [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md) — 原厂 PLK110 设备树/DTBO 与上游设备树及固件的差异清单。
-- [`STATIC_CHECKS.md`](STATIC_CHECKS.md) — 静态验证记录（dt-schema、checkpatch、构建）。
+- [`DT_DIFF_CHECKLIST.md`](docs/archive/DT_DIFF_CHECKLIST.md) — 原厂 PLK110 设备树/DTBO 与上游设备树及固件的差异清单。
+- [`STATIC_CHECKS.md`](docs/archive/STATIC_CHECKS.md) — 静态验证记录（dt-schema、checkpatch、构建）。
 - [`docs/FLASHING.md`](docs/FLASHING.md) — daily/debug 双版本刷机教程（含 Type-C 串口控制台、日志导出与恢复），附录 A 为首次启动验证清单。
 - [`docs/PITFALLS.md`](docs/PITFALLS.md) — 真机适配踩坑记录（AD296 白雪花屏、DSC 4:2:2 等），附录为 rescue shell DSC 调试命令。
 - [`docs/BUILDING.md`](docs/BUILDING.md) — 构建依赖与 boot 镜像流程说明。
