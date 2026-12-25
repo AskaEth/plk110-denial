@@ -14,6 +14,8 @@
 
 ## 1. 结论摘要
 
+> 离线设计草图（PD 12 V / 电池温度降流 / 无线诊断扩展）见 [`charging-design.md`](charging-design.md)。
+
 | 能力 | 当前状态 | 说明 |
 | --- | --- | --- |
 | USB PD 固定档（9 V） | ✅ mainline 已支持 | `qcom_battmgr`（`oneplus,kaanapali-pmic-glink`）通过 `OPLUS_SET_PDO` 向 SoCCP 充电固件申请 9 V，OnePlus 15 mainline DT 限 9 V/2 A（18 W PD 预算）；`FEATURES.md` 记录 devices-4 真机可用。stock DT 另有 PD/QC 12 V 36 W 预算（见下一行） |

@@ -1,0 +1,770 @@
+From 9663af7ff86cce91899ef9a7a8c758ae36b666fd Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 21:06:38 +0800
+Subject: [PATCH] infiniti: add audio topology and HiFi UCM profile
+
+Add the OnePlus 15's AudioReach topology and UCM HiFi profile for the
+speakers (two TFA9865 on PRIMARY_MI2S_RX), USB-C DisplayPort, WCD9395
+analog microphones, USB-C headset playback (RX_CODEC_DMA_RX_0 on
+MultiMedia4) and VA macro digital microphones (VA_CODEC_DMA_TX_0).
+
+The topology adds MultiMedia4 (hw,3) for the headset, the
+RX_CODEC_DMA_RX_0 and VA_CODEC_DMA_TX_0 device subgraphs, and routes both
+capture devices into the MultiMedia3 Mixer. The UCM profile sets the
+TFA9865 slots, adds Headphones, Headset (AMIC2/MBHC) and DMIC0..3
+devices, and switches the capture mixer between TX_CODEC_DMA_TX_3 and
+VA_CODEC_DMA_TX_0. build-boot.sh builds the topology into the boot tail
+and filters the expected kernel DAI widget warnings.
+
+The voice call profile (OnePlus-15-voice.bin), VoiceCall.conf and
+audio-pd=adsp are not included: they need the stock ACDB, which is not in
+the vault yet. The speaker data line (SD0/SD1), the physical microphone
+mapping and the stock gains still need device verification.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ devices/infiniti/README.md                    |  25 +
+ devices/infiniti/audio/topology/OnePlus-15.m4 | 135 +++++
+ devices/infiniti/boot/build-boot.sh           |  12 +
+ services/audio/ucm/README.md                  |   1 +
+ .../Qualcomm/kaanapali/OnePlus-15/HiFi.conf   | 501 ++++++++++++++++++
+ .../ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf |   6 +
+ 6 files changed, 680 insertions(+)
+ create mode 100644 devices/infiniti/audio/topology/OnePlus-15.m4
+ create mode 100644 services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
+ create mode 100644 services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf
+
+diff --git a/devices/infiniti/README.md b/devices/infiniti/README.md
+index 81a035a..b4ad7cd 100644
+--- a/devices/infiniti/README.md
++++ b/devices/infiniti/README.md
+@@ -71,6 +71,31 @@ bootloader passes no Bluetooth address, so the controller comes up
+ unconfigured: radio-addr (services/radio/radio-addr), in every image, gives
+ it one from the SoC serial.
+ 
++## Audio
++
++The ADSP's audio graphs are the topology `qcom/kaanapali/OnePlus-15-tplg.bin`,
++built from `audio/topology/OnePlus-15.m4` with Phonewave's AudioReach macros
++(`services/audio/topology`) by `boot/build-boot.sh`:
++
++```
++m4 -I services/audio/topology devices/infiniti/audio/topology/OnePlus-15.m4 > OnePlus-15.conf
++alsatplg -c OnePlus-15.conf -o OnePlus-15-tplg.bin
++```
++
++The four FE PCMs are the speakers (MultiMedia1/hw,0 -> PRIMARY_MI2S_RX, two
++TFA9865), USB-C DisplayPort (MultiMedia2/hw,1 -> DISPLAY_PORT_RX_0), capture
++(MultiMedia3/hw,2 -> TX_CODEC_DMA_TX_3 or VA_CODEC_DMA_TX_0) and the USB-C
++headset (MultiMedia4/hw,3 -> RX_CODEC_DMA_RX_0, WCD9395 HPH). The UCM profile
++`kaanapali/OnePlus-15` in `services/audio/ucm` sets the TFA9865 slots and
++offers Speaker, HDMI, Headphones, Headset (AMIC2/MBHC), Mic1/Mic2 (AMIC3/4)
++and Mic3..Mic6 (the VA macro DMIC0..3); each capture device switches the
++MultiMedia3 Mixer to its back end.
++
++The voice call profile (`OnePlus-15-voice.bin`), `VoiceCall.conf` and
++`audio-pd=adsp` are not included: they need the stock ACDB, which is not in
++the vault yet. The speaker data line (SD1 vs SD0), the physical microphone
++mapping and the stock gains still need device verification.
++
+ ## Sensors
+ 
+ The sensors (lsm6dsv accelerometer and gyroscope, ak09919 magnetometer,
+diff --git a/devices/infiniti/audio/topology/OnePlus-15.m4 b/devices/infiniti/audio/topology/OnePlus-15.m4
+new file mode 100644
+index 0000000..98f063f
+--- /dev/null
++++ b/devices/infiniti/audio/topology/OnePlus-15.m4
+@@ -0,0 +1,135 @@
++# SPDX-License-Identifier: BSD-3-Clause
++# Copyright, Linaro Ltd, 2023
++include(`audioreach/audioreach.m4')
++include(`audioreach/stream-subgraph.m4')
++include(`audioreach/device-subgraph.m4')
++include(`util/route.m4')
++include(`util/mixer.m4')
++include(`audioreach/tokens.m4')
++dnl
++dnl OnePlus 15 (infiniti, Kaanapali): the ADSP audio graphs, as
++dnl qcom/kaanapali/OnePlus-15-tplg.bin. Built as the README says, with
++dnl Phonewave's AudioReach macros (services/audio/topology).
++dnl
++dnl Streams, fixed in the kernel PCM order (the UCM names them by number):
++dnl   hw,0 = MultiMedia1 playback, the speakers (UCM HiFi Speaker)
++dnl   hw,1 = MultiMedia2 playback, the external display (UCM HDMI)
++dnl   hw,2 = MultiMedia3 capture, the microphones (UCM AMIC/DMIC devices)
++dnl   hw,3 = MultiMedia4 playback, the USB-C headset (UCM Headphones)
++dnl Devices (each DAI id matches a dai-link cpu in the device tree):
++dnl   PRIMARY_MI2S_RX    the two TFA9865 amplifiers (top/bottom), I2S SD1
++dnl   TX_CODEC_DMA_TX_3  the WCD9395 ADCs, through swr2 and the TX macro
++dnl   VA_CODEC_DMA_TX_0  the VA macro digital microphones, through swr2
++dnl   RX_CODEC_DMA_RX_0  the WCD9395 headphone outputs (USB-C), through swr1
++dnl   DISPLAY_PORT_RX_0  USB-C DisplayPort, mdss_dp0
++dnl
++dnl IDs: each subgraph has a sub-graph and container ID (0x40nn) and its
++dnl modules take instance IDs from a start (0x60n0 upward). They must be
++dnl unique in the whole topology: the ADSP addresses modules by them.
++dnl
++dnl ---------------------------------------------------------------- streams
++dnl STREAM_SG_PCM_ADD(template, front-end DAI, formats, min rate, max rate,
++dnl     min channels, max channels, sub-graph ID, container ID,
++dnl     first module instance ID, container stack size)
++dnl
++dnl MultiMedia1 playback (hw,0): the speakers. The TFA9865 driver declares
++dnl only S32_LE and requires 32-bit physical slots, so this PCM is 32-bit
++dnl stereo at 48 kHz too: the stream's MFC output and the back end's I2S
++dnl media format must agree (unlike the Pad 4, whose board TFA9865 config
++dnl accepts 16-bit). The stream gain is capped at 8192 (0 dB), as on the
++dnl OnePlus Pad 4. Sub-graph 0x4001, modules from 0x6001.
++define(`VOL_CTRL_MAX', `8192')dnl
++STREAM_SG_PCM_ADD(audioreach/subgraph-stream-vol-playback-capped.m4, FRONTEND_DAI_MULTIMEDIA1,
++	`S32_LE', 48000, 48000, 2, 2,
++	0x00004001, 0x00004001, 0x00006001, `110000')
++dnl MultiMedia2 playback (hw,1): the external display. 16-bit stereo at
++dnl 48 kHz. Volume control stream1.vol_ctrl1 MultiMedia2 Playback Volume.
++dnl Sub-graph 0x4002, modules from 0x6010.
++STREAM_SG_PCM_ADD(audioreach/subgraph-stream-vol-playback-capped.m4, FRONTEND_DAI_MULTIMEDIA2,
++	`S16_LE', 48000, 48000, 2, 2,
++	0x00004002, 0x00004002, 0x00006010, `110000')
++dnl MultiMedia3 capture (hw,2): the microphones. 16-bit, mono or stereo,
++dnl 48 kHz. Sub-graph 0x4003, modules from 0x6020.
++STREAM_SG_PCM_ADD(audioreach/subgraph-stream-capture.m4, FRONTEND_DAI_MULTIMEDIA3,
++	`S16_LE', 48000, 48000, 1, 2,
++	0x00004003, 0x00004003, 0x00006020, `110000')
++dnl MultiMedia4 playback (hw,3): the USB-C headset, the WCD9395 HPH
++dnl outputs on RX_CODEC_DMA_RX_0. 16-bit stereo at 48 kHz. Volume control
++dnl stream3.vol_ctrl3 MultiMedia4 Playback Volume. Sub-graph 0x4004,
++dnl modules from 0x6030.
++STREAM_SG_PCM_ADD(audioreach/subgraph-stream-vol-playback-capped.m4, FRONTEND_DAI_MULTIMEDIA4,
++	`S16_LE', 48000, 48000, 2, 2,
++	0x00004004, 0x00004004, 0x00006030, `110000')
++dnl
++dnl ---------------------------------------------------------------- devices
++dnl DEVICE_SG_ADD(template, name, back-end DAI, format, min rate, max rate,
++dnl     min channels, max channels, interface type, interface index,
++dnl     data line, data format, sub-graph ID, container ID,
++dnl     first module instance ID [, mixer name for the I2S and DP templates])
++dnl
++dnl Speakers (PRIMARY_MI2S_RX): logger, I2S sink. The TFA9865 DAI declares
++dnl only S32_LE (tfa9865.c) and its reset slots are 32 bits wide, so the
++dnl back end is 32-bit stereo at 48 kHz. The device tree's speaker pinctrl
++dnl (speaker_mi2s_active) drives i2s0_sck/ws on gpio122/125 and both data
++dnl lines i2s0_data0/data1 (gpio123/124), the same setup as the Nubia NX809J,
++dnl whose topology uses SD1; the line to use is unconfirmed on the OnePlus
++dnl 15 itself. Sub-graph 0x4006, modules 0x6060-0x6061.
++DEVICE_SG_ADD(audioreach/subgraph-device-i2s-playback.m4, `Primary', PRIMARY_MI2S_RX,
++	`S32_LE', 48000, 48000, 2, 2,
++	LPAIF_INTF_TYPE_LPAIF, I2S_INTF_TYPE_PRIMARY, SD_LINE_IDX_I2S_SD1, DATA_FORMAT_FIXED_POINT,
++	0x00004006, 0x00004006, 0x00006060, `PRIMARY_MI2S_RX')
++dnl Headset (RX_CODEC_DMA_RX_0): logger, MFC, codec DMA sink, on the RX macro
++dnl port 0 of the RX/TX interface, which feeds the WCD9395 headphone
++dnl amplifiers. 16-bit stereo, 48 kHz. Sub-graph 0x4007, modules
++dnl 0x6070-0x6072.
++DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-playback.m4, `RX_CODEC_DMA_RX_0', RX_CODEC_DMA_RX_0,
++	`S16_LE', 48000, 48000, 2, 2,
++	LPAIF_INTF_TYPE_RXTX, CODEC_INTF_IDX_RX0, 0, DATA_FORMAT_FIXED_POINT,
++	0x00004007, 0x00004007, 0x00006070)
++dnl Digital microphones (VA_CODEC_DMA_TX_0): codec DMA source, logger, on the
++dnl VA macro port 0 of the VA interface, which the VA decimators feed through
++dnl the device tree's va-dai-link. 16-bit, mono or stereo, 48 kHz. Sub-graph
++dnl 0x4008, modules 0x6080-0x6081.
++DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-capture.m4, `VA_CODEC_DMA_TX_0', VA_CODEC_DMA_TX_0,
++	`S16_LE', 48000, 48000, 1, 2,
++	LPAIF_INTF_TYPE_VA, CODEC_INTF_IDX_TX0, 0, DATA_FORMAT_FIXED_POINT,
++	0x00004008, 0x00004008, 0x00006080)
++dnl Microphones (TX_CODEC_DMA_TX_3): codec DMA source, logger, on the TX
++dnl macro port 3 of the RX/TX interface, which the WCD9395 ADCs feed
++dnl through the TX decimators (the device tree's wcd-capture-dai-link is
++dnl <&wcd939x 1>, <&swr2 0>, <&lpass_txmacro 0>). 16-bit, mono or stereo,
++dnl 48 kHz. Sub-graph 0x4009, modules 0x6090-0x6091.
++DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-capture.m4, `TX_CODEC_DMA_TX_3', TX_CODEC_DMA_TX_3,
++	`S16_LE', 48000, 48000, 1, 2,
++	LPAIF_INTF_TYPE_RXTX, CODEC_INTF_IDX_TX3, 0, DATA_FORMAT_FIXED_POINT,
++	0x00004009, 0x00004009, 0x00006090)
++dnl External display (DISPLAY_PORT_RX_0): logger, DisplayPort sink. The DP
++dnl sink has no interface type, index or data line of its own: the kernel
++dnl takes the DP instance from the back-end DAI (DAI id 104, the device
++dnl tree's dp-dai-link to mdss_dp0). 16-bit stereo, 48 kHz. Sub-graph
++dnl 0x400a, modules 0x60a0-0x60a1.
++DEVICE_SG_ADD(audioreach/subgraph-device-display-port-playback.m4, `DISPLAY_PORT_RX_0', DISPLAY_PORT_RX_0,
++	`S16_LE', 48000, 48000, 2, 2,
++	0, 0, 0, DATA_FORMAT_FIXED_POINT,
++	0x0000400a, 0x0000400a, 0x000060a0, `DISPLAY_PORT_RX_0')
++dnl
++dnl ---------------------------------------------------------------- mixers
++dnl Speakers: PRIMARY_MI2S_RX Audio Mixer MultiMedia1. The UCM HiFi verb
++dnl turns MultiMedia1 on.
++STREAM_DEVICE_PLAYBACK_MIXER(PRIMARY_MI2S_RX, ``PRIMARY_MI2S_RX'', ``MultiMedia1'')
++STREAM_DEVICE_PLAYBACK_ROUTE(PRIMARY_MI2S_RX, ``PRIMARY_MI2S_RX Audio Mixer'', ``MultiMedia1, stream0.logger1'')
++dnl Capture: MultiMedia3 Mixer with a VA_CODEC_DMA_TX_0 switch (digital
++dnl microphones) and a TX_CODEC_DMA_TX_3 switch (WCD9395 analog microphones).
++dnl The UCM HiFi verb turns TX_CODEC_DMA_TX_3 on; the capture devices switch
++dnl between the two as they enable: the microphones into hw,2.
++STREAM_DEVICE_CAPTURE_MIXER(FRONTEND_DAI_MULTIMEDIA3, ``VA_CODEC_DMA_TX_0'', ``TX_CODEC_DMA_TX_3'')
++STREAM_DEVICE_CAPTURE_ROUTE(FRONTEND_DAI_MULTIMEDIA3, ``MultiMedia3 Mixer'', ``VA_CODEC_DMA_TX_0, device110.logger1'', ``TX_CODEC_DMA_TX_3, device120.logger1'')
++dnl External display: DISPLAY_PORT_RX_0 Audio Mixer MultiMedia2. The UCM
++dnl HiFi verb turns MultiMedia2 on when this mixer exists; the HDMI device
++dnl then plays on hw,1, while DP0 Jack says a display is connected.
++STREAM_DEVICE_PLAYBACK_MIXER(DISPLAY_PORT_RX_0, ``DISPLAY_PORT_RX_0'', ``MultiMedia2'')
++STREAM_DEVICE_PLAYBACK_ROUTE(DISPLAY_PORT_RX_0, ``DISPLAY_PORT_RX_0 Audio Mixer'', ``MultiMedia2, stream1.logger1'')
++dnl Headset: RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4. The UCM HiFi verb
++dnl turns MultiMedia4 on; the Headphones device plays on hw,3.
++STREAM_DEVICE_PLAYBACK_MIXER(RX_CODEC_DMA_RX_0, ``RX_CODEC_DMA_RX_0'', ``MultiMedia4'')
++STREAM_DEVICE_PLAYBACK_ROUTE(RX_CODEC_DMA_RX_0, ``RX_CODEC_DMA_RX_0 Audio Mixer'', ``MultiMedia4, stream3.logger1'')
+diff --git a/devices/infiniti/boot/build-boot.sh b/devices/infiniti/boot/build-boot.sh
+index 6b9e99d..aec4c93 100755
+--- a/devices/infiniti/boot/build-boot.sh
++++ b/devices/infiniti/boot/build-boot.sh
+@@ -29,6 +29,18 @@ T=$(mktemp -d)
+ trap 'rm -rf $T' EXIT
+ mkdir $T/device
+ cp -a $HERE/tail/. $T/device/
++# Build the audio topology from ../audio/topology/OnePlus-15.m4 so the boot
++# image always carries the topology this repository describes (speakers,
++# USB-C DisplayPort and headset, analog and digital microphones). Filter only
++# the expected undefined-widget lines for kernel-provided DAI widgets so real
++# alsatplg errors stay visible on stderr. The AudioReach macros are Phonewave's
++# one copy, services/audio/topology.
++m4 -I ${HERE:h:h:h}/services/audio/topology $HERE/../audio/topology/OnePlus-15.m4 > $T/OnePlus-15.conf
++mkdir -p $T/device/firmware/qcom/kaanapali
++rc=0
++alsatplg -c $T/OnePlus-15.conf -o $T/device/firmware/qcom/kaanapali/OnePlus-15-tplg.bin 2>$T/alsatplg.err || rc=$?
++grep -vE "undefined (sink|source) widget/stream '(Primary MI2S Playback|RX_CODEC_DMA_RX_0 Playback|VA_CODEC_DMA_TX_0 Capture|TX_CODEC_DMA_TX_3 Capture|DISPLAY_PORT_RX_0 Playback)'" $T/alsatplg.err >&2 || true
++(( rc == 0 )) || exit $rc
+ # The GPU microcode and the board's zap shader (vendor's, in super, where no
+ # early mount reaches), the Wi-Fi firmware and board data (the modem
+ # partition's image/peach/, at the names ath12k asks for) and the Bluetooth
+diff --git a/services/audio/ucm/README.md b/services/audio/ucm/README.md
+index f778474..5f1adad 100644
+--- a/services/audio/ucm/README.md
++++ b/services/audio/ucm/README.md
+@@ -17,6 +17,7 @@ its own.
+ | `sm8250/Xiaomi 11T Pro` | Xiaomi 11T Pro |
+ | `kaanapali/Nubia-NX809J` | RedMagic 11 Pro |
+ | `kaanapali/OnePlus-Pad4` | OnePlus Pad 4 |
++| `kaanapali/OnePlus-15` | OnePlus 15 |
+ | `kaanapali/Xiaomi-17` | Xiaomi 17 |
+ | `sm8750/OnePlus-Pad3` | OnePlus Pad 3 |
+ | `mt6877_mt6359/oneplus-ivan` | OnePlus Nord CE 2 5G |
+diff --git a/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
+new file mode 100644
+index 0000000..e1195e9
+--- /dev/null
++++ b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
+@@ -0,0 +1,501 @@
++# OnePlus 15 (infiniti) HiFi use case.
++#
++# Card OnePlus-15 on the kaanapali machine. Four FE PCM devices exist:
++#   hw,0  playback    two TFA9865 amplifiers (top/bottom), MultiMedia1 ->
++#                     PRIMARY_MI2S_RX, 48 kHz stereo S32_LE
++#   hw,1  playback    USB-C DisplayPort, MultiMedia2 -> DISPLAY_PORT_RX_0,
++#                     48 kHz stereo (S16_LE)
++#   hw,2  capture     WCD9395/VA-macro microphones, MultiMedia3 Mixer ->
++#                     TX_CODEC_DMA_TX_3 or VA_CODEC_DMA_TX_0, 48 kHz stereo
++#   hw,3  playback    USB-C headset (WCD9395 HPH), MultiMedia4 ->
++#                     RX_CODEC_DMA_RX_0, 48 kHz stereo (S16_LE)
++#
++# Control names (topology OnePlus-15.m4, tfa9865.c, wcd939x/lpass-tx-macro):
++#   "PRIMARY_MI2S_RX Audio Mixer MultiMedia1"        speakers routing
++#   "stream0.vol_ctrl0 MultiMedia1 Playback Volu"    0..8192 (8192 = 0 dB)
++#   "DISPLAY_PORT_RX_0 Audio Mixer MultiMedia2"      display routing
++#   "stream1.vol_ctrl1 MultiMedia2 Playback Volu"    0..8192 (8192 = 0 dB)
++#   "RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4"      headset routing
++#   "stream3.vol_ctrl3 MultiMedia4 Playback Volu"    0..8192 (8192 = 0 dB)
++#   "MultiMedia3 Mixer TX_CODEC_DMA_TX_3"            analog microphones routing
++#   "MultiMedia3 Mixer VA_CODEC_DMA_TX_0"            digital microphones routing
++#
++# The TFA9865's "Top/Bottom Amp Input" slot select and "Top/Bottom Mode" are
++# set in the Speaker device; "Top/Bottom Playback Volume" stays at the
++# driver's default until the board's speaker level is verified.
++
++# The external display has its own stream, MultiMedia2 (hw,1), routed to
++# DISPLAY_PORT_RX_0 for as long as the verb is on: PipeWire opens every
++# device's PCM when it probes the verb, a PCM without a back end does not
++# open, and a PCM that does not open costs PipeWire the whole verb. That
++# needs both halves: the topology's DisplayPort graph (its mixer) and the
++# kernel's dp-dai-link (the card makes "DP0 Jack" only with the link; the
++# topology makes the mixer without it). Anything less keeps the verb as it
++# was without the DP mixer.
++If.dpverb {
++    Condition {
++        Type ControlExists
++        Control "iface=CARD,name='DP0 Jack'"
++    }
++    True {
++        If.dpverbmixer {
++            Condition {
++                Type ControlExists
++                Control "name='DISPLAY_PORT_RX_0 Audio Mixer MultiMedia2'"
++            }
++            True {
++                SectionVerb {
++                    EnableSequence [
++                        cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 1"
++                        cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 1"
++                        cset "name='DISPLAY_PORT_RX_0 Audio Mixer MultiMedia2' 1"
++                        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
++                    ]
++                    DisableSequence [
++                        cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 0"
++                        cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 0"
++                        cset "name='DISPLAY_PORT_RX_0 Audio Mixer MultiMedia2' 0"
++                        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 0"
++                    ]
++                    Value { TQ "HiFi" }
++                }
++            }
++            False {
++                SectionVerb {
++                    EnableSequence [
++                        cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 1"
++                        cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 1"
++                        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
++                    ]
++                    DisableSequence [
++                        cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 0"
++                        cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 0"
++                        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 0"
++                    ]
++                    Value { TQ "HiFi" }
++                }
++            }
++        }
++    }
++    False {
++        SectionVerb {
++            EnableSequence [
++                cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 1"
++                cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 1"
++                cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
++            ]
++            DisableSequence [
++                cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 0"
++                cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 0"
++                cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 0"
++            ]
++            Value { TQ "HiFi" }
++        }
++    }
++}
++
++SectionDevice."Speaker" {
++    Comment "Speakers (2x TFA9865 on PRIMARY_MI2S_RX)"
++    EnableSequence [
++        # The ADSP's stream gain stays at unity; PipeWire sets the volume
++        # in software.
++        cset "name='stream0.vol_ctrl0 MultiMedia1 Playback Volu' 8192"
++        # The two amplifiers share the left and right slots: top left, bottom
++        # right, as stock's channels 0/1. Reset the mode a call may have left.
++        cset "name='Top Amp Input' Left"
++        cset "name='Bottom Amp Input' Right"
++        cset "name='Top Mode' Speaker"
++        cset "name='Bottom Mode' Speaker"
++    ]
++    Value {
++        PlaybackPriority 100
++        PlaybackPCM "hw:${CardId},0"
++        PlaybackChannels 2
++    }
++}
++
++SectionDevice."Headphones" {
++    Comment "USB-C headset (WCD9395 HPH)"
++    # The stock USB-C headset playback path in the in-tree WCD9395 control
++    # names: RX HPH LOHIFI, class-H HIFI mode, RX0/RX1 from AIF1_PB through
++    # the interpolation mixers and DEM to CLSH DSM, and the HPH/CLSH/RDAC
++    # switches on. RX digital volume 82 is stock's; PipeWire sets the volume
++    # in software. HPHL/HPHR Volume stays at the driver default, as on the
++    # Pad 3.
++    EnableSequence [
++        cset "name='stream3.vol_ctrl3 MultiMedia4 Playback Volu' 8192"
++        cset "name='RX_HPH PWR Mode' LOHIFI"
++        cset "name='RX HPH Mode' CLS_H_HIFI"
++        cset "name='RX_MACRO RX0 MUX' AIF1_PB"
++        cset "name='RX_MACRO RX1 MUX' AIF1_PB"
++        cset "name='RX INT0_1 MIX1 INP0' RX0"
++        cset "name='RX INT1_1 MIX1 INP0' RX1"
++        cset "name='RX INT0 DEM MUX' CLSH_DSM_OUT"
++        cset "name='RX INT1 DEM MUX' CLSH_DSM_OUT"
++        cset "name='RX_RX0 Digital Volume' 82"
++        cset "name='RX_RX1 Digital Volume' 82"
++        cset "name='HPHL_COMP Switch' 1"
++        cset "name='HPHR_COMP Switch' 1"
++        cset "name='HPHL Switch' 1"
++        cset "name='HPHR Switch' 1"
++        cset "name='CLSH Switch' 1"
++        cset "name='HPHL_RDAC Switch' 1"
++        cset "name='HPHR_RDAC Switch' 1"
++    ]
++    DisableSequence [
++        cset "name='HPHL_RDAC Switch' 0"
++        cset "name='HPHR_RDAC Switch' 0"
++        cset "name='HPHL Switch' 0"
++        cset "name='HPHR Switch' 0"
++        cset "name='CLSH Switch' 0"
++        cset "name='HPHL_COMP Switch' 0"
++        cset "name='HPHR_COMP Switch' 0"
++        cset "name='RX INT0_1 MIX1 INP0' ZERO"
++        cset "name='RX INT1_1 MIX1 INP0' ZERO"
++        cset "name='RX_MACRO RX0 MUX' ZERO"
++        cset "name='RX_MACRO RX1 MUX' ZERO"
++    ]
++    Value {
++        PlaybackPriority 200
++        PlaybackPCM "hw:${CardId},3"
++        PlaybackChannels 2
++        JackControl "Headphone Jack"
++        JackHWMute "Speaker"
++    }
++}
++
++# The external display on the USB-C DisplayPort, on its own stream:
++# MultiMedia2 (hw,1), which the verb routes to DISPLAY_PORT_RX_0, so the
++# speakers keep MultiMedia1. It needs the kernel's dp-dai-link ("DP0 Jack")
++# and the topology's DisplayPort graph (devices/infiniti/audio/topology), as
++# the verb does; without either this device is not there. "DP0 Jack" follows
++# the display, so PipeWire offers it, and prefers it, while one is connected:
++# the stream does not start without a display.
++If.displayport {
++    Condition {
++        Type ControlExists
++        Control "iface=CARD,name='DP0 Jack'"
++    }
++    True {
++        If.dpdevicemixer {
++            Condition {
++                Type ControlExists
++                Control "name='DISPLAY_PORT_RX_0 Audio Mixer MultiMedia2'"
++            }
++            True {
++                SectionDevice."HDMI" {
++                    Comment "External display"
++                    EnableSequence [
++                        # Unity in the ADSP, as for the speakers: PipeWire sets
++                        # the volume in software.
++                        cset "name='stream1.vol_ctrl1 MultiMedia2 Playback Volu' 8192"
++                    ]
++                    Value {
++                        PlaybackPriority 200
++                        PlaybackPCM "hw:${CardId},1"
++                        PlaybackChannels 2
++                        JackControl "DP0 Jack"
++                    }
++                }
++            }
++        }
++    }
++}
++
++# Capture PCM hw,2 (MultiMedia3 Mixer -> TX_CODEC_DMA_TX_3 for the WCD9395
++# ADCs, or VA_CODEC_DMA_TX_0 for the VA macro DMICs). The device tree routes
++# ADC1..4 outputs to TX SWR_INPUT0..3 (SWR_MIC0..3 in the TX macro), so ADC3
++# (AMIC3, AMIC4) reaches SWR_MIC2, the NX809J's mapping on the same kaanapali
++# TX macro. The capture PCM is stereo only: both decimators take this one
++# mic. Every other ADC is off: the card's saved state can leave several
++# enabled at once. HiFi mode and the Pad 4's gains (ADC 20 steps of 1.5 dB =
++# 30 dB, decimator 84 = 0 dB) are used; the stock gains for these microphones
++# are not verified yet. AMIC5 on ADC4 (SWR_MIC3) is also routed by the device
++# tree and is not offered here until its role is confirmed.
++#
++# The USB-C headset microphone (AMIC2/MBHC) and the four VA macro digital
++# microphones (DMIC0..3) use the same capture PCM. Each device switches the
++# MultiMedia3 Mixer to its back end and turns the other one off. Which
++# physical microphones DMIC0..3 are, and their stock gains, are unverified.
++SectionDevice."Headset" {
++    Comment "USB-C headset microphone (AMIC2)"
++    ConflictingDevice [
++        "Mic1"
++        "Mic2"
++        "Mic3"
++        "Mic4"
++        "Mic5"
++        "Mic6"
++    ]
++    # The stock "headset-mic" path: AMIC2 -> ADC2 -> decimator 0, ADC_LP, the
++    # MBHC channel mapped, ADC2 Volume 10, decimator 84 (0 dB). ADC2 rides the
++    # tx-macro's SWR input SWR_MIC1.
++    EnableSequence [
++        cset "name='MultiMedia3 Mixer VA_CODEC_DMA_TX_0' 0"
++        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
++        cset "name='ADC1 Switch' 0"
++        cset "name='ADC1_MIXER Switch' 0"
++        cset "name='ADC3 Switch' 0"
++        cset "name='ADC3_MIXER Switch' 0"
++        cset "name='ADC4 Switch' 0"
++        cset "name='ADC4_MIXER Switch' 0"
++        cset "name='ADC2 MUX' CH2_AMIC2"
++        cset "name='ADC2_MIXER Switch' 1"
++        cset "name='ADC2 Switch' 1"
++        cset "name='MBHC Switch' 1"
++        cset "name='TX1 MODE' ADC_LP"
++        cset "name='ADC2 Volume' 10"
++        cset "name='TX DEC0 MUX' SWR_MIC"
++        cset "name='TX DEC1 MUX' SWR_MIC"
++        cset "name='TX SMIC MUX0' SWR_MIC1"
++        cset "name='TX SMIC MUX1' SWR_MIC1"
++        cset "name='TX_DEC0 Volume' 84"
++        cset "name='TX_DEC1 Volume' 84"
++        cset "name='TX_AIF1_CAP Mixer DEC0' 1"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 1"
++    ]
++    DisableSequence [
++        cset "name='TX_AIF1_CAP Mixer DEC0' 0"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 0"
++        cset "name='TX SMIC MUX0' ZERO"
++        cset "name='TX SMIC MUX1' ZERO"
++        cset "name='MBHC Switch' 0"
++        cset "name='ADC2 Switch' 0"
++        cset "name='ADC2_MIXER Switch' 0"
++    ]
++    Value {
++        CapturePriority 300
++        CapturePCM "hw:${CardId},2"
++        CaptureChannels 2
++        JackControl "Mic Jack"
++        JackHWMute "Mic1 Mic2 Mic3 Mic4 Mic5 Mic6"
++    }
++}
++
++SectionDevice."Mic1" {
++    Comment "Main microphone (AMIC3)"
++    ConflictingDevice [
++        "Headset"
++        "Mic2"
++        "Mic3"
++        "Mic4"
++        "Mic5"
++        "Mic6"
++    ]
++    EnableSequence [
++        cset "name='MultiMedia3 Mixer VA_CODEC_DMA_TX_0' 0"
++        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
++        cset "name='ADC1 Switch' 0"
++        cset "name='ADC1_MIXER Switch' 0"
++        cset "name='ADC2 Switch' 0"
++        cset "name='ADC2_MIXER Switch' 0"
++        cset "name='ADC4 Switch' 0"
++        cset "name='ADC4_MIXER Switch' 0"
++        cset "name='ADC3 MUX' CH3_AMIC3"
++        cset "name='ADC3_MIXER Switch' 1"
++        cset "name='ADC3 Switch' 1"
++        cset "name='TX2 MODE' ADC_HIFI"
++        cset "name='ADC3 Volume' 20"
++        cset "name='TX DEC0 MUX' SWR_MIC"
++        cset "name='TX DEC1 MUX' SWR_MIC"
++        cset "name='TX SMIC MUX0' SWR_MIC2"
++        cset "name='TX SMIC MUX1' SWR_MIC2"
++        cset "name='TX_DEC0 Volume' 84"
++        cset "name='TX_DEC1 Volume' 84"
++        cset "name='TX_AIF1_CAP Mixer DEC0' 1"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 1"
++    ]
++    DisableSequence [
++        cset "name='TX_AIF1_CAP Mixer DEC0' 0"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 0"
++        cset "name='TX SMIC MUX0' ZERO"
++        cset "name='TX SMIC MUX1' ZERO"
++        cset "name='ADC3 Switch' 0"
++        cset "name='ADC3_MIXER Switch' 0"
++    ]
++    Value {
++        CapturePriority 200
++        CapturePCM "hw:${CardId},2"
++        CaptureChannels 2
++    }
++}
++
++SectionDevice."Mic2" {
++    Comment "Second microphone (AMIC4)"
++    ConflictingDevice [
++        "Headset"
++        "Mic1"
++        "Mic3"
++        "Mic4"
++        "Mic5"
++        "Mic6"
++    ]
++    EnableSequence [
++        cset "name='MultiMedia3 Mixer VA_CODEC_DMA_TX_0' 0"
++        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
++        cset "name='ADC1 Switch' 0"
++        cset "name='ADC1_MIXER Switch' 0"
++        cset "name='ADC2 Switch' 0"
++        cset "name='ADC2_MIXER Switch' 0"
++        cset "name='ADC4 Switch' 0"
++        cset "name='ADC4_MIXER Switch' 0"
++        cset "name='ADC3 MUX' CH3_AMIC4"
++        cset "name='ADC3_MIXER Switch' 1"
++        cset "name='ADC3 Switch' 1"
++        cset "name='TX2 MODE' ADC_HIFI"
++        cset "name='ADC3 Volume' 20"
++        cset "name='TX DEC0 MUX' SWR_MIC"
++        cset "name='TX DEC1 MUX' SWR_MIC"
++        cset "name='TX SMIC MUX0' SWR_MIC2"
++        cset "name='TX SMIC MUX1' SWR_MIC2"
++        cset "name='TX_DEC0 Volume' 84"
++        cset "name='TX_DEC1 Volume' 84"
++        cset "name='TX_AIF1_CAP Mixer DEC0' 1"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 1"
++    ]
++    DisableSequence [
++        cset "name='TX_AIF1_CAP Mixer DEC0' 0"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 0"
++        cset "name='TX SMIC MUX0' ZERO"
++        cset "name='TX SMIC MUX1' ZERO"
++        cset "name='ADC3 Switch' 0"
++        cset "name='ADC3_MIXER Switch' 0"
++    ]
++    Value {
++        CapturePriority 100
++        CapturePCM "hw:${CardId},2"
++        CaptureChannels 2
++    }
++}
++
++SectionDevice."Mic3" {
++    Comment "Digital microphone (DMIC0)"
++    ConflictingDevice [
++        "Headset"
++        "Mic1"
++        "Mic2"
++        "Mic4"
++        "Mic5"
++        "Mic6"
++    ]
++    EnableSequence [
++        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 0"
++        cset "name='MultiMedia3 Mixer VA_CODEC_DMA_TX_0' 1"
++        cset "name='VA DEC0 MUX' VA_DMIC"
++        cset "name='VA DEC1 MUX' VA_DMIC"
++        cset "name='VA DMIC MUX0' DMIC0"
++        cset "name='VA DMIC MUX1' DMIC0"
++        cset "name='VA_AIF1_CAP Mixer DEC0' 1"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 1"
++    ]
++    DisableSequence [
++        cset "name='VA_AIF1_CAP Mixer DEC0' 0"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 0"
++        cset "name='VA DMIC MUX0' ZERO"
++        cset "name='VA DMIC MUX1' ZERO"
++    ]
++    Value {
++        CapturePriority 50
++        CapturePCM "hw:${CardId},2"
++        CaptureChannels 2
++    }
++}
++
++SectionDevice."Mic4" {
++    Comment "Digital microphone (DMIC1)"
++    ConflictingDevice [
++        "Headset"
++        "Mic1"
++        "Mic2"
++        "Mic3"
++        "Mic5"
++        "Mic6"
++    ]
++    EnableSequence [
++        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 0"
++        cset "name='MultiMedia3 Mixer VA_CODEC_DMA_TX_0' 1"
++        cset "name='VA DEC0 MUX' VA_DMIC"
++        cset "name='VA DEC1 MUX' VA_DMIC"
++        cset "name='VA DMIC MUX0' DMIC1"
++        cset "name='VA DMIC MUX1' DMIC1"
++        cset "name='VA_AIF1_CAP Mixer DEC0' 1"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 1"
++    ]
++    DisableSequence [
++        cset "name='VA_AIF1_CAP Mixer DEC0' 0"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 0"
++        cset "name='VA DMIC MUX0' ZERO"
++        cset "name='VA DMIC MUX1' ZERO"
++    ]
++    Value {
++        CapturePriority 45
++        CapturePCM "hw:${CardId},2"
++        CaptureChannels 2
++    }
++}
++
++SectionDevice."Mic5" {
++    Comment "Digital microphone (DMIC2)"
++    ConflictingDevice [
++        "Headset"
++        "Mic1"
++        "Mic2"
++        "Mic3"
++        "Mic4"
++        "Mic6"
++    ]
++    EnableSequence [
++        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 0"
++        cset "name='MultiMedia3 Mixer VA_CODEC_DMA_TX_0' 1"
++        cset "name='VA DEC0 MUX' VA_DMIC"
++        cset "name='VA DEC1 MUX' VA_DMIC"
++        cset "name='VA DMIC MUX0' DMIC2"
++        cset "name='VA DMIC MUX1' DMIC2"
++        cset "name='VA_AIF1_CAP Mixer DEC0' 1"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 1"
++    ]
++    DisableSequence [
++        cset "name='VA_AIF1_CAP Mixer DEC0' 0"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 0"
++        cset "name='VA DMIC MUX0' ZERO"
++        cset "name='VA DMIC MUX1' ZERO"
++    ]
++    Value {
++        CapturePriority 40
++        CapturePCM "hw:${CardId},2"
++        CaptureChannels 2
++    }
++}
++
++SectionDevice."Mic6" {
++    Comment "Digital microphone (DMIC3)"
++    ConflictingDevice [
++        "Headset"
++        "Mic1"
++        "Mic2"
++        "Mic3"
++        "Mic4"
++        "Mic5"
++    ]
++    EnableSequence [
++        cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 0"
++        cset "name='MultiMedia3 Mixer VA_CODEC_DMA_TX_0' 1"
++        cset "name='VA DEC0 MUX' VA_DMIC"
++        cset "name='VA DEC1 MUX' VA_DMIC"
++        cset "name='VA DMIC MUX0' DMIC3"
++        cset "name='VA DMIC MUX1' DMIC3"
++        cset "name='VA_AIF1_CAP Mixer DEC0' 1"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 1"
++    ]
++    DisableSequence [
++        cset "name='VA_AIF1_CAP Mixer DEC0' 0"
++        cset "name='VA_AIF1_CAP Mixer DEC1' 0"
++        cset "name='VA DMIC MUX0' ZERO"
++        cset "name='VA DMIC MUX1' ZERO"
++    ]
++    Value {
++        CapturePriority 35
++        CapturePCM "hw:${CardId},2"
++        CaptureChannels 2
++    }
++}
+diff --git a/services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf b/services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf
+new file mode 100644
+index 0000000..f5c55ac
+--- /dev/null
++++ b/services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf
+@@ -0,0 +1,6 @@
++Syntax 4
++
++SectionUseCase."HiFi" {
++    File "/Qualcomm/kaanapali/OnePlus-15/HiFi.conf"
++    Comment "OnePlus 15 speakers, USB-C DisplayPort, headset and microphones"
++}
+-- 
+2.56.1
+

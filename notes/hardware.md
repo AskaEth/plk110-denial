@@ -28,7 +28,7 @@
 | 提示滑钮（alert slider） | — | — | vendor DT（24831/24863）中无滑钮节点；该机为 Plus Key 方案 |
 | PMIH0108 LRA 振动 | ✅ DTS + `qcom-spmi-haptics` + 模块 | ✅ works（2026-12-14, devices-4） | vmax 1600 mV，LRA 7690 us（binding 要求 5 us 倍数） |
 | 红外发射（IR LED，SPI16） | 🟡 DTS + `ir-spi` + 模块已齐 | 🟡 未在 infiniti 验证 | 与 vendor 的 `oplus,kookong_ir_spi` 同总线/同频率；stock DT 明确声明 3.2 V L9B 供电（vdd-type=2，vendor 驱动不切换）；默认占空比/极性待验证 |
-| 指纹（OPLUS UFF） | ✅ DT + `oplus-uff-fp` 模块 | 🟡 partial | Goodix 超声（未确认，现有记录如此），QTEE 内完成；`FEATURES.md` 记录等待内核 #143 与 phonewave PR |
+| 指纹（OPLUS UFF） | ✅ DT + `oplus-uff-fp` 模块 | 🟡 partial | Goodix GUM 屏下超声（已确认，见 [`fingerprint-offline.md`](fingerprint-offline.md)），QTEE 内完成；`FEATURES.md` 记录等待内核 #143 与 phonewave PR |
 | 霍尔/磁吸保护套（GPIO98） | 🟡 简单 `SW_LID` | 🟡 未单独验证 | vendor 用 `oplus,magcvr_mkh100a` 阈值检测；主线仅上报开关 |
 | 触摸固件 | — 不加载/不刷写 | ✅ 控制器自带 flash 固件 | 主线驱动不 request_firmware；stock 的 `AA601` 升级路径不在 tail |
 | 区域/面板变体 | 🟡 24831/24863 均接受 | 仅 AD296（BOE，18×39）面板实测 | 触摸按固件上报几何自适应；17×38（panel_type 10）未验证；AC180 面板支持归属 M25 显示/面板任务（M25 已实现运行时识别与 AC180 支持） |
@@ -113,7 +113,7 @@ vendor 对照（`refs/op15-modules/kernel_platform/qcom/opensource/devicetree/op
 ### 6. 指纹与其它输入节点
 
 - 指纹：主线 DTS `fingerprint`（`:78-88`）`compatible = "oneplus,infiniti-fingerprint"`、`reset-gpios = <&tlmm 82 GPIO_ACTIVE_LOW>`、`interrupt-gpios = <&tlmm 99 GPIO_ACTIVE_HIGH>`、`vdd-supply = <&vreg_l9b_3p2>`、pinctrl `fingerprint_default`（`:2019-2033`）。
-  - vendor `oplus-uff-24831.dtsi`：IRQ GPIO99、reset GPIO82，ldo 3.2 V，与主线一致；Goodix 超声传感器判断未确认（现有记录如此），传感器总线在 QTEE 内，Linux 只负责供电/复位/中断。
+  - vendor `oplus-uff-24831.dtsi`：IRQ GPIO99、reset GPIO82，ldo 3.2 V，与主线一致；Goodix GUM 屏下超声传感器（已确认，见 [`fingerprint-offline.md`](fingerprint-offline.md)），传感器总线在 QTEE 内，Linux 只负责供电/复位/中断。
   - 主线驱动 `drivers/misc/oplus-uff-fp.c:267-330`，匹配表 `:371-372`；绑定 `Documentation/devicetree/bindings/misc/oneplus,aston-fingerprint.yaml` 与 DTS 完全一致；`devices/infiniti/kernel.config:30` `CONFIG_OPLUS_UFF_FP=m`，`oplus-uff-fp.ko` 在 tail。
   - 它不注册 Linux input 设备，不是触摸输入的一部分；`FEATURES.md` 记录 functional 仍为 partial（等内核 #143 与 phonewave 指纹 PR）。本轮无需改 DT。
 - 磁吸/霍尔：主线 `event-hall-sensor` 用 `gpio-keys` 上报 `SW_LID`，vendor 的 `oplus,magcvr_mkh100a` 是带阈值/校准的磁吸检测驱动。主线是简化实现，未在 FEATURES 中单列验证；可能灵敏度/防抖与 stock 不同，属低优先级风险。
@@ -242,7 +242,7 @@ ls -l /dev/uff_fp 2>/dev/null || true   # 仅备查：若驱动改用 uff_fp 名
 | BCL（PMIH0108 / PMH0101） | 🟡 | DTS `1076-1089,2152-2161`；`pmih0108.dtsi:52-59`；`kernel.config:33`；`qcom-bcl-hwmon.c:1455-1458` | 阈值沿用 bootloader；主线每路 2 级告警，厂商 DT 为 3 级 | `hwmon`/`thermal_zone` |
 | 无线充电 NU1669 | 🟡 | DTS `1650-1668`；`kernel.config:63`；`nu1669-charger.c:1-21,767-830`；`panel-dtbo/entry0.dts:4641` `oplus,fw_data` | 主线驱动不加载 `oplus,fw_data`；磁吸对齐 `magcvr_mkh100a` 未适配 | `/sys/class/power_supply/wireless*` |
 | 热管理（板/壳/皮/USB-C/XO） | 🟡 | DTS `276-332,536-730,1763-1800`；`kernel.config:22,53`；`persist.img` 温度通道数据 | 早启模块未内置（观察项） | `/sys/class/thermal/*` |
-| UFF 指纹（电源/复位/中断） | 🟡 内核 / ⬜ 用户态 | DTS `78-89,2019-2036`；`kernel.config:30`；`oplus-uff-fp.c:370-375`；`persist.img` 有 `fingerprint/fingerprint_cali.bin`、`fp_cali_serial_number.txt` | tail 无 `fingerprint/sensor.conf`、签名 TA、`denial/fingerprint.json`、`gatekeeper`/`secure-storage`；传感器类型需确认 | `ls /dev/fingerprint_dev`、`fprintd-list` |
+| UFF 指纹（电源/复位/中断） | 🟡 内核 / ⬜ 用户态 | DTS `78-89,2019-2036`；`kernel.config:30`；`oplus-uff-fp.c:370-375`；`persist.img` 有 `fingerprint/fingerprint_cali.bin`、`fp_cali_serial_number.txt` | tail 无 `fingerprint/sensor.conf`、签名 TA、`denial/fingerprint.json`、`gatekeeper`/`secure-storage`；传感器已确认 Goodix GUM 超声，待真机验证 | `ls /dev/fingerprint_dev`、`fprintd-list` |
 | USB/Type-C/DP Alt Mode | 🟡 | DTS `335-401,1122-1148,1579-1600`；`kaanapali.dtsi:3926-3960,4943-5035`；`kernel.config:8`；`wcd939x-usbss.c:1004-1008` | 无离线缺口；wcd_usbss 无 reset GPIO 与厂商 `wcd939x_i2c@e` 一致 | `/sys/class/typec/port0/*`、`modetest` |
 | 模块自动加载/固件/tail | 🟡 | `devices/infiniti/kernel.config`；`modules-root` 有 `modules.dep.bin`/`modules.alias`；`build-boot.sh:41,53`；`stock-firmware.conf:5-11` | 无 | `lsmod`、`dmesg` 查看固件/驱动加载 |
 
@@ -291,7 +291,7 @@ ls -l /dev/uff_fp 2>/dev/null || true   # 仅备查：若驱动改用 uff_fp 名
 
 - 内核：DTS `fingerprint` 节点（`78-89`）`compatible = "oneplus,infiniti-fingerprint"`，`reset-gpios = <&tlmm 82>`、`interrupt-gpios = <&tlmm 99>`、`vdd-supply = <&vreg_l9b_3p2>`，pinctrl `2019-2036`；`oplus-uff-fp.c:370-375` 匹配，绑定 `oneplus,aston-fingerprint.yaml` 允许 `oneplus,infiniti-fingerprint`；`CONFIG_OPLUS_UFF_FP=m`（`kernel.config:30`），模块与 OF alias 均在 tail。驱动只管理电源/复位/中断（SPI 由 QTEE 持有），misc 设备由 `oplus-uff-fp.c:314` 注册为 `/dev/fingerprint_dev`。
 - 厂商参考：`dtbo_a` `fingerprint_dev`（`entry0.dts:3645-3710`）为 `oplus,fp_spi`，IRQ GPIO 99、reset GPIO 82、LDO 3.2 V，与主线一致。
-- **用户态缺口（无法离线补齐）**：`phonewave/devices/infiniti/boot/tail/` 没有 `fingerprint/sensor.conf`、`firmware/<trusted-app>`、`denial/fingerprint.json`，`phone.conf` 也未设 `gatekeeper=...`/`secure-storage=...`；`services/fingerprint/README.md` 现有 worker 只有 `uff`（aston Goodix G7s 光学）、`goodix`（nx809j Goodix GUM5228 超声）、`jiiov`、`g6`、`fpc`。主线 binding 描述称 OnePlus 15（infiniti）为超声传感器，但本机 `persist.img` 有 `fingerprint/fingerprint_cali.bin` 与 `fp_cali_serial_number.txt`（与 aston 光学 UFF 标定文件同名，serial 内容含 “Get panel serial number”），且 `infiniti` 面板驱动 `panel-oneplus-infiniti-aa601.c` 不像 aston 那样提供 `/dev/fp_illumination`。因此传感器家族、TA 名称、`Project=`、屏下位置和是否需要 illumination 必须以真机 `vendor`/`odm` 与 `persist` 内容确认后，才能写 `sensor.conf` 与 `denial/fingerprint.json`。
+- **用户态缺口（无法离线补齐）**：`phonewave/devices/infiniti/boot/tail/` 没有 `fingerprint/sensor.conf`、`firmware/<trusted-app>`、`denial/fingerprint.json`，`phone.conf` 也未设 `gatekeeper=...`/`secure-storage=...`；`services/fingerprint/README.md` 现有 worker 只有 `uff`（aston Goodix G7s 光学）、`goodix`（nx809j Goodix GUM5228 超声）、`jiiov`、`g6`、`fpc`。传感器家族已确认为 Goodix GUM 屏下超声（`sensor_type=ultrasonic`、`fp_id=G_DOLPHIN_GUM_uff`、`UFF V1.0.0.0`，详见 [`fingerprint-offline.md`](fingerprint-offline.md)）；超声不需要光学 illumination。仍需从真机 `vendor`/`odm` 确认 worker 选择（`uff`/`goodix`）、签名 TA/固件、`Project=`、屏下位置和 `phone.conf` 的 `gatekeeper`/`secure-storage` 后，才能写 `sensor.conf` 与 `denial/fingerprint.json`。
 
 #### 3.6 USB / Type-C / DP Alt Mode
 
@@ -347,9 +347,9 @@ PERPETUA_BUILD=... PHONEWAVE_KERNEL=... PHONEWAVE_VAULT=... \
 
 #### 4.5 指纹用户态（需真机/私有材料）
 
-- 需要从真机 `vendor`/`odm` 确认传感器家族（binding 文档写超声；persist 文件名与 aston 光学 UFF 相同；面板驱动无 `/dev/fp_illumination`），然后补：
+- 传感器家族已确认为 Goodix GUM 屏下超声（详见 [`fingerprint-offline.md`](fingerprint-offline.md)）；仍需从真机 `vendor`/`odm` 提取签名 TA/固件并确认 worker/`Project=`/屏下位置，然后补：
   - `devices/infiniti/boot/tail/fingerprint/sensor.conf`；
-  - 对应签名 TA（`firmware/goodix/goodixfp64.elf` 或 `firmware/uff/uff_gx.elf`）；
+  - 对应签名 TA（候选 `uff_face.*`/`uff_gx.*`/`uff_spi.*` 或 `goodixfp64.elf`，需 vendor/odm 确认）；
   - `devices/infiniti/boot/tail/denial/fingerprint.json`（屏下位置/尺寸，光学还需 illumination 配置）；
   - 如用 Goodix/JIIOV；`phone.conf` 增加 `secure-storage=goodix`、`gatekeeper=goodix`/`keymint=qcom` 等（参照 `devices/nx809j/boot/tail/phone.conf`）。
 - `persist.img` 的 `fingerprint/` 标定文件保留在手机上，由 `fingerprint` 包的 `calibration` 只读导入，不进仓库。
@@ -420,7 +420,7 @@ modinfo -F alias /usr/lib/modules/$(uname -r)/kernel/drivers/media/i2c/imx906.ko
 - SuperVOOC/SVOOC、PPS/UFCS/PD-QC 12 V 与 OPlus 私有充电策略/温区曲线（旁路、限充、口温限流已由主线支持）。
 - NU1669 芯片固件（`oplus,fw_data`）是否需主机下发；磁吸对齐 `magcvr_mkh100a`。
 - ADSP 传感器 stock `vendor`/`odm` 配置与 `persist` 标定实际读取、传感器数据上报与唤醒。
-- 指纹传感器家族确认、签名 TA、标定导入、屏下位置/光照与 Gatekeeper/安全存储配置。
+- 签名 TA/固件提取、标定导入、屏下位置与 Gatekeeper/安全存储配置（传感器家族已确认为 Goodix GUM 超声，见 [`fingerprint-offline.md`](fingerprint-offline.md)）。
 - 相机色彩/对焦/LSC/视场标定（braun 的 `braun/<id>.toml` 与 sensor `max_gain` 实拍调整）。
 - 实际射频/充电/外设功耗、s2idle 恢复与热区触发阈值需真机日志。
 
@@ -557,15 +557,15 @@ QDCM 数据由 stock 的 `vendor.qti.hardware.display.color-service` / `libsdm-c
 #### 3.2 EEPROM 结构要点
 
 - 文件头（约 `0x00–0xcf`）：版本/模组字段、`VCM Id`/`Lens Id`（与 `*_camera_info.bin` 对应）、镜头/对焦相关小端 u16 表；`0xb0` 附近是 QR/模组二维码字符串（私有）；四颗摄像头布局相似。
-- 从 `0xd0` 起可解出 **17 列、4 通道 10-bit** 打包的 LSC 节点，每节点 5 字节：
+- 从 `0xd0` 起为完整的 **13 行 × 17 列 × 4 通道 10-bit** LSC 表（四颗摄像头相同）：每节点 5 字节，行 = 17×5 = 85 B，每 3 行后有一个 `0xff` 页填充字节（第 4 行起为 `0x125`/`0x17a`/`0x1d0`…，到 13 行结束于 `0x524`；并非与其它块交错）。**高 2 位为 MSB-first**：
 
   ```text
   byte0..3 = 通道 0..3 的低 8 位
-  byte4    = 通道 0..3 的高 2 位，依次位于 bit0-1 / 2-3 / 4-5 / 6-7
-  value[c] = byte[c] | (((byte4 >> (2*c)) & 3) << 8)
+  byte4    = 通道 0..3 的高 2 位，依次位于 bit7-6 / 5-4 / 3-2 / 1-0
+  value[c] = byte[c] | (((byte4 >> (6 - 2*c)) & 3) << 8)
   ```
 
-  例如前摄 `0xd0`、主摄 `0xd0` 起的前 3 行可连续解码为左右对称、中心亮边缘暗的平滑 17 点行（值域约 150–1023）；前摄后续行在 `0x125`、`0x17a`、`0x1d0`、`0x225` 等位置延续，到中亮行附近出现个别分隔/标定字节后继续，说明 LSC 表在 EEPROM 中与其它块按行/段交错。**尚未确认**：每颗摄像头有多少组 LSC（按色温/光照索引）、行间分隔符的精确含义、4 通道与 RGGB 的对应关系；在解析器完成并与 stock 效果/实测对照前，不要直接按固定偏移量产。
+  原 LSB-first 公式（`>> (2*c)`）只在对称高字节时碰巧成立。按 MSB-first 解码后四颗摄像头 221 个节点均平滑对称、中心达 1023；完整布局、后续 13×17 u16 网格及未决问题见 [`camera-lsc.md`](camera-lsc.md)。**尚未确认**：4 通道 ↔ RGGB 对应、行列方向、u16 网格语义与光照分组；在对照 stock 效果/实测前不要按固定偏移生成 braun 标定文件。
 - 主摄 QSC：`eeprom_infinitimain_eeprom.bin[0x2210:0x2e10]`（3072 B）。`panel-dtbo/entry0.dts:21349-21692` 的 `qcom,eeprom0`/`cam-sensor0` 给出 `enable_qsc_write_in_advance=1`、`qsc_reg_addr=0x2210`、`eeprom_slave_addr=0xa0`、`qsc_data_size=0xc00`、`write_qsc_addr=0x1000`；`linux-perpetua/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts:1306-1342` 的 `eeprom@50` + `camera_main_qsc: qsc@2210` 与之对应。QSC 是 sensor 内部四像素灵敏度修正，不是色彩矩阵，已由主线 `imx906.c` 处理。
 - 其余标定块（AWB/CCM/PD/AF 等）在 EEPROM 后的位置与编码未在 vendor OSS 中定义；Qualcomm/OPlus 的 `libmmcamera_*`/`com.qti.sensormodule.*` 与 `awb_parameter_*` 二进制才是其消费方。
 

@@ -1,0 +1,518 @@
+From 1cac82894395fc9d5831e0949e3741fc8dd2f376 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 21:07:39 +0800
+Subject: [PATCH] tools: add phone-wls
+
+A guarded control for a phone's NU1669 reverse wireless transmitter:
+status prints tx_enable, tx_state, tx_stop_reason, tx_idle_timeout,
+tx_power_now and the guard readings; on enables the transmitter only
+with no USB source or OTG role, the phone off a wireless pad, and the
+battery at least 30%, 3.5 V per cell and below 45 C; off stops it.
+
+The checks mirror what qcom_battmgr's wls-boost and the NU1669 driver
+refuse: the driver stops at 75 C and after 90 s idle while pinging, and
+EBUSY/ERANGE/EIO from tx_enable explain a refusal the tool could not
+see. --local runs it on this machine and PHONE_WLS_ROOT points it at a
+fake sysfs root; image/tests/phonewave-wls checks the guards there.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ README.md                 |   6 +
+ image/tests/phonewave-wls | 174 +++++++++++++++++++++++
+ tools/phone-wls           | 286 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 466 insertions(+)
+ create mode 100755 image/tests/phonewave-wls
+ create mode 100755 tools/phone-wls
+
+diff --git a/README.md b/README.md
+index 5eb6076..d45d41b 100644
+--- a/README.md
++++ b/README.md
+@@ -37,6 +37,12 @@ lives in `services/modem/dmail/`. The 12R's data endpoints belong to that
+ phone, so they live in its boot image's tail,
+ `devices/aston/boot/tail/dmail/device.toml`.
+ 
++`tools/phone-wls` controls the NU1669 reverse wireless transmitter and
++reports its state, stop reason, power and idle timeout. It enables the
++transmitter only with no USB source or OTG role, the phone not on a
++wireless pad, and the battery at least 30%, 3.5 V per cell and below
++45 C (`phone-wls --help`).
++
+ Apps and their libraries are not part of Phonewave; they live in
+ [denial-apps](https://github.com/denialwm/denial-apps).
+ 
+diff --git a/image/tests/phonewave-wls b/image/tests/phonewave-wls
+new file mode 100755
+index 0000000..542d0b6
+--- /dev/null
++++ b/image/tests/phonewave-wls
+@@ -0,0 +1,174 @@
++#!/bin/sh
++# Checks tools/phone-wls on a fake sysfs root: --help and usage errors,
++# status fields, every guard refusing an enable, enable and stop, an
++# already-on transmitter, a failed write, a missing transmitter, and the
++# SSH argument list with no root forwarded.
++set -u
++here=$(cd -- "$(dirname -- "$0")" && pwd)
++repo=$(cd -- "$here/../.." && pwd)
++tool=$repo/tools/phone-wls
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++fail=0
++bad() { echo "FAIL: $*"; fail=1; }
++
++mkroot() {
++	r=$1
++	ps=$r/sys/class/power_supply
++	mkdir -p "$ps/nu1669-wireless" "$ps/qcom-battmgr-bat" \
++		"$ps/qcom-battmgr-usb" "$r/sys/class/typec/port0"
++	echo 0 > "$ps/nu1669-wireless/tx_enable"
++	echo off > "$ps/nu1669-wireless/tx_state"
++	echo none > "$ps/nu1669-wireless/tx_stop_reason"
++	echo 90 > "$ps/nu1669-wireless/tx_idle_timeout"
++	echo 0 > "$ps/nu1669-wireless/tx_power_now"
++	echo 0 > "$ps/nu1669-wireless/online"
++	echo 52 > "$ps/qcom-battmgr-bat/capacity"
++	echo 7600000 > "$ps/qcom-battmgr-bat/voltage_now"
++	echo 285 > "$ps/qcom-battmgr-bat/temp"
++	echo 0 > "$ps/qcom-battmgr-usb/online"
++	echo 0 > "$ps/qcom-battmgr-usb/present"
++	echo '[device] host' > "$r/sys/class/typec/port0/data_role"
++	echo '[sink] source' > "$r/sys/class/typec/port0/power_role"
++}
++
++run() {
++	root=$1
++	shift
++	PHONE_WLS_ROOT=$root "$tool" --local "$@" 2>&1
++}
++
++txenable() { cat "$1/sys/class/power_supply/nu1669-wireless/tx_enable"; }
++
++# Help and arguments.
++"$tool" --help > /dev/null 2> "$work/help"
++[ $? = 2 ] || bad "--help exit status is not 2"
++grep -q '^  phone-wls HOST \[status | on | off\]$' "$work/help" || bad "--help usage"
++"$tool" --local nosuch > /dev/null 2>&1
++[ $? = 2 ] || bad "unknown action exit status is not 2"
++"$tool" --local host > /dev/null 2>&1
++[ $? = 2 ] || bad "--local with a host was accepted"
++"$tool" host status extra > /dev/null 2>&1
++[ $? = 2 ] || bad "extra argument was accepted"
++
++# Status reports every transmitter field and the guard verdict.
++r=$work/ok
++mkroot "$r"
++out=$(run "$r") || bad "status exit status"
++for f in tx_enable tx_state tx_stop_reason tx_idle_timeout tx_power_now; do
++	printf '%s\n' "$out" | grep -q "^   $f: " || bad "status lacks $f"
++done
++printf '%s\n' "$out" | grep -q '^   guard: ok$' || bad "status guard is not ok"
++printf '%s\n' "$out" | grep -q '^   usb: none$' || bad "status usb is not none"
++
++# Each guard refuses an enable without writing tx_enable.
++blocked() { # NAME, expected text
++	name=$1
++	expect=$2
++	if out=$(run "$r" on); then bad "$name: on succeeded"; fi
++	[ "$(txenable "$r")" = 0 ] || bad "$name: tx_enable was written"
++	printf '%s\n' "$out" | grep -q 'refusing to enable' || bad "$name: no refusal"
++	printf '%s\n' "$out" | grep -q "$expect" || bad "$name: not reported"
++}
++
++r=$work/usb; mkroot "$r"
++echo 1 > "$r/sys/class/power_supply/qcom-battmgr-usb/online"
++blocked "USB online" "USB supply qcom-battmgr-usb"
++
++r=$work/usbpresent; mkroot "$r"
++echo 1 > "$r/sys/class/power_supply/qcom-battmgr-usb/present"
++blocked "USB present" "USB supply qcom-battmgr-usb"
++
++r=$work/otg; mkroot "$r"
++echo '[source] sink' > "$r/sys/class/typec/port0/power_role"
++blocked "OTG source" "OTG role port0/power_role=source"
++
++r=$work/host; mkroot "$r"
++echo '[host] device' > "$r/sys/class/typec/port0/data_role"
++blocked "OTG host" "OTG role port0/data_role=host"
++
++r=$work/role; mkroot "$r"
++mkdir -p "$r/sys/class/usb_role/a600000.usb-role-switch"
++echo '[host] device' > "$r/sys/class/usb_role/a600000.usb-role-switch/role"
++blocked "usb_role host" "OTG role a600000.usb-role-switch/role=host"
++
++r=$work/pad; mkroot "$r"
++echo 1 > "$r/sys/class/power_supply/nu1669-wireless/online"
++blocked "open pad" "wireless receiver nu1669-wireless is online"
++
++r=$work/lowcap; mkroot "$r"
++echo 20 > "$r/sys/class/power_supply/qcom-battmgr-bat/capacity"
++blocked "low capacity" "below 30%"
++
++r=$work/lowvolt; mkroot "$r"
++echo 6000000 > "$r/sys/class/power_supply/qcom-battmgr-bat/voltage_now"
++blocked "low voltage" "below 7000000 uV"
++
++r=$work/onecell; mkroot "$r"
++echo 3400000 > "$r/sys/class/power_supply/qcom-battmgr-bat/voltage_now"
++blocked "low one-cell voltage" "below 3500000 uV"
++
++r=$work/hot; mkroot "$r"
++echo 450 > "$r/sys/class/power_supply/qcom-battmgr-bat/temp"
++blocked "hot battery" "reaches 45 C"
++
++r=$work/cold; mkroot "$r"
++echo -5 > "$r/sys/class/power_supply/qcom-battmgr-bat/temp"
++blocked "cold battery" "below 0 C"
++
++r=$work/notemp; mkroot "$r"
++rm "$r/sys/class/power_supply/qcom-battmgr-bat/temp"
++blocked "unknown temperature" "temperature unknown"
++
++r=$work/nobat; mkroot "$r"
++rm -rf "$r/sys/class/power_supply/qcom-battmgr-bat"
++blocked "no battery" "no battery supply"
++
++# Enable and stop.
++r=$work/on; mkroot "$r"
++out=$(run "$r" on) || bad "on exit status: $out"
++[ "$(txenable "$r")" = 1 ] || bad "on did not write tx_enable=1"
++printf '%s\n' "$out" | grep -q '^phone-wls: transmitter enabled$' || bad "on message"
++printf '%s\n' "$out" | grep -q '^   tx_enable: 1$' || bad "on status"
++out=$(run "$r" off) || bad "off exit status: $out"
++[ "$(txenable "$r")" = 0 ] || bad "off did not write tx_enable=0"
++printf '%s\n' "$out" | grep -q '^phone-wls: transmitter off$' || bad "off message"
++
++# Already on.
++r=$work/already; mkroot "$r"
++echo 1 > "$r/sys/class/power_supply/nu1669-wireless/tx_enable"
++echo ping > "$r/sys/class/power_supply/nu1669-wireless/tx_state"
++out=$(run "$r" on) || bad "already-on exit status"
++printf '%s\n' "$out" | grep -q '^phone-wls: transmitter already on$' || bad "already-on message"
++[ "$(txenable "$r")" = 1 ] || bad "already-on changed tx_enable"
++
++# Failed write.
++r=$work/fail; mkroot "$r"
++rm "$r/sys/class/power_supply/nu1669-wireless/tx_enable"
++mkdir "$r/sys/class/power_supply/nu1669-wireless/tx_enable"
++if out=$(run "$r" off); then bad "off with an unwritable tx_enable succeeded"; fi
++printf '%s\n' "$out" | grep -q 'failed to stop the transmitter' || bad "failed write not reported"
++
++# Missing transmitter.
++r=$work/none
++mkdir -p "$r/sys/class/power_supply"
++if out=$(run "$r" status); then bad "status without a transmitter succeeded"; fi
++printf '%s\n' "$out" | grep -q 'no NU1669 reverse wireless transmitter' || bad "missing transmitter not reported"
++
++# SSH mode passes the host and action, and never forwards the local root.
++mkdir -p "$work/bin"
++cat > "$work/bin/ssh" <<'EOS'
++#!/bin/sh
++printf '%s\n' "$@" > "$SSH_ARGS"
++EOS
++chmod +x "$work/bin/ssh"
++SSH_ARGS=$work/ssh.args PATH="$work/bin:$PATH" PHONE_WLS_ROOT=/ignored \
++	"$tool" fakephone off || bad "ssh mode exit status"
++[ "$(sed -n '1p' "$work/ssh.args")" = fakephone ] || bad "ssh host"
++[ "$(sed -n '4p' "$work/ssh.args")" = -- ] || bad "ssh sh -s --"
++[ "$(sed -n '5p' "$work/ssh.args")" = off ] || bad "ssh action"
++[ "$(wc -l < "$work/ssh.args")" = 6 ] || bad "ssh argument count"
++[ -z "$(sed -n '6p' "$work/ssh.args")" ] || bad "ssh mode forwarded PHONE_WLS_ROOT"
++
++[ "$fail" = 0 ] && echo "phone-wls: all checks pass"
++exit "$fail"
+diff --git a/tools/phone-wls b/tools/phone-wls
+new file mode 100755
+index 0000000..65fca1d
+--- /dev/null
++++ b/tools/phone-wls
+@@ -0,0 +1,286 @@
++#!/bin/sh
++# Controls a phone's NU1669 reverse wireless transmitter, with the checks
++# that make turning it on safe: no USB source or OTG role, the phone not
++# lying on a wireless pad, and a battery at least 30%, 3.5 V per cell and
++# below 45 degC. Status prints the transmitter state, stop reason, power,
++# idle timeout and the guard readings.
++#   phone-wls HOST [status | on | off]
++#   phone-wls --local [status | on | off]
++#       The same on this machine (PHONE_WLS_ROOT overrides /).
++set -eu
++
++usage() {
++	sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2
++	exit 2
++}
++
++root=
++local_mode=0
++case ${1:-} in
++''|-h|--help)
++	usage
++	;;
++--local)
++	local_mode=1
++	root=${PHONE_WLS_ROOT:-}
++	shift
++	;;
++esac
++
++action=status
++host=
++case $# in
++0)
++	if [ "$local_mode" != 1 ]; then usage; fi
++	;;
++1)
++	if [ "$local_mode" = 1 ]; then
++		action=$1
++	else
++		host=$1
++	fi
++	;;
++2)
++	if [ "$local_mode" = 1 ]; then usage; fi
++	host=$1
++	action=$2
++	;;
++*)
++	usage
++	;;
++esac
++
++case $action in
++status|on|off) ;;
++*) usage ;;
++esac
++
++if [ "$local_mode" = 1 ]; then
++	set -- sh -s -- "$action" "$root"
++else
++	set -- ssh "$host" sh -s -- "$action" ""
++fi
++
++exec "$@" <<'EOF'
++action=$1
++root=$2
++ps=$root/sys/class/power_supply
++
++val() {
++	v=$(cat "$1" 2>/dev/null) || true
++	[ -n "$v" ] || v=-
++	printf '%s' "$v"
++}
++
++num() {
++	v=$1
++	if [ -z "$v" ]; then return 1; fi
++	sign=
++	case $v in
++	-*) sign=-; v=${v#-} ;;
++	esac
++	case $v in
++	''|*[!0-9]*) return 1 ;;
++	esac
++	v=$(printf '%s' "$v" | sed 's/^0*//')
++	[ -n "$v" ] || v=0
++	printf '%s%s' "$sign" "$v"
++}
++
++active() {
++	v=$(cat "$1" 2>/dev/null) || true
++	a=$(printf '%s\n' "$v" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
++	if [ -n "$a" ]; then
++		printf '%s' "$a"
++	else
++		printf '%s' "$v"
++	fi
++}
++
++tx=
++for cand in "$ps/nu1669-wireless" "$ps/wireless"; do
++	if [ -e "$cand/tx_enable" ] && [ -e "$cand/tx_state" ]; then
++		tx=$cand
++		break
++	fi
++done
++if [ -z "$tx" ]; then
++	echo "phone-wls: no NU1669 reverse wireless transmitter at $ps/nu1669-wireless" >&2
++	exit 1
++fi
++
++bat=
++for cand in "$ps/qcom-battmgr-bat" "$ps/battery" "$ps/bat"; do
++	if [ -d "$cand" ]; then
++		bat=$cand
++		break
++	fi
++done
++if [ -z "$bat" ]; then
++	for p in "$ps"/*; do
++		if [ -d "$p" ] && [ -r "$p/capacity" ] &&
++		   [ -r "$p/voltage_now" ] && [ -r "$p/temp" ]; then
++			bat=$p
++			break
++		fi
++	done
++fi
++
++blocked=
++add_block() {
++	if [ -n "$blocked" ]; then
++		blocked="$blocked; $1"
++	else
++		blocked=$1
++	fi
++}
++
++usb=
++for p in "$ps"/*; do
++	if [ ! -d "$p" ]; then continue; fi
++	name=${p##*/}
++	case $name in
++	usb|qcom-battmgr-usb|usb-*|ucsi-source-psy*)
++		on=$(val "$p/online")
++		present=$(val "$p/present")
++		if [ "$on" = 1 ] || [ "$present" = 1 ]; then
++			usb=$name
++		fi
++		;;
++	esac
++done
++if [ -n "$usb" ]; then
++	add_block "USB supply $usb is online"
++fi
++
++otg=
++for p in "$root"/sys/class/typec/port*; do
++	if [ ! -d "$p" ]; then continue; fi
++	for f in data_role power_role; do
++		if [ ! -r "$p/$f" ]; then continue; fi
++		a=$(active "$p/$f")
++		case "$f:$a" in
++		data_role:host|power_role:source)
++			otg="${p##*/}/$f=$a"
++			;;
++		esac
++	done
++done
++for p in "$root"/sys/class/usb_role/*; do
++	if [ ! -r "$p/role" ]; then continue; fi
++	a=$(active "$p/role")
++	if [ "$a" = host ]; then
++		otg="${p##*/}/role=$a"
++	fi
++done
++if [ -n "$otg" ]; then
++	add_block "OTG role $otg"
++fi
++
++pad=
++for cand in "$ps/nu1669-wireless" "$ps/wireless"; do
++	if [ -r "$cand/online" ]; then
++		if [ "$(val "$cand/online")" = 1 ]; then
++			pad=${cand##*/}
++		fi
++	fi
++done
++if [ -n "$pad" ]; then
++	add_block "wireless receiver $pad is online on a pad"
++fi
++
++bat_show=none
++if [ -z "$bat" ]; then
++	add_block "no battery supply"
++else
++	cap=$(val "$bat/capacity")
++	temp=$(val "$bat/temp")
++	volt=$(val "$bat/voltage_now")
++	bat_show="${bat##*/} capacity=$cap temp=$temp voltage=$volt"
++	if ! ncap=$(num "$cap"); then
++		add_block "battery capacity unknown"
++	elif [ "$ncap" -lt 30 ]; then
++		add_block "battery at $ncap% is below 30%"
++	fi
++	if ! ntemp=$(num "$temp"); then
++		add_block "battery temperature unknown"
++	elif [ "$ntemp" -lt 0 ]; then
++		add_block "battery at $ntemp (0.1 C) is below 0 C"
++	elif [ "$ntemp" -ge 450 ]; then
++		add_block "battery at $ntemp (0.1 C) reaches 45 C"
++	fi
++	if ! nvolt=$(num "$volt"); then
++		add_block "battery voltage unknown"
++	else
++		cells=1
++		if [ "$nvolt" -gt 8900000 ]; then
++			cells=3
++		elif [ "$nvolt" -gt 4600000 ]; then
++			cells=2
++		fi
++		minv=$((3500000 * cells))
++		if [ "$nvolt" -lt "$minv" ]; then
++			add_block "battery at $nvolt uV is below $minv uV (3.5 V per cell, $cells cell(s))"
++		fi
++	fi
++fi
++
++show_status() {
++	printf '== wireless transmitter\n'
++	for f in tx_enable tx_state tx_stop_reason tx_idle_timeout tx_power_now; do
++		printf '   %s: %s\n' "$f" "$(val "$tx/$f")"
++	done
++	printf '== guards\n'
++	printf '   usb: %s\n' "${usb:-none}"
++	printf '   otg: %s\n' "${otg:-none}"
++	printf '   wireless receiver: %s\n' "${pad:-off}"
++	printf '   battery: %s\n' "$bat_show"
++	if [ -n "$blocked" ]; then
++		printf '   guard: blocked: %s\n' "$blocked"
++	else
++		printf '   guard: ok\n'
++	fi
++}
++
++write_tx() {
++	msg=$(printf '%s\n' "$1" > "$tx/tx_enable" 2>&1)
++}
++
++case $action in
++status)
++	show_status
++	;;
++on)
++	state=$(val "$tx/tx_state")
++	if [ "$state" != off ]; then
++		printf 'phone-wls: transmitter already on\n'
++		show_status
++		exit 0
++	fi
++	if [ -n "$blocked" ]; then
++		printf 'phone-wls: refusing to enable the transmitter: %s\n' "$blocked" >&2
++		exit 1
++	fi
++	if ! write_tx 1; then
++		printf 'phone-wls: failed to enable the transmitter: %s\n' "$msg" >&2
++		printf 'phone-wls: EBUSY is a USB source, OTG or pad; ERANGE the battery; EIO/ENODEV the NU1669\n' >&2
++		exit 1
++	fi
++	if [ "$(val "$tx/tx_enable")" != 1 ]; then
++		printf 'phone-wls: the transmitter did not stay on\n' >&2
++		show_status >&2
++		exit 1
++	fi
++	printf 'phone-wls: transmitter enabled\n'
++	show_status
++	;;
++off)
++	if ! write_tx 0; then
++		printf 'phone-wls: failed to stop the transmitter: %s\n' "$msg" >&2
++		exit 1
++	fi
++	printf 'phone-wls: transmitter off\n'
++	show_status
++	;;
++esac
++EOF
+-- 
+2.34.1
+

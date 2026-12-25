@@ -98,7 +98,7 @@
 | DisplayPort over USB-C | 🟡 | 依赖 USB-C/DP PHY 与面板/合成器 | 外接显示器、MST dock |
 | 触摸 Synaptics S3910 (SPI) | ✅ | `syna,s3910`，SPI19，240 Hz；`notes/hardware.md` Part 1 离线审查无需内核改动；phonewave `FEATURES.md` 记录 2026-12-13 真机 Touch、亮屏唤醒、双击唤醒可用；当前新镜像待复核 | 单点/多点、边缘、休眠唤醒 |
 | 电源键 / 音量键 / 组合键 | ✅ | 电源=PMK8850 pwrkey，音量+=pon_resin，音量-=PMH0101 GPIO6，Plus=TLMM97 `KEY_PROG1`；无 alert slider；`FEATURES.md` 记录 2026-12-13 Keys 可用 | 按键事件、长按、恢复组合键 |
-| 指纹（OPLUS UFF） | 🟡 | DT/驱动/电源节点齐全（`OPLUS_UFF_FP`）；缺用户态 `sensor.conf`、签名 TA、`denial/fingerprint.json`、gatekeeper/secure-storage，传感器家族待确认；`FEATURES.md` 记录 partial | 录入、解锁、失败重试 |
+| 指纹（OPLUS UFF） | 🟡 | DT/驱动/电源节点齐全（`OPLUS_UFF_FP`）；缺用户态 `sensor.conf`、签名 TA、`denial/fingerprint.json`、gatekeeper/secure-storage；已确认 Goodix GUM 超声（见 `notes/fingerprint-offline.md`）；`FEATURES.md` 记录 partial | 录入、解锁、失败重试 |
 | 振动 / 线性马达 | ✅ | PMIH0108 LRA + `qcom-spmi-haptics` + `hapticd`；`FEATURES.md` 记录 2026-12-14 Haptics 可用（vmax 1600 mV，LRA 7690 us） | 触感反馈与强度 |
 | 手写笔 / 触控笔（若适用） | ⬜ | 手机端通常无此配件；保持上游行为 | 如使用需验证 |
 
@@ -319,7 +319,7 @@
 | AD296 PWM mode2 / big-DC / 真实 gamma 校准数据；刷新率切换规则 | 能力缺陷 | ⬜ 未移植（切换规则 0022 已实现） | 缺少原厂校准数据与状态机；`0022` 已实现原厂切换规则（165 Hz 用目标 compensation、其余目标 timing-switch，见 `notes/display.md` Part 4），但 compensation 数组末尾多余 `04 FF 5A A5 00` 未删、切换后仍追加 `adfr-min-fps-5`、HS/LP 发送模式待确认；gamma 为全零占位，不建议启用 |
 | 面板 AA601 / AC180 与运行时识别 | 未验证 | 🟡 代码就绪 | `0020` 已实现运行时 `oneplus,panel-name` 识别与 AC180 支持，DT model 改为 `OnePlus 15 (infiniti)`；仅 AD296 真机验证，AA601/AC180 未验证；AC180 无 AOD/低功耗/ULP |
 | 相机标定与用户态 | 未验证/缺口 | 🟡 | Denial 使用 `braun` 相机栈；`0019` 已补 IMX906/IMX709/S5KJN5 的 sensor profile 与三颗后摄 role；三颗后摄 zoom/对焦/CCM/shading、前摄 role 与实拍调参需真机测量，设备标定值不入公开仓库 |
-| 指纹用户态 | 未验证/缺口 | 🟡 内核就绪 / ⬜ 用户态 | DT/驱动/电源节点齐全，但缺 `fingerprint/sensor.conf`、签名 TA、`denial/fingerprint.json`、gatekeeper/secure-storage；传感器家族（Goodix 超声？）待确认 |
+| 指纹用户态 | 未验证/缺口 | 🟡 内核就绪 / ⬜ 用户态 | DT/驱动/电源节点齐全，但缺 `fingerprint/sensor.conf`、签名 TA、`denial/fingerprint.json`、gatekeeper/secure-storage；已确认 Goodix GUM 超声（见 `notes/fingerprint-offline.md`） |
 | 触摸 / 按键 / 振动 / IR / 霍尔及变体 | 部分已验证 | ✅/🟡 | `notes/hardware.md` Part 1：S3910 触摸、侧键、PMIH0108 振动有真机记录（FEATURES 2026-12-13/14）；IR 发射、霍尔阈值检测与 17×38 触摸变体（panel_type 10）未验证；触摸固件更新/恢复不支持 |
 | NFC 与无线前端 | 未验证/风险 | 🟡 | SN220T + `nxp-nci` i2c21 配置、`neard` 已在镜像，未在当前 mainline 镜像复核；stock `nxp,sn-vbat`/GPIO174 与 `nfc_bob1_cell` 未建模；Wi-Fi/BT 固件使用通用 board/NVM 文件 |
 | 热管理 / BCL 早启 | 限制 | 🟡 | 热敏 ADC 模块在 rootfs 挂载后才加载，早启/救援阶段缺少 `skin`/`xo` critical 与口温限流；BCL `=m` 且主线每路 2 级（stock 3 级），阈值沿用 bootloader |

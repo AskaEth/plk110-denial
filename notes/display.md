@@ -10,6 +10,8 @@
 - **Part 4**：刷新率切换规则实现（`0022`）
 - **附录**：刷新率命令逐包解码表
 
+> **2026-12-25 离线复核修正**：Part 2/3/4 中关于 compensation 末尾 `04 FF 5A A5 00` 为“多余包”、`0x40` 为 wait 字节、`adfr-min-fps-5` 追加及 HS/LP 的部分旧描述已被 [`display-refresh-rate-audit.md`](display-refresh-rate-audit.md) 修正：末尾包是 DT 的 `CMD_DMA_SCHED` 包，数组与 DT 逐字节一致（不要删除）；`0x40=BATCH_COMMAND`、`0x20=CMD_DMA_SCHED`、`post_wait_ms` 全 0；`0022` 代码逻辑无需改动。
+
 ## Part 1：AD296 面板显示特性移植（0004 / 0013–0015）
 
 > 历史说明：本部分 §4、§5 的“剩余缺口/静态风险”为 `0004` 完成时状态；`0006` 已接入 loading-effect/UIR/ADFR/timing-switch-compensation，`0022` 已实现刷新率切换规则，见 Part 2 与 Part 4。

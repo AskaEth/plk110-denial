@@ -44,3 +44,5 @@
 | 0021 | `0021-phonewave-phone-charge.patch` | 只读充电诊断工具 `tools/phone-charge` | 待应用；可独立提交上游 |
 | 0024 | `0024-phonewave-phone-display-color.patch` | QDCM 解析/gamma LUT 工具 `tools/phone-display-color` | 待应用 |
 | 0025 | `0025-phonewave-usb-gadget-presets.patch` | USB gadget 预设（默认不启动） | 待应用 |
+| 0026 | `0026-phonewave-reverse-wireless.patch` | NU1669 反向无线安全开关与诊断工具 `tools/phone-wls` | 待应用；离线静态验证通过 |
+| 0027 | `0027-phonewave-infiniti-audio-userspace.patch` | OnePlus 15 音频 topology/UCM 用户态草稿 | 待应用；离线静态验证，缺 ACDB/voice 与真机编译 |
