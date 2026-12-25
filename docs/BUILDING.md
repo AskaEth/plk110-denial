@@ -428,11 +428,13 @@ tail that does not fit the template partition.
   device.
 - Only the active slot's `boot` and `init_boot` are written when installing.
   Keep the other A/B slot intact as the Android recovery path.
-- Before flashing, back up `boot`, `init_boot`, `vendor_boot` and `dtbo` for
-  both slots and verify their SHA-256. Record partition, image, slot, reason
+- Before flashing, back up `boot`, `init_boot`, `vendor_boot`, `dtbo`, `vbmeta`,
+  `vbmeta_system` and `vbmeta_vendor` for both slots and verify their SHA-256. Record partition, image, slot, reason
   and recovery method for every write.
-- Never flash or write `abl`, `xbl`, `aop`, `tz`, `hyp`, `keymaster`, `vbmeta`,
-  `modem`, `bluetooth`, `persist`, `modemst` or the partition table. Extract
+- Never flash or write `abl`, `xbl`, `aop`, `tz`, `hyp`, `keymaster`,
+  `modem`, `bluetooth`, `persist`, `modemst` or the partition table. Flash a
+  firmware-matching `flags=3` vbmeta only after backing up the stock vbmeta to
+  disable verification (see `FLASHING.md` §2.5). Extract
   firmware from `modem`, `bluetooth` and `super` read-only.
 - Use the unit's own stock `boot.img` as template. The generated AVB hash
   footer is unsigned (`Algorithm: NONE`), which an unlocked bootloader accepts.

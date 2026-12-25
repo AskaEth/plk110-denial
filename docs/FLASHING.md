@@ -50,7 +50,7 @@ ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的
 ### 2.1 解锁与备份
 
 1. 确认 bootloader 已解锁。若未解锁，需要先用厂商方式解锁（会清空数据）。
-2. 记录当前活动槽位并保存分区镜像（至少两个槽的 `boot`、`init_boot`、`vendor_boot`、`dtbo`，以及 `modem`、`bluetooth`、`persist`、`modemst1/2`），逐项校验 SHA-256。
+2. 记录当前活动槽位并保存分区镜像（至少两个槽的 `boot`、`init_boot`、`vendor_boot`、`dtbo`、`vbmeta`、`vbmeta_system`、`vbmeta_vendor`，以及 `modem`、`bluetooth`、`persist`、`modemst1/2`），逐项校验 SHA-256。
 3. 备份 Android 用户数据（照片、聊天、应用数据等）。没有 `denial` 分区时，Denial 根文件系统会写入 `userdata`，会清空其中的 Android 数据。
 4. 保持 bootloader 解锁状态；刷入自定义 `boot-*.img` 后不要重新上锁。
 
@@ -87,18 +87,27 @@ cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 ### 2.4 安全边界
 
 - 只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial` 或 `userdata`。另一槽保留原来的 Android 引导链，但由于 `userdata` 可能被覆盖且 TrustZone 密钥可能变化，不能把它当作完整的 Android 数据退路。
-- 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth`、`persist`、`modemst` 或分区表。
+- 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`modemst` 或分区表；`vbmeta` 只允许按 §2.5 使用与本机固件匹配的镜像关闭校验，且必须先备份原厂镜像。
 - 不要手动切换 slot，不要擦除整个 UFS 或重新分区。
 
-### 2.5 关于 vbmeta 校验
+### 2.5 关闭 vbmeta 校验（必须步骤）
 
-官方 Denial 流程只要求解锁 bootloader，**默认不需要刷 vbmeta**。但如果目标设备在刷入 `boot`/`init_boot` 后因 verified boot / vbmeta 校验拒绝启动，则需要处理 vbmeta：
+Denial 的 `boot`/`init_boot` 是未签名/自定义镜像，且根文件系统会覆盖 `userdata`。OnePlus 15 原厂 A16 固件（如 COS16 CN `16.0.9.400`、OOS EU `16.0.5.700`）的 `vbmeta.img` 默认 `flags=0`（verity + verification 开启），因此**安装 Denial 前必须关闭 vbmeta 校验**（使用 `flags=3`，即 disable-verity + disable-verification 的 vbmeta），否则设备可能因 verified boot 校验拒绝启动。真机测试样本的 crDroid 13.1 `vbmeta.img` 即为 `flags=3`。
 
-1. 先备份当前活动槽的 `vbmeta`、`vbmeta_system`、`vbmeta_vendor`（以及另一槽对应镜像），保存好原厂镜像。
-2. 使用**与机型、固件版本、槽位完全匹配**的 vbmeta 镜像关闭校验（常见命令为 `fastboot --disable-verity --disable-verification flash vbmeta <vbmeta.img>`，具体以设备/固件要求为准）。
-3. 不要刷其他机型或他人提供的 vbmeta 镜像；本项目仓库不提供 vbmeta 镜像。关闭校验会降低设备安全校验状态，刷机前应确认后果与回退路径。
-
-> 说明：本项目在 OnePlus 15 上的真机测试设备其 vbmeta 已带 disable-verity / disable-verification 标志，因此尚不能据此断言所有原厂 vbmeta 设备都无需关闭校验；首次在全新原厂固件上安装时请留意启动器是否报校验错误。
+1. 先备份当前活动槽及另一槽的 `vbmeta`、`vbmeta_system`、`vbmeta_vendor` 原厂镜像并校验 SHA-256，明确回退路径。
+2. 准备与机型、固件版本、槽位匹配的 vbmeta：
+   - 设备已刷 crDroid 等自带 `flags=3` vbmeta 的自定义 ROM：可直接使用该 ROM 配套的 `vbmeta.img`（可用 `avbtool info_image --image vbmeta.img` 检查 `flags=3`）。
+   - 设备仍为原厂固件：使用**原厂配套 vbmeta.img** 配合 fastboot 关闭校验，例如 `fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img`（按设备/固件要求处理；若系统链使用 `vbmeta_system`/`vbmeta_vendor`，按同样原则检查和处理）。
+   - 不要跨机型、跨大版本或使用他人备份的 vbmeta；本项目仓库不提供 vbmeta 镜像。
+3. 在 bootloader fastboot 中刷入当前槽：
+   ```sh
+   # 已有 flags=3 的匹配 vbmeta：
+   fastboot flash vbmeta vbmeta.img
+   # 或使用原厂 vbmeta 让 fastboot 关闭校验：
+   fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img
+   ```
+4. 刷入前/后可用 `avbtool info_image --image vbmeta.img`（或读取 AVB header）确认 `flags=3`；保持 bootloader 解锁，不要重新上锁。
+5. 关闭校验会降低设备安全校验状态；恢复 Android 时应刷回备份的原厂 `vbmeta`/`vbmeta_system`/`vbmeta_vendor`。
 
 ## 3. 首次安装流程（官方 `init_boot` 安装器）
 
@@ -112,9 +121,12 @@ fastboot getvar current-slot
 # 输出示例：current-slot: a 或 b；以实际结果为准，不要写死槽位后缀
 ```
 
-选择版本把自定义 boot 镜像和官方 `init_boot.img` 写入当前活动槽：
+先按 §2.5 刷入匹配的、已关闭校验（flags=3）的 vbmeta，再把自定义 boot 镜像和官方 `init_boot.img` 写入当前活动槽：
 
 ```sh
+# 已有 flags=3 的匹配 vbmeta（或按 §2.5 使用原厂 vbmeta + --disable-verity --disable-verification）
+fastboot flash vbmeta vbmeta.img
+
 # 日用版
 fastboot flash boot boot-daily.img
 # 或调试版
@@ -394,7 +406,7 @@ sudo pacman -Syu
 - [ ] 已记录设备型号、当前 active slot、bootloader 解锁状态；boot chain（`boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`）备份存在且 SHA-256 校验通过。
 - [ ] 只操作 active slot 的 `boot` 与 `init_boot`；另一个 slot 保留完整 Android 作为退路。
 - [ ] 明确已知：PLK110 没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`，**会清空 Android 数据**；操作前已备份并取得确认。
-- [ ] 未刷写且后续也不得刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth`、`persist`、`super` 等底层分区；`modem`/`bluetooth` 只读提取固件。
+- [ ] 已备份原厂 `vbmeta`/`vbmeta_system`/`vbmeta_vendor`，并按 §2.5 刷入匹配的 `flags=3` vbmeta 关闭校验；未刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等底层分区（`modem`/`bluetooth` 只读提取固件）。
 - [ ] 安装介质（`boot.img`、`init_boot.img`、`userdata.img`）与官方 `flash.sh` 的 SHA-256 已校验；本机 `boot.img` 由 PLK110 原厂 `boot` 模板生成并完成 AVB/解包静态验证。
 - [ ] 已确认进入 fastboot/救援屏/安装屏的方式，以及官方恢复命令（见第 13 节）。
 
@@ -871,7 +883,7 @@ sudo pacman -Syu
 
 - 只操作 active slot 的 `boot` / `init_boot`；保留另一 slot 的 Android。不得把 `_a`/`_b` 两个槽位同时覆盖。
 - 任何写分区前先写清：分区名、镜像路径、目标 slot、原因、恢复方法；先备份并校验 SHA-256。
-- 绝不为了“修好某个模块”而刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth`、`persist`、`super` 等分区；不重新锁定 bootloader。
+- 绝不为了“修好某个模块”而刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等分区；`vbmeta` 仅按 §2.5 在备份后使用匹配固件的 `flags=3` 镜像；不重新锁定 bootloader。
 - 私有材料（原厂 `boot.img`、固件、分区备份、序列号/令牌）留在私有位置，不提交到本仓库。
 
 #### 13.2 无法启动 / 黑屏 / 启动循环时的恢复路径

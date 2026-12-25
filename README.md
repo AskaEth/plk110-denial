@@ -88,10 +88,12 @@ gaps.
 
 - Flashing Denial through the official installer replaces the active slot's
   `boot` and `init_boot` and writes the root filesystem to `userdata` or `denial`.
-- Back up boot-chain partitions (`boot`, `init_boot`, `vendor_boot`, `dtbo`) and
-  user data before flashing. The other A/B slot keeps its Android boot chain, but `userdata` may be erased and TrustZone changes may make its encrypted data unreadable.
-- Never flash bootloader, GPT, `vbmeta`, `modem`, `bluetooth`, `persist` or other
-  firmware partitions.
+- Back up boot-chain partitions (`boot`, `init_boot`, `vendor_boot`, `dtbo`,
+  `vbmeta`, `vbmeta_system`, `vbmeta_vendor`) and user data before flashing. The other A/B slot keeps its Android boot chain, but `userdata` may be erased and TrustZone changes may make its encrypted data unreadable.
+- Never flash bootloader, GPT, `modem`, `bluetooth`, `persist` or other
+  firmware partitions. Before flashing, disable vbmeta verification with a
+  firmware-matching `flags=3` vbmeta after backing up the stock images
+  (see `docs/FLASHING.md` §2.5).
 - Stock `boot.img`, firmware, partition backups, device-specific serial data and
   tokens are private and must stay outside this repository.
 

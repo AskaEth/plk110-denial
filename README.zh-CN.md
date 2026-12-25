@@ -39,7 +39,7 @@
 
 - 通过官方安装器刷入 Denial 会替换当前活动槽位的 `boot` 和 `init_boot`，并把根文件系统写入 `userdata` 或 `denial`。
 - 刷机前请备份 boot chain 分区（`boot`、`init_boot`、`vendor_boot`、`dtbo`）和用户数据；另一 A/B 槽位保留原 Android 引导链，但 `userdata` 可能被清空，且 TrustZone 密钥变化可能导致其加密数据无法解锁。
-- 不要刷写 bootloader、分区表、`vbmeta`、`modem`、`bluetooth`、`persist` 或其他固件分区。
+- 不要刷写 bootloader、分区表、`modem`、`bluetooth`、`persist` 或其他固件分区；安装前必须备份并用与固件匹配的 `flags=3` vbmeta 关闭校验（见 `docs/FLASHING.md` §2.5）。
 - 原厂 `boot.img`、固件、分区备份、设备序列号等私有数据以及令牌必须保存在本仓库之外。
 
 ## 文件结构
