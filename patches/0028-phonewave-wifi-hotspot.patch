@@ -1,0 +1,810 @@
+From 9440ed6a563ef6b57661e23e1cab9ff1330a0f59 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 22:09:45 +0800
+Subject: [PATCH] tools: add phone-hotspot
+
+Add a phone-hotspot tool that writes a NetworkManager AP keyfile for a
+WPA2-PSK hotspot (IPv4 shared, autoconnect off, 0600) and brings it up or
+down with nmcli. It validates SSID and password lengths, optional band and
+channel, and refuses to start unless NetworkManager is running, the Wi-Fi
+device reports AP support, dnsmasq and iptables-nft are installed, and no
+active phone-hotspot profile would be overwritten. Failures restore the
+previous profile, and HUP/INT/TERM during reload or up restore it before
+exiting with 128+signal. --local with PHONE_HOTSPOT_ROOT and
+PHONE_HOTSPOT_NMCLI runs it against a fake root for offline tests.
+
+Add dnsmasq and iptables-nft to image/packages/base for NetworkManager's
+shared mode, register the tool in README.md, and add
+image/tests/phonewave-hotspot with a fake nmcli and root.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ README.md                     |   1 +
+ image/packages/base           |   3 +
+ image/tests/phonewave-hotspot | 335 ++++++++++++++++++++++++++++
+ tools/phone-hotspot           | 405 ++++++++++++++++++++++++++++++++++
+ 4 files changed, 744 insertions(+)
+ create mode 100755 image/tests/phonewave-hotspot
+ create mode 100755 tools/phone-hotspot
+
+diff --git a/README.md b/README.md
+index 5eb6076..36b286a 100644
+--- a/README.md
++++ b/README.md
+@@ -26,6 +26,7 @@ Named after Future Gadget #8 from Steins;Gate, a microwave wired to a phone.
+ | `image/` | The device image builder: one userdata image, per-device boot images. |
+ | `REMINDERS.md` | Open work, until it is done. |
+ | `services/<capability>/<name>/` | Daemons and drivers for one hardware capability: haptics, fingerprint, clock. Each is a self-contained project. |
++| `tools/phone-hotspot` | Host tool for any phone: `status`, `on --ssid NAME --password PASS [--band bg/a] [--channel N]` and `off`; writes NetworkManager's `phone-hotspot.nmconnection` (AP mode, WPA2-PSK, IPv4 shared, `autoconnect=false`) and brings it up or down with `nmcli`. |
+ 
+ Programs go under `services/`; the configuration that ties them to one device
+ goes under `devices/`. A device folder holds only what is different on that
+diff --git a/image/packages/base b/image/packages/base
+index b62eef7..62b96ee 100644
+--- a/image/packages/base
++++ b/image/packages/base
+@@ -6,6 +6,9 @@ openssh
+ wpa_supplicant
+ iw
+ wireless-regdb
++# DHCP/DNS and NAT for NetworkManager's shared (hotspot) connections.
++dnsmasq
++iptables-nft
+ bluez-utils
+ pipewire
+ # PipeWire's audio plugins, which pipewire-pulse pulls in too: ALSA, and
+diff --git a/image/tests/phonewave-hotspot b/image/tests/phonewave-hotspot
+new file mode 100755
+index 0000000..fa380f7
+--- /dev/null
++++ b/image/tests/phonewave-hotspot
+@@ -0,0 +1,335 @@
++#!/bin/sh
++# Checks tools/phone-hotspot on a fake root and fake nmcli: argument and
++# SSID/password validation, the NetworkManager keyfile it writes and its
++# mode, band and channel limits, fail-closed checks (NetworkManager stopped,
++# no AP support, no Wi-Fi device, missing dnsmasq/iptables, an active
++# profile, reload/up failures with rollback), status without the password,
++# off, and the SSH argument list carrying no password.
++set -u
++here=$(cd -- "$(dirname -- "$0")" && pwd)
++repo=$(cd -- "$here/../.." && pwd)
++tool=$repo/tools/phone-hotspot
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++fail=0
++bad() { echo "FAIL: $*"; fail=1; }
++
++nmcli=$work/nmcli
++cat > "$nmcli" <<'EOF'
++#!/bin/sh
++printf '%s\n' "$*" >> "$FAKE_NMCLI_LOG"
++case "$*" in
++"-t -f RUNNING general")
++	printf '%s\n' "${FAKE_NMCLI_RUNNING:-running}"
++	;;
++"-t -f DEVICE,TYPE device")
++	if [ -n "${FAKE_NMCLI_DEVICES-wlan0:wifi}" ]; then
++		printf '%s\n' "${FAKE_NMCLI_DEVICES-wlan0:wifi}"
++	fi
++	;;
++"-t -f WIFI-PROPERTIES.AP device show "*)
++	printf 'WIFI-PROPERTIES.AP:%s\n' "${FAKE_NMCLI_AP:-yes}"
++	;;
++"-t -f NAME connection show --active")
++	if [ -n "${FAKE_NMCLI_ACTIVE:-}" ]; then
++		printf '%s\n' "$FAKE_NMCLI_ACTIVE"
++	fi
++	;;
++"connection reload")
++	if [ "${FAKE_NMCLI_SIGNAL:-}" = reload ]; then
++		if [ "${FAKE_NMCLI_SIGNAL_TARGET:-0}" = parent ]; then
++			kill -INT "$PPID"
++		else
++			kill -INT 0
++		fi
++	fi
++	if [ "${FAKE_NMCLI_FAIL:-}" = reload ]; then
++		echo "fake reload failure" >&2
++		exit 1
++	fi
++	;;
++"connection up "*)
++	if [ "${FAKE_NMCLI_FAIL:-}" = up ]; then
++		echo "fake up failure" >&2
++		exit 1
++	fi
++	;;
++"connection down "*)
++	if [ "${FAKE_NMCLI_FAIL:-}" = down ]; then
++		echo "fake down failure" >&2
++		exit 1
++	fi
++	;;
++*)
++	echo "fake nmcli: unexpected $*" >&2
++	exit 1
++	;;
++esac
++EOF
++chmod 755 "$nmcli"
++export FAKE_NMCLI_LOG="$work/nmcli.log"
++export FAKE_NMCLI_RUNNING=running FAKE_NMCLI_AP=yes
++export FAKE_NMCLI_ACTIVE= FAKE_NMCLI_FAIL=
++export FAKE_NMCLI_DEVICES='wlan0:wifi'
++
++mkroot() {
++	r=$1
++	mkdir -p "$r/etc/NetworkManager/system-connections" "$r/usr/bin"
++	for b in dnsmasq iptables; do
++		printf '#!/bin/sh\nexit 0\n' > "$r/usr/bin/$b"
++		chmod 755 "$r/usr/bin/$b"
++	done
++}
++run() {
++	r=$1
++	shift
++	PHONE_HOTSPOT_ROOT=$r PHONE_HOTSPOT_NMCLI=$nmcli "$tool" --local "$@"
++}
++profile_of() { printf '%s\n' "$1/etc/NetworkManager/system-connections/phone-hotspot.nmconnection"; }
++
++# Static checks.
++[ -x "$tool" ] || bad "phone-hotspot is not executable"
++sh -n "$tool" || bad "phone-hotspot: sh -n failed"
++grep -qx dnsmasq "$repo/image/packages/base" || bad "image/packages/base lacks dnsmasq"
++grep -qx iptables-nft "$repo/image/packages/base" || bad "image/packages/base lacks iptables-nft"
++grep -q 'phone-hotspot' "$repo/README.md" || bad "README does not mention phone-hotspot"
++
++# Help and command-line shape.
++"$tool" --help > "$work/out" 2> "$work/help"
++[ $? = 2 ] || bad "--help exit status is not 2"
++grep -q '^  phone-hotspot HOST \[' "$work/help" || bad "--help usage"
++grep -q '^set -eu$' "$work/help" && bad "--help prints set -eu"
++"$tool" > "$work/out" 2>&1
++[ $? = 2 ] || bad "no arguments exit status is not 2"
++"$tool" status > "$work/out" 2>&1
++[ $? = 2 ] || bad "missing HOST was accepted"
++"$tool" --local ping > "$work/out" 2>&1
++[ $? = 2 ] || bad "unknown action was accepted"
++
++# Argument validation exits 2 without writing a profile.
++r=$work/arg
++mkroot "$r"
++expect2() {
++	name=$1
++	shift
++	out=$(run "$r" "$@" 2>&1)
++	rc=$?
++	[ "$rc" = 2 ] || bad "$name: exit $rc, want 2: $out"
++}
++expect2 "on without password" on --ssid Net
++expect2 "7-character password" on --ssid Net --password 1234567
++expect2 "64-character password" on --ssid Net \
++	--password aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
++expect2 "leading space password" on --ssid Net --password ' secret1234'
++expect2 "empty SSID" on --ssid '' --password secret1234
++expect2 "33-byte SSID" on --ssid 123456789012345678901234567890123 --password secret1234
++expect2 "invalid band" on --ssid Net --password secret1234 --band 5g
++expect2 "channel without band" on --ssid Net --password secret1234 --channel 6
++expect2 "bg channel 36" on --ssid Net --password secret1234 --band bg --channel 36
++expect2 "a channel 6" on --ssid Net --password secret1234 --band a --channel 6
++expect2 "channel 0" on --ssid Net --password secret1234 --band bg --channel 0
++expect2 "a channel 37" on --ssid Net --password secret1234 --band a --channel 37
++expect2 "off with ssid" off --ssid Net
++expect2 "status with password" status --password secret1234
++[ ! -e "$(profile_of "$r")" ] || bad "invalid arguments wrote a profile"
++
++# on: keyfile, permissions and nmcli order.
++r=$work/ok
++mkroot "$r"
++: > "$FAKE_NMCLI_LOG"
++out=$(run "$r" on --ssid TestNet --password secret1234 --band bg --channel 6 2>&1)
++rc=$?
++[ "$rc" = 0 ] || bad "on: exit $rc: $out"
++printf '%s\n' "$out" | grep -q secret1234 && bad "on printed the password"
++f=$(profile_of "$r")
++[ -f "$f" ] || bad "on wrote no profile"
++[ "$(stat -c %a "$f" 2>/dev/null)" = 600 ] || bad "profile mode is not 600"
++[ "$(stat -c %a "$(dirname "$f")" 2>/dev/null)" = 700 ] || bad "system-connections mode is not 700"
++for line in '[connection]' 'id=phone-hotspot' 'type=wifi' 'autoconnect=false' \
++	'[wifi]' 'mode=ap' 'ssid=TestNet' 'band=bg' 'channel=6' \
++	'[wifi-security]' 'key-mgmt=wpa-psk' 'psk=secret1234' \
++	'[ipv4]' 'method=shared'; do
++	grep -Fxq "$line" "$f" || bad "keyfile lacks $line"
++done
++reload=$(grep -n '^connection reload$' "$FAKE_NMCLI_LOG" | head -n 1 | cut -d: -f1)
++up=$(grep -n '^connection up phone-hotspot$' "$FAKE_NMCLI_LOG" | head -n 1 | cut -d: -f1)
++[ -n "$reload" ] || bad "nmcli reload was not called"
++[ -n "$up" ] || bad "nmcli up phone-hotspot was not called"
++[ -n "$reload" ] && [ -n "$up" ] && [ "$reload" -lt "$up" ] ||
++	bad "reload did not come before up"
++[ "$(ls -A "$(dirname "$f")")" = phone-hotspot.nmconnection ] ||
++	bad "leftover files in system-connections"
++
++# No band/channel, a password with a quote and a backslash, and the 5 GHz band.
++r=$work/band
++mkroot "$r"
++pw="pa'ss\\word"
++out=$(run "$r" on --ssid Phonewave --password "$pw" 2>&1)
++[ $? = 0 ] || bad "on without band/channel: $out"
++printf '%s\n' "$out" | grep -qF "$pw" && bad "special password echoed"
++f=$(profile_of "$r")
++grep -Fxq "psk=pa'ss\\\\word" "$f" || bad "keyfile did not escape the backslash"
++grep -q '^band=' "$f" && bad "unexpected band line"
++grep -q '^channel=' "$f" && bad "unexpected channel line"
++r=$work/five
++mkroot "$r"
++out=$(run "$r" on --ssid FiveG --password secret1234 --band a --channel 36 2>&1)
++[ $? = 0 ] || bad "on band a channel 36: $out"
++grep -Fxq 'band=a' "$(profile_of "$r")" || bad "band=a not written"
++grep -Fxq 'channel=36' "$(profile_of "$r")" || bad "channel=36 not written"
++
++# Fail-closed checks.
++expect_fail() {
++	name=$1
++	root=$2
++	shift 2
++	out=$(run "$root" "$@" 2>&1)
++	rc=$?
++	[ "$rc" != 0 ] || bad "$name: succeeded"
++	[ ! -e "$(profile_of "$root")" ] || bad "$name: wrote a profile"
++	printf '%s\n' "$out" > "$work/err"
++}
++r=$work/stopped; mkroot "$r"
++FAKE_NMCLI_RUNNING=stopped expect_fail "NetworkManager stopped" "$r" \
++	on --ssid Net --password secret1234
++FAKE_NMCLI_RUNNING=running
++grep -q 'not running' "$work/err" || bad "stopped: not reported"
++r=$work/noap; mkroot "$r"
++FAKE_NMCLI_AP=no expect_fail "no AP support" "$r" \
++	on --ssid Net --password secret1234
++FAKE_NMCLI_AP=yes
++grep -q 'AP' "$work/err" || bad "no AP: not reported"
++r=$work/nowifi; mkroot "$r"
++FAKE_NMCLI_DEVICES= expect_fail "no Wi-Fi device" "$r" \
++	on --ssid Net --password secret1234
++FAKE_NMCLI_DEVICES='wlan0:wifi'
++grep -q 'Wi-Fi' "$work/err" || bad "no Wi-Fi: not reported"
++r=$work/nodns; mkroot "$r"; rm "$r/usr/bin/dnsmasq"
++expect_fail "missing dnsmasq" "$r" on --ssid Net --password secret1234
++grep -q dnsmasq "$work/err" || bad "missing dnsmasq: not reported"
++r=$work/noipt; mkroot "$r"; rm "$r/usr/bin/iptables"
++expect_fail "missing iptables" "$r" on --ssid Net --password secret1234
++grep -q 'iptables-nft' "$work/err" || bad "missing iptables: not reported"
++r=$work/active; mkroot "$r"
++FAKE_NMCLI_ACTIVE=phone-hotspot expect_fail "active profile" "$r" \
++	on --ssid Net --password secret1234
++FAKE_NMCLI_ACTIVE=
++grep -q 'already active' "$work/err" || bad "active: not reported"
++
++# Reload and up failures leave no new profile or leftovers, and restore an old one.
++r=$work/reloadfail; mkroot "$r"
++: > "$FAKE_NMCLI_LOG"
++FAKE_NMCLI_FAIL=reload expect_fail "reload failure" "$r" \
++	on --ssid Net --password secret1234
++FAKE_NMCLI_FAIL=
++[ -z "$(ls -A "$(dirname "$(profile_of "$r")")")" ] || bad "reload failure left files"
++r=$work/upfail; mkroot "$r"
++run "$r" on --ssid OldNet --password oldsecret1234 > /dev/null 2>&1 ||
++	bad "upfail: setup on failed"
++: > "$FAKE_NMCLI_LOG"
++FAKE_NMCLI_FAIL=up
++out=$(run "$r" on --ssid NewNet --password newsecret1234 2>&1)
++[ $? != 0 ] || bad "up failure succeeded"
++FAKE_NMCLI_FAIL=
++f=$(profile_of "$r")
++grep -Fxq 'ssid=OldNet' "$f" || bad "up failure did not restore the old profile"
++grep -Fxq 'psk=oldsecret1234' "$f" || bad "up failure restored the wrong profile"
++[ "$(ls -A "$(dirname "$f")")" = phone-hotspot.nmconnection ] ||
++	bad "up failure left backup or temp files"
++r=$work/upfail2; mkroot "$r"
++FAKE_NMCLI_FAIL=up expect_fail "up failure without old profile" "$r" \
++	on --ssid Net --password secret1234
++FAKE_NMCLI_FAIL=
++[ -z "$(ls -A "$(dirname "$(profile_of "$r")")")" ] ||
++	bad "up failure without old profile left files"
++
++# A signal during reload restores the old profile and leaves no backup or temp.
++r=$work/signal
++mkroot "$r"
++run "$r" on --ssid OldNet --password oldsecret1234 > /dev/null 2>&1 ||
++	bad "signal: setup on failed"
++: > "$FAKE_NMCLI_LOG"
++if command -v setsid >/dev/null 2>&1; then
++	out=$(setsid env PHONE_HOTSPOT_ROOT="$r" PHONE_HOTSPOT_NMCLI="$nmcli" \
++		FAKE_NMCLI_SIGNAL=reload "$tool" --local on \
++		--ssid NewNet --password newsecret1234 2>&1)
++	rc=$?
++else
++	out=$(FAKE_NMCLI_SIGNAL=reload FAKE_NMCLI_SIGNAL_TARGET=parent \
++		run "$r" on --ssid NewNet --password newsecret1234 2>&1)
++	rc=$?
++fi
++[ "$rc" = 130 ] || bad "signal: exit $rc, want 130: $out"
++f=$(profile_of "$r")
++grep -Fxq 'ssid=OldNet' "$f" || bad "signal did not restore the old profile"
++grep -Fxq 'psk=oldsecret1234' "$f" || bad "signal restored the wrong profile"
++[ "$(ls -A "$(dirname "$f")")" = phone-hotspot.nmconnection ] ||
++	bad "signal left backup or temp files"
++
++# A symlink profile is refused.
++r=$work/sym; mkroot "$r"
++ln -s "$r/target" "$(profile_of "$r")"
++touch "$r/target"
++out=$(run "$r" on --ssid Net --password secret1234 2>&1)
++[ $? != 0 ] || bad "symlink profile was accepted"
++[ -L "$(profile_of "$r")" ] || bad "symlink profile was replaced"
++printf '%s\n' "$out" | grep -q symlink || bad "symlink refusal was not reported"
++
++# status shows the profile summary and never the password.
++FAKE_NMCLI_ACTIVE=phone-hotspot
++out=$(run "$work/ok" status 2>&1)
++rc=$?
++[ "$rc" = 0 ] || bad "status: exit $rc: $out"
++printf '%s\n' "$out" | grep -q 'ssid: TestNet' || bad "status lacks ssid"
++printf '%s\n' "$out" | grep -q 'mode: 600' || bad "status lacks mode"
++printf '%s\n' "$out" | grep -q 'wifi: wlan0' || bad "status lacks wifi device"
++printf '%s\n' "$out" | grep -q 'ap: yes' || bad "status lacks AP support"
++printf '%s\n' "$out" | grep -q 'active: yes' || bad "status lacks active"
++printf '%s\n' "$out" | grep -q secret1234 && bad "status printed the password"
++FAKE_NMCLI_ACTIVE=
++out=$(run "$work/empty" status 2>&1)
++[ $? = 0 ] || bad "status without a profile failed"
++printf '%s\n' "$out" | grep -q '(missing)' || bad "status does not say missing"
++
++# off downs an active profile, removes the file and reloads; a second off is quiet.
++r=$work/ok
++: > "$FAKE_NMCLI_LOG"
++FAKE_NMCLI_ACTIVE=phone-hotspot
++out=$(run "$r" off 2>&1)
++[ $? = 0 ] || bad "off: $out"
++FAKE_NMCLI_ACTIVE=
++grep -qx 'connection down phone-hotspot' "$FAKE_NMCLI_LOG" || bad "off did not call down"
++grep -qx 'connection reload' "$FAKE_NMCLI_LOG" || bad "off did not call reload"
++[ ! -e "$(profile_of "$r")" ] || bad "off left the profile"
++: > "$FAKE_NMCLI_LOG"
++out=$(run "$r" off 2>&1)
++[ $? = 0 ] || bad "second off: $out"
++grep -q '^connection down' "$FAKE_NMCLI_LOG" && bad "second off called down"
++r=$work/offfail; mkroot "$r"
++run "$r" on --ssid Net --password secret1234 > /dev/null 2>&1 || bad "offfail: setup on failed"
++FAKE_NMCLI_ACTIVE=phone-hotspot FAKE_NMCLI_FAIL=down
++out=$(run "$r" off 2>&1)
++rc=$?
++FAKE_NMCLI_ACTIVE= FAKE_NMCLI_FAIL=
++[ "$rc" != 0 ] || bad "down failure succeeded"
++[ -f "$(profile_of "$r")" ] || bad "down failure removed the profile"
++
++# The password travels on stdin, not in the SSH argument list.
++fakebin=$work/fakebin
++sshlog=$work/ssh.log
++mkdir -p "$fakebin"
++cat > "$fakebin/ssh" <<'EOF'
++#!/bin/sh
++printf '%s\n' "$*" >> "$FAKE_SSH_LOG"
++cat > /dev/null
++EOF
++chmod 755 "$fakebin/ssh"
++: > "$sshlog"
++out=$(PATH=$fakebin:$PATH FAKE_SSH_LOG=$sshlog "$tool" phone on \
++	--ssid Net --password supersecret 2>&1)
++[ $? = 0 ] || bad "fake ssh on: $out"
++[ "$(cat "$sshlog")" = 'phone sh -s' ] || bad "SSH argv is '$(cat "$sshlog")'"
++grep -q supersecret "$sshlog" && bad "password appears in SSH argv"
++
++[ "$fail" = 0 ] && echo "phonewave-hotspot: all checks pass"
++exit "$fail"
+diff --git a/tools/phone-hotspot b/tools/phone-hotspot
+new file mode 100755
+index 0000000..940975a
+--- /dev/null
++++ b/tools/phone-hotspot
+@@ -0,0 +1,405 @@
++#!/bin/sh
++# Configures a phone's Wi-Fi hotspot through NetworkManager: writes
++# etc/NetworkManager/system-connections/phone-hotspot.nmconnection (AP mode,
++# WPA2-PSK, IPv4 shared, autoconnect off) and brings it up or down.
++#   phone-hotspot HOST [status]
++#   phone-hotspot HOST on --ssid SSID --password PASS [--band bg|a] [--channel N]
++#   phone-hotspot HOST off
++#   phone-hotspot --local [ACTION_OR_OPTIONS...]
++#       The same on this machine (PHONE_HOTSPOT_ROOT overrides /,
++#       PHONE_HOTSPOT_NMCLI overrides nmcli).
++set -eu
++
++usage() {
++	sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
++	exit 2
++}
++
++local_mode=0
++host=
++action=
++ssid=
++password=
++band=
++channel=
++
++while [ $# -gt 0 ]; do
++	case $1 in
++	-h|--help) usage ;;
++	--local) local_mode=1; shift ;;
++	--ssid) [ $# -ge 2 ] || usage; ssid=$2; shift 2 ;;
++	--ssid=*) ssid=${1#*=}; shift ;;
++	--password) [ $# -ge 2 ] || usage; password=$2; shift 2 ;;
++	--password=*) password=${1#*=}; shift ;;
++	--band) [ $# -ge 2 ] || usage; band=$2; shift 2 ;;
++	--band=*) band=${1#*=}; shift ;;
++	--channel) [ $# -ge 2 ] || usage; channel=$2; shift 2 ;;
++	--channel=*) channel=${1#*=}; shift ;;
++	-*) usage ;;
++	*)
++		if [ -z "$action" ]; then
++			case $1 in
++			status|on|off) action=$1; shift; continue ;;
++			esac
++		fi
++		[ "$local_mode" = 0 ] && [ -z "$host" ] || usage
++		host=$1
++		shift
++		;;
++	esac
++done
++
++action=${action:-status}
++if [ "$local_mode" = 1 ]; then
++	[ -z "$host" ] || usage
++	root=${PHONE_HOTSPOT_ROOT:-}
++	nmcli=${PHONE_HOTSPOT_NMCLI:-nmcli}
++else
++	[ -n "$host" ] || usage
++	root=
++	nmcli=nmcli
++fi
++
++err() {
++	printf 'phone-hotspot: %s\n' "$*" >&2
++	exit 2
++}
++
++byte_len() {
++	printf '%s' "$1" | LC_ALL=C wc -c | tr -d ' '
++}
++
++no_controls() {
++	clean=$(printf '%s' "$1" | LC_ALL=C tr -d '\001-\037\177')
++	[ "$clean" = "$1" ]
++}
++
++case $action in
++status|off)
++	[ -z "$ssid$password$band$channel" ] || usage
++	;;
++on)
++	[ -n "$ssid" ] || err "on needs --ssid"
++	[ -n "$password" ] || err "on needs --password"
++	no_controls "$ssid" || err "SSID must not contain control characters"
++	no_controls "$password" || err "password must not contain control characters"
++	slen=$(byte_len "$ssid")
++	[ "$slen" -ge 1 ] && [ "$slen" -le 32 ] || err "SSID must be 1 to 32 bytes"
++	case $ssid in ' '*|*' ') err "SSID must not start or end with a space" ;; esac
++	case $(printf '%s' "$password" | LC_ALL=C tr -d ' -~') in
++	'') ;;
++	*) err "password must be printable ASCII" ;;
++	esac
++	plen=$(byte_len "$password")
++	[ "$plen" -ge 8 ] && [ "$plen" -le 63 ] || err "password must be 8 to 63 characters"
++	case $password in ' '*|*' ') err "password must not start or end with a space" ;; esac
++	case $band in
++	''|bg|a) ;;
++	*) err "--band must be bg or a" ;;
++	esac
++	if [ -n "$channel" ]; then
++		[ -n "$band" ] || err "--channel needs --band"
++		case $channel in
++		''|0|0?*|*[!0-9]*) err "invalid channel $channel" ;;
++		esac
++		case $band in
++		bg)
++			[ "$channel" -ge 1 ] && [ "$channel" -le 14 ] ||
++				err "channel $channel is not a 2.4 GHz channel"
++			;;
++		a)
++			case $channel in
++			36|40|44|48|52|56|60|64|100|104|108|112|116|120|124|128|132|136|140|144|149|153|157|161|165|169|173|177) ;;
++			*) err "channel $channel is not a 5 GHz channel" ;;
++			esac
++			;;
++		esac
++	fi
++	;;
++esac
++
++sh_quote() {
++	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
++}
++
++if [ "$local_mode" = 1 ]; then
++	set -- sh -s
++else
++	set -- ssh "$host" sh -s
++fi
++
++{
++	printf 'action=%s\n' "$(sh_quote "$action")"
++	printf 'root=%s\n' "$(sh_quote "$root")"
++	printf 'nmcli=%s\n' "$(sh_quote "$nmcli")"
++	printf 'ssid=%s\n' "$(sh_quote "$ssid")"
++	printf 'password=%s\n' "$(sh_quote "$password")"
++	printf 'band=%s\n' "$(sh_quote "$band")"
++	printf 'channel=%s\n' "$(sh_quote "$channel")"
++	cat <<'PHONE_HOTSPOT_BODY'
++id=phone-hotspot
++uuid=5d3c1a20-7b4e-4f0a-9c2d-b8e6a1f4c970
++dir=$root/etc/NetworkManager/system-connections
++profile=$dir/phone-hotspot.nmconnection
++
++die() {
++	printf 'phone-hotspot: %s\n' "$*" >&2
++	exit 1
++}
++
++nmcli_ok() {
++	case $nmcli in
++	*/*) [ -x "$nmcli" ] ;;
++	*) command -v "$nmcli" >/dev/null 2>&1 ;;
++	esac
++}
++
++escape_keyfile() {
++	printf '%s' "$1" | sed 's/\\/\\\\/g'
++}
++
++keyval() {
++	if [ -f "$profile" ]; then
++		sed -n "s/^$1=//p" "$profile" | head -n 1
++	fi
++}
++
++get_or_dash() {
++	v=$(keyval "$1")
++	if [ -n "$v" ]; then printf '%s' "$v"; else printf '%s' '-'; fi
++}
++
++is_active() {
++	nmcli_ok || return 1
++	out=$("$nmcli" -t -f NAME connection show --active 2>/dev/null) || return 1
++	printf '%s\n' "$out" | grep -Fxq "$id"
++}
++
++wifi_device() {
++	out=$("$nmcli" -t -f DEVICE,TYPE device 2>/dev/null) || return 0
++	printf '%s\n' "$out" | while IFS=: read -r dev type rest; do
++		if [ "$type" = wifi ]; then
++			printf '%s\n' "$dev"
++			break
++		fi
++	done
++}
++
++ap_supported() {
++	dev=$1
++	nmcli_ok || return 1
++	out=$("$nmcli" -t -f WIFI-PROPERTIES.AP device show "$dev" 2>/dev/null) || return 1
++	out=$(printf '%s' "$out" | tr -d ' \t')
++	case $out in
++	*AP:yes|yes) return 0 ;;
++	*) return 1 ;;
++	esac
++}
++
++show_status() {
++	printf '== profile\n'
++	if [ -L "$profile" ]; then
++		printf '   file: %s (symlink, refusing)\n' "$profile"
++	elif [ -f "$profile" ]; then
++		mode=$(stat -c %a "$profile" 2>/dev/null || printf '?')
++		printf '   file: %s\n' "$profile"
++		printf '   mode: %s\n' "$mode"
++		printf '   ssid: %s\n' "$(get_or_dash ssid)"
++		printf '   band: %s\n' "$(get_or_dash band)"
++		printf '   channel: %s\n' "$(get_or_dash channel)"
++		printf '   ipv4: %s\n' "$(get_or_dash method)"
++		printf '   autoconnect: %s\n' "$(get_or_dash autoconnect)"
++	else
++		printf '   file: %s (missing)\n' "$profile"
++	fi
++	printf '== interface\n'
++	if nmcli_ok; then
++		if nm_out=$("$nmcli" -t -f RUNNING general 2>/dev/null); then
++			printf '   networkmanager: %s\n' "$nm_out"
++		else
++			printf '   networkmanager: unknown\n'
++		fi
++		dev=$(wifi_device)
++		if [ -n "$dev" ]; then
++			printf '   wifi: %s\n' "$dev"
++			if ap_supported "$dev"; then
++				printf '   ap: yes\n'
++			else
++				printf '   ap: no\n'
++			fi
++		else
++			printf '   wifi: none\n'
++			printf '   ap: no\n'
++		fi
++		if is_active; then
++			printf '   active: yes\n'
++		else
++			printf '   active: no\n'
++		fi
++	else
++		printf '   networkmanager: nmcli missing\n'
++		printf '   wifi: unknown\n'
++		printf '   active: unknown\n'
++	fi
++}
++
++tmp=
++backup=
++had_profile=0
++installed=0
++
++restore_profile() {
++	if [ "$installed" != 1 ]; then
++		return 0
++	fi
++	if [ "$had_profile" = 1 ] && [ -n "$backup" ] && [ -f "$backup" ]; then
++		if mv -f "$backup" "$profile" 2>/dev/null; then
++			backup=
++		else
++			return 1
++		fi
++	else
++		rm -f "$profile"
++	fi
++	installed=0
++	return 0
++}
++
++cleanup() {
++	if [ -n "$tmp" ]; then
++		rm -f "$tmp"
++		tmp=
++	fi
++	if [ "$installed" = 1 ]; then
++		restore_profile || return 0
++	fi
++	if [ -n "$backup" ]; then
++		rm -f "$backup"
++		backup=
++	fi
++	return 0
++}
++
++rollback() {
++	if ! restore_profile; then
++		:
++	fi
++	"$nmcli" connection reload >/dev/null 2>&1 || true
++}
++
++signal_exit() {
++	cleanup
++	exit "$1"
++}
++
++trap cleanup EXIT
++trap 'signal_exit 129' HUP
++trap 'signal_exit 130' INT
++trap 'signal_exit 143' TERM
++
++case $action in
++status)
++	show_status
++	;;
++on)
++	if [ -z "$root" ] || [ "$root" = / ]; then
++		[ "$(id -u)" = 0 ] || die "must be run as root"
++	fi
++	nmcli_ok || die "nmcli not found ($nmcli)"
++	out=$("$nmcli" -t -f RUNNING general 2>&1) ||
++		die "nmcli general failed: $out"
++	[ "$out" = running ] ||
++		die "NetworkManager is not running (state: ${out:-unknown})"
++	dev=$(wifi_device)
++	[ -n "$dev" ] || die "no Wi-Fi device found"
++	ap_supported "$dev" ||
++		die "Wi-Fi device $dev does not report AP mode support (check: iw phy)"
++	[ -x "$root/usr/bin/dnsmasq" ] ||
++		die "dnsmasq is missing at $root/usr/bin/dnsmasq (image/packages/base)"
++	if [ ! -x "$root/usr/bin/iptables" ] && [ ! -x "$root/usr/bin/iptables-nft" ]; then
++		die "iptables-nft is missing at $root/usr/bin/iptables (image/packages/base)"
++	fi
++	if is_active; then
++		die "$id is already active; run off first"
++	fi
++	if [ -L "$profile" ]; then
++		die "$profile is a symlink; refusing to replace it"
++	fi
++	if [ -e "$profile" ] && [ ! -f "$profile" ]; then
++		die "$profile is not a regular file"
++	fi
++	mkdir -p "$dir" || die "cannot create $dir"
++	chmod 700 "$dir" 2>/dev/null || true
++	umask 077
++	if [ -f "$profile" ]; then
++		backup=$profile.bak.$$
++		cp -p "$profile" "$backup" || die "cannot back up $profile"
++		had_profile=1
++	fi
++	tmp=$profile.tmp.$$
++	{
++		printf '%s\n' '[connection]'
++		printf '%s\n' "id=$id"
++		printf '%s\n' "uuid=$uuid"
++		printf '%s\n' 'type=wifi'
++		printf '%s\n' 'autoconnect=false'
++		printf '\n'
++		printf '%s\n' '[wifi]'
++		printf '%s\n' 'mode=ap'
++		printf '%s\n' "ssid=$(escape_keyfile "$ssid")"
++		if [ -n "$band" ]; then printf '%s\n' "band=$band"; fi
++		if [ -n "$channel" ]; then printf '%s\n' "channel=$channel"; fi
++		printf '\n'
++		printf '%s\n' '[wifi-security]'
++		printf '%s\n' 'key-mgmt=wpa-psk'
++		printf '%s\n' "psk=$(escape_keyfile "$password")"
++		printf '\n'
++		printf '%s\n' '[ipv4]'
++		printf '%s\n' 'method=shared'
++	} > "$tmp" || die "cannot write $tmp"
++	chmod 600 "$tmp" || die "cannot chmod $tmp"
++	mv -f "$tmp" "$profile" || die "cannot install $profile"
++	installed=1
++	tmp=
++	if ! out=$("$nmcli" connection reload 2>&1); then
++		rollback
++		die "nmcli connection reload failed: $out"
++	fi
++	if ! out=$("$nmcli" connection up "$id" 2>&1); then
++		rollback
++		die "nmcli connection up $id failed: $out"
++	fi
++	installed=0
++	if [ -n "$backup" ]; then
++		rm -f "$backup"
++		backup=
++	fi
++	printf 'phone-hotspot: on (%s, ssid %s)\n' "$dev" "$ssid"
++	show_status
++	;;
++off)
++	if [ -z "$root" ] || [ "$root" = / ]; then
++		[ "$(id -u)" = 0 ] || die "must be run as root"
++	fi
++	nmcli_ok || die "nmcli not found ($nmcli)"
++	changed=0
++	if is_active; then
++		if ! out=$("$nmcli" connection down "$id" 2>&1); then
++			die "nmcli connection down $id failed: $out"
++		fi
++		changed=1
++	fi
++	if [ -e "$profile" ] || [ -L "$profile" ]; then
++		rm -f "$profile" || die "cannot remove $profile"
++		changed=1
++	fi
++	if [ "$changed" = 1 ]; then
++		if ! out=$("$nmcli" connection reload 2>&1); then
++			die "nmcli connection reload failed: $out"
++		fi
++	fi
++	printf 'phone-hotspot: off\n'
++	;;
++esac
++PHONE_HOTSPOT_BODY
++} | "$@"
+-- 
+2.34.1
+
