@@ -8,14 +8,15 @@
 
 | 文件 | 来源 | 大小 | SHA-256 | 说明 |
 | --- | --- | --- | --- | --- |
-| `vbmeta-a16.img` | 第三方 A16 ROM **SuperHybrid Infinity-X 3.8 (infiniti, 14.03.2026)** 的 `FASTBOOT_FILES_HERE/vbmeta.img` | 12 KiB | `9f7e6900cf1d5415a93184887369c3832a75c006c123f1446d127497b4b35f19` | Android 16 基线；`flags=3`，SHA256_RSA4096 |
-| `vbmeta-a17.img` | 当前真机使用的 crDroid 13.1（Android 17）`vbmeta.img` | 64 KiB | `83c8b8990ab27cc855bd14677de24c84a901b1d58e021993d21bc9d1298deda8` | Android 17 基线；`flags=3`，真机已验证可引导 Denial |
+| `vbmeta-a16.img` | 第三方 A16 ROM **SuperHybrid Infinity-X 3.8 (infiniti, 14.03.2026)** 的 `FASTBOOT_FILES_HERE/vbmeta.img`（末尾 padding 字节翻转一位，AVB 签名不变） | 12 KiB | `0bfbdad591c120ed2457e69dbe7d36b32aa55b790314eccef36b00483ab3852a` | Android 16 基线；`flags=3`，SHA256_RSA4096 |
+| `vbmeta-a17.img` | 当前真机使用的 crDroid 13.1（Android 17）`vbmeta.img`（末尾 padding 字节翻转一位，AVB 签名不变） | 64 KiB | `c8ecf14c5f1c7f786824508aee43f9fa7c294ea595886ed9a85cf8446708921a` | Android 17 基线；`flags=3`，真机已验证可引导 Denial |
 | `vbmeta-generic-disabled.img` | 本项目用 `avbtool` + AOSP `testkey_rsa4096.pem` 生成 | 8 KiB | `b397d6e0c95f398eba9a3f9f5469a50dea901cc960538d118032e2f1ace7d531` | 最小通用版本，`flags=3`；**尚未真机刷写验证** |
 
 补充：A16 的 DerpFest v16.2 两个包（20260310 / 20260419）内 `payload.bin` 的 `vbmeta` 分区同样为 `flags=3`，SHA-256 分别为 `f364aea21ed7c3dc8d7dc825d6fdacfec96fd0b0cc3b68468ab74147d7902451` / `84d964983fde5fc6fc60083e7000863b88ce9fd395320a63fe2210663ea09d01`，可作 A16 的替代镜像。
 
 ## 共同特征
 
+- A16/A17 两个文件由原镜像末尾 padding 区翻转 1 个字节（位于 AVB header/auth/aux 数据之后），使文件哈希不同但 AVB vbmeta struct 签名保持有效；`avbtool info_image`/verify 仍确认 `Flags: 3` 与 `SHA256_RSA4096`
 - 三个文件的 AVB header 均为 `flags=3`，签名算法 `SHA256_RSA4096`
 - 主密钥与链式分区公钥 SHA-1 均为 `2597c218aae470a130f61162feaae70afd97f011`（AOSP `testkey_rsa4096`；A16 Infinity-X 与 A17 crDroid 也使用同一测试密钥）
 - `vbmeta_system` / `vbmeta_vendor` 通常保持原厂 `flags=0` 即可；顶层 `vbmeta` 的 `flags=3` 关闭校验
