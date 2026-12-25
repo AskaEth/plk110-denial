@@ -68,6 +68,7 @@
 - [`notes/upstream-pr-plan.md`](notes/upstream-pr-plan.md) — 上游 PR 准备度与补丁分组计划。
 - [`notes/patch-hygiene.md`](notes/patch-hygiene.md) — checkpatch 与补丁可应用性清理记录。
 - `patches/` — 面向 `linux-perpetua` 与 `phonewave` 的 PLK110 补丁（含音频 `0018`、相机 profile `0019`、面板通用 `0020`、`phone-charge` `0021`、刷新率规则 `0022`、显示校色 `0024`、USB gadget 预设 `0025`；`0017b` 已被蓝牙 UART 证据否决，不得应用）。
+- [`vbmeta/`](vbmeta/README.md) — 配套的关闭校验 vbmeta 镜像（A16/A17 来源与 avbtool 自造通用版）及校验/使用说明。
 
 ## 参考资料
 

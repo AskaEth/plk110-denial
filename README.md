@@ -122,6 +122,7 @@ gaps.
 - [`notes/upstream-pr-plan.md`](notes/upstream-pr-plan.md) — upstream PR readiness and patch grouping plan.
 - [`notes/patch-hygiene.md`](notes/patch-hygiene.md) — checkpatch/applicability cleanup record.
 - `patches/` — PLK110 patches for `linux-perpetua` and `phonewave` (including audio `0018`, camera profiles `0019`, panel universal `0020`, `phone-charge` `0021`, refresh-rate rules `0022`, display colour `0024` and USB gadget presets `0025`; `0017b` is rejected by Bluetooth UART evidence and must not be applied).
+- [`vbmeta/`](vbmeta/README.md) — verification-disabled vbmeta images (A16/A17 sources and a self-made generic image) with checksums and usage notes.
 
 ## References
 
