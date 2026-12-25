@@ -59,7 +59,8 @@ ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的
 - 设备专属 boot 镜像二选一：
   - `boot-daily.img`（日用）
   - `boot-debug.img`（调试/排障）
-- Denial 官方通用安装介质（例如 `denial-mobile-2026.12.20.zip` 解压后）：
+- Denial 官方通用安装介质（从官方手册下载页获取最新 `denial-mobile-*.zip`，当前示例 `denial-mobile-2026.12.20.zip`，解压后）：
+  - 下载页面：[Install on a phone — Downloads](https://manual.denialwm.org/docs/install-on-a-phone/#downloads)（请从官方页面下载，避免第三方转载）
   - `init_boot.img`
   - `userdata.img`
   - `flash.sh`
