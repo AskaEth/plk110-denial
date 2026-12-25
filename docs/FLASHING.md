@@ -12,7 +12,7 @@
 
 | 项目 | 通用要求 |
 | --- | --- |
-| 活动槽位 | OnePlus 15 使用 A/B 双槽，可能是 `a` 或 `b`。始终用 `fastboot getvar current-slot` 确认，只写**当前活动槽**；`fastboot flash boot` 不带后缀即写当前槽，也可显式写当前槽对应的 `boot_<slot>` / `init_boot_<slot>`。不要写另一槽或切换活动槽 |
+| 活动槽位 | OnePlus 15 使用 A/B 双槽，可能是 `a` 或 `b`。先用 `fastboot getvar current-slot` 确认；建议写入**当前活动槽**（`fastboot flash boot` 不带后缀即写当前槽，也可显式写当前槽对应的 `boot_<slot>` / `init_boot_<slot>`）。刷到其他槽位或切换槽位未经验证，不建议这样做 |
 | Boot 模板 | `boot-*.img` 必须使用与目标设备/目标槽匹配的原厂 `boot` 分区模板（分区大小、header 与 AVB 属性一致）；不要跨型号或跨槽套用模板 |
 | `denial` 分区 | 以实际分区表为准。存在 `denial` 时根文件系统写入 `denial`；不存在时写入 `userdata`，会清空 Android 数据。不要自行创建或重分分区 |
 | Bootloader | 必须保持解锁。本项目镜像使用无签名 AVB hash footer（算法 NONE）；不要重新上锁（可能拒绝启动并清数据） |
@@ -86,7 +86,7 @@ cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 
 ### 2.4 安全边界
 
-- 只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial` 或 `userdata`。另一槽保留原来的 Android 引导链，但由于 `userdata` 可能被覆盖且 TrustZone 密钥可能变化，不能把它当作完整的 Android 数据退路。
+- 建议只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial` 或 `userdata`；刷到其他槽位或切换槽位未验证，存在风险，不建议这样做。另一槽保留原来的 Android 引导链，但由于 `userdata` 可能被覆盖且 TrustZone 密钥可能变化，不能把它当作完整的 Android 数据退路。
 - 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`modemst` 或分区表；`vbmeta` 只允许按 §2.5 使用与本机固件匹配的镜像关闭校验，且必须先备份原厂镜像。
 - 不要手动切换 slot，不要擦除整个 UFS 或重新分区。
 
@@ -139,7 +139,7 @@ fastboot reboot
 
 说明：
 
-- 不带槽位后缀时，fastboot 写入当前活动槽；也可以显式写成当前槽对应的 `boot_a`/`boot_b`、`init_boot_a`/`init_boot_b`（按 `current-slot` 的结果）。**不要写另一槽，也不要切换活动槽**。
+- 不带槽位后缀时，fastboot 写入当前活动槽；也可以显式写成当前槽对应的 `boot_a`/`boot_b`、`init_boot_a`/`init_boot_b`（按 `current-slot` 的结果）。**建议写入当前活动槽；写入另一槽或切换槽位未经过验证，不建议这样做**。
 - OnePlus 15 的 bootloader fastboot 通常可写 `boot`/`init_boot`；如果 fastboot 拒绝写入，按官方说明需要用厂商自己的刷写方式完成这一次写入（此后内核更新可走安装屏 fastboot）。
 - 写入的 `boot-*.img` 大小与目标槽原厂 boot 分区模板一致，AVB hash footer 与模板一致，只是内核配置不同。
 
@@ -257,7 +257,7 @@ Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次
 
 - 可能原因：FDT handoff 失败、极早期 panic、boot 镜像损坏等发生在 `init_boot` 与 ramoops probe 之前；设备内没有可用的日志通道。
 - 处置：
-  1. 用 bootloader fastboot 重新刷入已验证可用的 `boot-daily.img` 或 `boot-debug.img` 到当前活动槽恢复启动；不要写其他分区或切换槽位。
+  1. 用 bootloader fastboot 重新刷入已验证可用的 `boot-daily.img` 或 `boot-debug.img` 到当前活动槽恢复启动；不要写其他分区，切换槽位未验证、不建议。
   2. 再次尝试时优先使用 `boot-debug.img`，上电前接好 Type-C 串口并让主机持续记录串口日志，配合调试配置的更大 log buffer 与 pstore 尽量覆盖早期阶段。
   3. 若需要定位极早期问题，只能调整内核配置/调试选项重新构建后复现；这类失败无法从设备存储中导出日志。
 
@@ -334,7 +334,7 @@ sudo pacman -Syu
 - [ ] 启动进入 Denial，无重启循环/黑屏（如需日志使用 `boot-debug.img` + Type-C 串口）
 - [ ] `uname -a`：Perpetua 7.3.x，aarch64
 - [ ] `dmesg`：无 Oops/BUG/panic、无关键固件加载失败、无 probe 失败；检查 `stock-firmware` 是否告警
-- [ ] 确认 `fastboot getvar current-slot` 与刷机前一致，未误写另一槽
+- [ ] 确认 `fastboot getvar current-slot` 与预期一致；刷到其他槽位未验证，不建议
 - [ ] DRM/面板/背光/触摸正常（AD296 面板验证）
 - [ ] Wi-Fi、蓝牙、音频、基带/通话/数据、传感器、摄像头、充电、USB/DP
 - [ ] 运行诊断脚本并保存结果（不要提交含序列号/MAC/IMEI 的原始日志）：
@@ -405,7 +405,7 @@ sudo pacman -Syu
 这些项目在刷机和首次启动前完成（参见 `docs/archive/OUTLINE.md` 阶段 0/5 与 `HARDWARE_ADAPTATION.md` 阶段 0），首次启动后只复核：
 
 - [ ] 已记录设备型号、当前 active slot、bootloader 解锁状态；boot chain（`boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`）备份存在且 SHA-256 校验通过。
-- [ ] 只操作 active slot 的 `boot` 与 `init_boot`；另一个 slot 保留完整 Android 作为退路。
+- [ ] 建议只操作 active slot 的 `boot` 与 `init_boot`（其他 slot 未验证，不建议写入）；另一个 slot 保留完整 Android 作为退路。
 - [ ] 明确已知：PLK110 没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`，**会清空 Android 数据**；操作前已备份并取得确认。
 - [ ] 已备份原厂 `vbmeta`/`vbmeta_system`/`vbmeta_vendor`，并按 §2.5 刷入匹配的 `flags=3` vbmeta 关闭校验；未刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等底层分区（`modem`/`bluetooth` 只读提取固件）。
 - [ ] 安装介质（`boot.img`、`init_boot.img`、`userdata.img`）与官方 `flash.sh` 的 SHA-256 已校验；本机 `boot.img` 由 PLK110 原厂 `boot` 模板生成并完成 AVB/解包静态验证。
@@ -882,20 +882,20 @@ sudo pacman -Syu
 
 #### 13.1 通用原则
 
-- 只操作 active slot 的 `boot` / `init_boot`；保留另一 slot 的 Android。不得把 `_a`/`_b` 两个槽位同时覆盖。
+- 建议只操作 active slot 的 `boot` / `init_boot`；保留另一 slot 的 Android。刷到非活动槽或同时覆盖 `_a`/`_b` 两个槽位未经验证，不建议这样做。
 - 任何写分区前先写清：分区名、镜像路径、目标 slot、原因、恢复方法；先备份并校验 SHA-256。
 - 绝不为了“修好某个模块”而刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等分区；`vbmeta` 仅按 §2.5 在备份后使用匹配固件的 `flags=3` 镜像；不重新锁定 bootloader。
 - 私有材料（原厂 `boot.img`、固件、分区备份、序列号/令牌）留在私有位置，不提交到本仓库。
 
 #### 13.2 无法启动 / 黑屏 / 启动循环时的恢复路径
 
-1. **进入 rescue / fastboot**：用设备按键组合进入 bootloader/fastboot，或在安装屏阶段使用救援屏；主机执行 `fastboot getvar current-slot` 确认槽位（不要切换或误写另一槽）。
+1. **进入 rescue / fastboot**：用设备按键组合进入 bootloader/fastboot，或在安装屏阶段使用救援屏；主机执行 `fastboot getvar current-slot` 确认槽位（不建议切换槽位或刷到另一槽）。
 2. **官方安装器恢复**（若当前 `init_boot` 仍为官方安装器且可识别）：
    - `fastboot getvar denial-install` 确认安装器存在。
    - `fastboot oem restore boot`、`fastboot oem restore init_boot` 恢复该安装器保存/保留的镜像。
 3. **从已验证备份恢复 active slot**（仅在确认分区名与槽位后）：
-   - 核对备份 SHA-256 与记录一致，再只写 active slot 的 `boot` / `init_boot`（例如 `boot_b` / `init_boot_b`，以 `current-slot` 实际结果为准）。
-   - 不触碰另一 slot，不写 `vendor_boot` / `dtbo` / 分区表等未改动分区。
+   - 核对备份 SHA-256 与记录一致，建议写入当前 active slot 的 `boot` / `init_boot`（例如 `boot_b` / `init_boot_b`，以 `current-slot` 实际结果为准；刷到其他槽位未验证）。
+   - 不建议写另一 slot；不写 `vendor_boot` / `dtbo` / 分区表等未改动分区。
 4. **回到 Android 退路**：若另一槽仍是完整 Android 且 bootloader 允许，可通过标准 fastboot/bootloader 方式切到另一槽启动（仅在确认另一槽完整且已备份的前提下）。
 5. **更新/回滚机制**：`phonewave-boot` 的 trial/自动回滚与保留镜像可用于内核更新失败场景；每次更新前保留当前可启动镜像与恢复说明。
 

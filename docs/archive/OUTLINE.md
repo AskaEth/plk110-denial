@@ -38,7 +38,7 @@
 - `init_boot.img`：所有手机共用的早期用户态/安装器
 - `userdata.img`：统一 Arch Linux ARM + Denial + Phonewave 服务（2.4 GB 级别，当前示例为 `denial-mobile-2026.12.20.zip`）
 - 安装器行为：
-  - 只写当前 active slot 的 `boot`、`init_boot`，以及 `denial` 或 `userdata`
+  - 建议只写当前 active slot 的 `boot`、`init_boot`（其他槽位未验证），以及 `denial` 或 `userdata`
   - 不写分区表、不写 `_a`/`_b` 中另一个槽位、不做 slot 切换
   - 安装屏自带 fastboot，可用 `fastboot getvar denial-install` 识别；支持 `fastboot oem restore boot` / `restore init_boot`
   - 内核更新或 init_boot 更新有 trial/自动回滚机制
@@ -47,7 +47,7 @@
 ### 1.3 安全原则（必须遵守）
 
 - 保留原厂 ABL / bootloader / 分区表，**绝不刷写** `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth` 等底层分区
-- 只操作当前 slot 的 `boot` / `init_boot`；另一槽保留原 Android 引导链（`userdata` 可能被清空，且 TrustZone 变化可能影响其加密数据）
+- 建议只操作当前 slot 的 `boot` / `init_boot`（其他槽位未验证）；另一槽保留原 Android 引导链（`userdata` 可能被清空，且 TrustZone 变化可能影响其加密数据）
 - 每次写分区前：记录分区名、镜像路径、slot、原因、恢复方法
 - 操作前先做好 `boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b` 的完整备份并校验 SHA-256
 - 首次测试尽量先用 RAM 启动（`fastboot boot`）验证内核，再考虑写入分区
@@ -147,7 +147,7 @@
 
 ### 阶段 5：备份后刷入与首次启动
 
-- [ ] 用 `fastboot getvar current-slot` 确认当前 active slot，只操作 active slot，另一个 slot 保留原 Android 引导链
+- [ ] 用 `fastboot getvar current-slot` 确认当前 active slot，建议只操作 active slot（其他槽位未验证），另一个 slot 保留原 Android 引导链
 - [ ] 先用 `fastboot boot` 尝试 RAM 启动内核（若 bootloader 支持）验证基础启动
 - [ ] 正式刷入（把 `<slot>` 替换为确认后的 active slot，例如 `boot_<slot>` / `init_boot_<slot>`，或直接不带后缀让 fastboot 写入 active slot）：
   ```sh
