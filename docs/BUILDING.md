@@ -16,6 +16,13 @@ Every normal build produces **two variants**:
   output `boot-debug.img` with extra kernel logging and a Type-C USB ACM
   serial console for bring-up/debugging.
 
+On top of the variants, **hardware profiles** are an optional second build
+dimension for the different OnePlus 15 hardware combinations (regional
+variants, panel sources such as AD296 / AA601, per-unit private inputs). With
+no profile selected the single-device flow and output layout above are
+unchanged. See [section 4.1](#41-hardware-profiles) and
+[`../profiles/infiniti-universal.conf`](../profiles/infiniti-universal.conf).
+
 For hardware status and overall plan see [`../OUTLINE.md`](../OUTLINE.md) and
 [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md).
 
@@ -202,11 +209,94 @@ hardcoded to a particular machine.
 | `BUILD_KERNEL` | `0` | `1` to configure and build the kernel first |
 | `ARCH` | `arm64` | Kernel architecture |
 | `LLVM` | `1` | Kernel `LLVM=` setting |
+| `PROFILE_DIR` | `$SCRIPT_DIR/../profiles` | Directory holding `<profile>.conf` hardware profiles |
+| `HW_PROFILES` | unset | Comma/space-separated hardware profile names (empty = legacy single-device flow) |
+| `HW_DESC` | unset | Human-readable hardware description; set by profiles, written to `manifest.json` |
 
 `OUTPUT_DIR` may also be passed as `--output DIR` or as the single positional
 argument; `--build-kernel` is equivalent to `BUILD_KERNEL=1`.
 `STOCK_BOOT_SHA256` can be set to pin the template, for example from your own
 backup checksums.
+
+`--hw-profile LIST` is equivalent to `HW_PROFILES=LIST`; when both are given
+the command-line option wins.
+
+### 4.1 Hardware profiles
+
+OnePlus 15 units come in several hardware combinations (regional variants and
+panel sources such as AD296 / AA601, plus per-unit private inputs). Hardware
+profiles let one invocation build several targets without duplicating the
+script: each profile is a small `PROFILE_DIR/<name>.conf` file sourced by bash
+and may override the following variables:
+
+```text
+DEVICE, BUILD_DIR, DEBUG_BUILD_DIR, DEBUG_CONFIG, VAULT_DIR, STOCK_BOOT,
+STOCK_BOOT_SHA256, FIRMWARE_TAIL_DIR, STOCK_FIRMWARE_SHA256, TAIL_DIR,
+PHONEWAVE_DIR, HW_DESC
+```
+
+Profile names use letters, digits, `.`, `_` and `-` (starting with a letter or
+digit); missing or invalid profiles fail before any build starts. All other
+script state (`OUTPUT_DIR`, `KERNEL_SRC`, `WORKDIR`, `ARCH`, `LLVM`, `JOBS`,
+`PATH`, `BOOT_TAIL`, `ANDROID_GKI`) cannot be changed by a profile.
+
+Precedence is **explicit caller environment > profile > script defaults**.
+
+- A variable exported by the caller wins even if the profile assigns it.
+- Path defaults are re-derived from the resolved values after a profile is
+  loaded. For example, a profile that sets only `VAULT_DIR` gets `STOCK_BOOT`,
+  `FIRMWARE_TAIL_DIR` and `STOCK_FIRMWARE_SHA256` from that vault; a profile
+  that sets `DEVICE` gets `BUILD_DIR`, `DEBUG_BUILD_DIR`, `VAULT_DIR` and
+  `TAIL_DIR` defaults for that device.
+- Every input (profile file, required dirs/files, optional
+  `STOCK_BOOT_SHA256`, firmware `SHA256SUMS`, tools) is validated per profile
+  before the first build; static image verification still runs per
+  profile/variant.
+
+Usage:
+
+```sh
+# one named profile: keeps the single-device output layout
+./Project/PLK110-denial/scripts/build-boot-local.sh --hw-profile infiniti-universal
+
+# several profiles: build every profile x variant
+HW_PROFILES="infiniti-universal alt-hw" \
+  ./Project/PLK110-denial/scripts/build-boot-local.sh --variant daily debug
+```
+
+**`infiniti-universal`** is the default OnePlus 15 profile: `DEVICE=infiniti`,
+with no private paths, intended for all regional variants and panel sources
+that share the PLK110 stock partition layout and firmware baseline. It leaves
+`VAULT_DIR` and the other private inputs at their defaults
+(`$WORKDIR/vault/infiniti`, phonewave `devices/infiniti`, ...). Add further
+profiles only where a hardware combination really needs different private
+inputs (for example a different vault or stock template).
+
+> **Scope limit**: this profile layer is build-time only. The kernel currently
+> supports the PLK110 `oplusboot.prjname=24831` and the AD296 panel (with the
+> AA601 compat path) selected statically via patches `0001`/`0002`. Truly
+> universal OnePlus 15 support across all regional units and panel sources
+> still requires kernel runtime panel detection and runtime `prjname` coverage;
+> that is a separate follow-up. Until then, prefer building the universal
+> profile and verifying display/boot on each hardware combination.
+
+**Kernel build deduplication**: with `--build-kernel`, profiles that resolve to
+the same device, build directory and debug config (for the debug variant) share
+one kernel build per invocation; packaging (modules install, tail, boot image,
+manifest, verification) still runs separately for every profile/variant using
+that profile's tail and firmware.
+
+**Output layouts**:
+
+| Profiles selected | Per-variant dir | Top-level boot copy | Manifest fields |
+| --- | --- | --- | --- |
+| none (legacy) | `$OUTPUT_DIR/<variant>/` | `$OUTPUT_DIR/boot-<variant>.img` | `release`, `device`, `variant` |
+| one profile `<p>` | `$OUTPUT_DIR/<variant>/` (same as legacy) | `$OUTPUT_DIR/boot-<variant>.img` | plus `hardware_profile`, `hw_description` |
+| several profiles | `$OUTPUT_DIR/<p>/<variant>/` | `$OUTPUT_DIR/boot-<variant>-<p>.img` | plus `hardware_profile`, `hw_description` |
+
+Top-level `SHA256SUMS` covers every top-level boot image written by the run.
+If `OUTPUT_DIR` is not set by the caller, a run with profiles defaults it to
+`$WORKDIR/releases/local-<DEVICE of first profile>`.
 
 ## 5. Build steps
 
@@ -252,14 +342,16 @@ backup checksums.
 
    By default it packages both `daily` and `debug`. For a quick single-variant
    run use `--variant daily` or `--variant debug`; `VARIANTS=...` has the same
-   effect.
+   effect. Add `--hw-profile infiniti-universal` (or several names, see section
+   4.1) to build through hardware profiles.
 
 The helper performs these steps:
 
 - validates every input path and required tool;
 - checks the optional template hash and verifies `firmware/tail/SHA256SUMS`;
 - copies `Image`, `.config`, `System.map` and `Module.symvers` into
-  `artifacts/` and writes `manifest.json` with the kernel release;
+  `artifacts/` and writes `manifest.json` with the kernel release (plus
+  `hardware_profile` and `hw_description` when profiles are selected);
 - installs modules with `INSTALL_MOD_STRIP=1` (unstripped modules make the
   tail exceed the boot partition);
 - stages `phonewave/devices/infiniti/boot/tail`, the private firmware tail and
@@ -295,6 +387,25 @@ daily/
   SHA256SUMS
 debug/                        # same layout, variant=debug, boot-debug.img
 ```
+
+With several hardware profiles the same tree contains one subdirectory per
+profile, and top-level copies are named `boot-<variant>-<profile>.img`:
+
+```text
+boot-daily-infiniti-universal.img
+boot-daily-alt-hw.img
+SHA256SUMS                    # checksums of all top-level boot-<variant>-<profile>.img files
+infiniti-universal/
+  daily/                      # same per-variant layout as above, manifest hardware_profile=infiniti-universal
+  debug/
+alt-hw/
+  daily/
+  debug/
+```
+
+With a single named profile the single-device layout above is used unchanged;
+only `manifest.json` gains the `hardware_profile` / `hw_description` fields.
+`HW_PROFILES` unset keeps the original manifest fields and checksums layout.
 
 Static verification performed by the helper:
 
