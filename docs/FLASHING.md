@@ -90,6 +90,16 @@ cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 - 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth`、`persist`、`modemst` 或分区表。
 - 不要手动切换 slot，不要擦除整个 UFS 或重新分区。
 
+### 2.5 关于 vbmeta 校验
+
+官方 Denial 流程只要求解锁 bootloader，**默认不需要刷 vbmeta**。但如果目标设备在刷入 `boot`/`init_boot` 后因 verified boot / vbmeta 校验拒绝启动，则需要处理 vbmeta：
+
+1. 先备份当前活动槽的 `vbmeta`、`vbmeta_system`、`vbmeta_vendor`（以及另一槽对应镜像），保存好原厂镜像。
+2. 使用**与机型、固件版本、槽位完全匹配**的 vbmeta 镜像关闭校验（常见命令为 `fastboot --disable-verity --disable-verification flash vbmeta <vbmeta.img>`，具体以设备/固件要求为准）。
+3. 不要刷其他机型或他人提供的 vbmeta 镜像；本项目仓库不提供 vbmeta 镜像。关闭校验会降低设备安全校验状态，刷机前应确认后果与回退路径。
+
+> 说明：本项目在 OnePlus 15 上的真机测试设备其 vbmeta 已带 disable-verity / disable-verification 标志，因此尚不能据此断言所有原厂 vbmeta 设备都无需关闭校验；首次在全新原厂固件上安装时请留意启动器是否报校验错误。
+
 ## 3. 首次安装流程（官方 `init_boot` 安装器）
 
 ### 3.1 写入 `boot` 和 `init_boot`（bootloader fastboot）
