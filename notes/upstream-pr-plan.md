@@ -21,6 +21,7 @@
 - **关键依赖**：`0013`–`0015` 与 `0020` 依赖本地 AD296 基础补丁 `0002`/`0004`/`0005`/`0006`（它们同样尚未进入上游）；`0020` 还依赖 PR #302 和整套 AD296 系列；`0018` 的 DTS 上下文依赖 `0012`（即 PR #303）。`0017a`、`0021` 相互独立。
 - `0020` 需要拆分为 fdt-handoff 通用 `*-string`、panel binding、driver 与 DTS 等部分，并把 binding 单独成补丁以消除 checkpatch warning。
 - `0017b`（蓝牙 UART 迁移）维持**不提交/不应用**结论（`notes/wireless.md` 已由 stock Android 只读核实 HCI 走 `uart18`/SE18）。
+- **后续补充（2026-12-25）**：内核 `0022`（AD296 刷新率切换规则）已合入本地 `plk110` HEAD `55c180ba5`，基于本表的 AD296 前置系列；`0024`（`phone-display-color`）与 `0025`（USB gadget 预设）为 phonewave 待应用补丁，本表未逐项评估。补丁状态以 [`../patches/README.md`](../patches/README.md) 为准。
 
 ## 2. 上游近期相关变更与开放 PR
 

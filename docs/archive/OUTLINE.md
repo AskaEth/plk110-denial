@@ -1,5 +1,7 @@
 # OnePlus 15 (PLK110) Denial Mobile 主线适配大纲
 
+> **归档说明（2026-12-25）**：本文件是 2026-12-24 的调研/实施大纲，保留作历史记录；其中面板状态、补丁列表、vbmeta 与刷机步骤已被后续工作取代。当前状态以 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md)、[`README.md`](../../README.md) 与 [`docs/FLASHING.md`](../FLASHING.md) 为准。
+
 目标：在 OnePlus 15 / PLK110（Qualcomm SM8850，代号 `kaanapali` / `infiniti`）上运行 **Denial Mobile**，走官方 **init_boot 安装器** 路线：使用 Linux Perpetua 主线内核 + 设备专属 `boot.img` + 通用 `init_boot.img` / `userdata.img`。
 
 最后调研日期：2026-12-24
@@ -46,10 +48,10 @@
 
 ### 1.3 安全原则（必须遵守）
 
-- 保留原厂 ABL / bootloader / 分区表，**绝不刷写** `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`vbmeta`、`modem`、`bluetooth` 等底层分区
-- 建议只操作当前 slot 的 `boot` / `init_boot`（其他槽位未验证）；另一槽保留原 Android 引导链（`userdata` 可能被清空，且 TrustZone 变化可能影响其加密数据）
+- 保留原厂 ABL / bootloader / 分区表，**绝不刷写** `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth` 等底层分区；`vbmeta` 需先备份原厂镜像，再按当前刷机教程用与固件匹配的 `flags=3` 镜像关闭校验（见 [`docs/FLASHING.md`](../FLASHING.md) §2.5）
+- 建议只操作当前 slot 的 `boot` / `init_boot`（其他槽位未验证，存在风险、不建议写入）；另一槽保留原 Android 引导链（`userdata` 可能被清空，且 TrustZone 变化可能影响其加密数据）
 - 每次写分区前：记录分区名、镜像路径、slot、原因、恢复方法
-- 操作前先做好 `boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b` 的完整备份并校验 SHA-256
+- 操作前先做好 `boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`、`vbmeta`/`vbmeta_system`/`vbmeta_vendor` 的完整备份并校验 SHA-256
 - 首次测试尽量先用 RAM 启动（`fastboot boot`）验证内核，再考虑写入分区
 - `modem` / `super` / `persist` 中的固件只做只读提取或挂载，不写入
 - 固件、stock `boot.img`、设备备份属于私有材料，不提交到公开 git 仓库

@@ -10,16 +10,16 @@
 
 | 能力 | 当前状态 | 说明 |
 | --- | --- | --- |
-| Wi-Fi（WCN7860 / ath12k） | 🟡 配置基本齐全，缺 1 项 DTS 电源配置 | PCIe0、PMU 供电、固件/board/regdb、模块与 udev 别名齐备；`wcn7860-pmu` 缺 stock 的 `qcom,pdc_init_table`（S2J1），已在 `patches/0017a-wcn7860-pmu-pdc.patch` 补上（可先应用）；`board-2.bin` 缺失但会回退 `board.bin` |
-| 蓝牙（WCN7860 / hci_qca） | 🟡 已核实 mainline `&uart18` 正确；`0017b` 不应应用 | 2026-12-25 在运行中的 stock Android 只读核实：Bluetooth HAL（`android.hardware.bluetooth@aidl-service-qti`）打开 fd → `/dev/ttyHS0` → `1994000.qcom,qup_uart`（SE18 / `uart18`）；`/dev/ttyHS3`（`1a84000`）为 root-only 且未被蓝牙进程持有。因此 stock Android 实际 HCI 端口是 SE18，与上游 `c147fba272` 及 FEATURES.md 的真机工作记录一致；`patches/0017b` 的 UART 迁移不应应用（PDC 修复 `0017a` 可独立应用） |
+| Wi-Fi（WCN7860 / ath12k） | 🟡 配置基本齐全（PDC 已合入，待真机） | PCIe0、PMU 供电、固件/board/regdb、模块与 udev 别名齐备；`wcn7860-pmu` 的 stock `qcom,pdc_init_table`（S2J1）已由 `patches/0017a-wcn7860-pmu-pdc.patch` 补上并合入本地内核分支（HEAD `55c180ba5`）；`board-2.bin` 缺失但会回退 `board.bin` |
+| 蓝牙（WCN7860 / hci_qca） | 🟡 已核实 mainline `&uart18` 正确；`0017b` 不应应用 | 2026-12-25 在运行中的 stock Android 只读核实：Bluetooth HAL（`android.hardware.bluetooth@aidl-service-qti`）打开 fd → `/dev/ttyHS0` → `1994000.qcom,qup_uart`（SE18 / `uart18`）；`/dev/ttyHS3`（`1a84000`）为 root-only 且未被蓝牙进程持有。因此 stock Android 实际 HCI 端口是 SE18，与上游 `c147fba272` 及 FEATURES.md 的真机工作记录一致；`patches/0017b` 的 UART 迁移不应应用（PDC 修复 `0017a` 已独立合入） |
 | NFC（NXP SN220T） | 🟡 内核/用户态就绪，未在当前 mainline 镜像真机复核 | stock 为 SN220T（`qcom,sn-nci`，i2c21 `0x28`）；mainline 用 `nxp,nxp-nci-i2c`，GPIO 34/35/75 与 i2c21 400 kHz 对齐；`NFC_NXP_NCI_I2C=m`、neard 包与 udev 规则都在镜像里 |
 | 固件打包 | 🟡 可用但有来源/校准风险 | tail 的 Wi-Fi/BT 文件来自 slot B；`board.bin` 为通用 `bdwlan.elf`，非按 board id 的 `bdwlan.eXX`；BT NVM 用通用 `brhbtnv20.bin`，非 `brhbtnv20.b<id>` |
 
 本轮改动（原合并补丁 `patches/0017-wireless.patch` 已拆分为两个独立补丁并删除）：
 
-- `patches/0017a-wcn7860-pmu-pdc.patch`（可先应用，仅 PDC 修复；格式对齐 `e82798fd6`，Signed-off-by: AskaEth <i@yeij.top>）：
+- `patches/0017a-wcn7860-pmu-pdc.patch`（仅 PDC 修复，已合入本地内核分支；格式对齐 `e82798fd6`，Signed-off-by: AskaEth <i@yeij.top>）：
   1. `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`：`wcn7860-pmu` 增加 `qcom,qmp = <&aoss_qmp>` 与 4 条 `qcom,aoss-pdc-config`（S2J1）。
-- `patches/rejected/0017b-wireless-bt-uart.patch`（待真机验证，仅蓝牙 UART 迁移；格式对齐 `e82798fd6`，Signed-off-by: AskaEth <i@yeij.top>）：
+- `patches/rejected/0017b-wireless-bt-uart.patch`（**已否决，不应用**：2026-12-25 Android 运行时核实蓝牙走 SE18/`uart18`，见 §7；仅蓝牙 UART 迁移；格式对齐 `e82798fd6`，Signed-off-by: AskaEth <i@yeij.top>）：
   1. `arch/arm64/boot/dts/qcom/kaanapali.dtsi`：新增 `uart20: serial@1a84000`（SE20，`qcom,geni-uart`）与 `qup_uart20_default` pinctrl（GPIO 30/31，`qup4_se1`）；
   2. `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`：`serial1` 别名与蓝牙节点从 `uart18` 改到 `uart20`。
 - 未改 `devices/infiniti/kernel.config`：所需配置项均已在最终 `.config` 中（见 §2.4）。
@@ -71,11 +71,11 @@
 
 ### 2.2 蓝牙（WCN7860 / hci_qca，UART）
 
-- **DTS 与 stock 的差异（`0017b-wireless-bt-uart.patch` 包含 UART 迁移，但与上游真机记录冲突，应用前须核实）**：
+- **DTS 与 stock 的差异（`0017b-wireless-bt-uart.patch` 包含 UART 迁移；已由 §7 的 Android 运行时核实否决，不应用）**：
   - 当前树 `kaanapali-oneplus-infiniti.dts:42` 为 `serial1 = &uart18;`，1842-1861 行为 `&uart18 { status="okay"; bluetooth { compatible="qcom,wcn7860-bt"; ... } }`；`uart18` 在 `kaanapali.dtsi:2150` 为 `serial@1994000`（QUPv3 SE18，GPIO 26/27，`qup3_se5`）。
   - stock 证据（`device-backup/backup/dtbo_b.img`，8 个条目中的蓝牙 UART 定义一致）：`fragment@78` 启用 `qcom,qup_uart@1a84000`（`qcom,msm-geni-serial-hs`，pins GPIO30 `qup4_se1_l2`/GPIO31 `qup4_se1_l3`，`qcom,wakeup-byte = 0xfd`，status ok），`fragment@80` 加 `hsuart3 = /soc/.../qcom,qup_uart@1a84000`；`fragment@75` 定义 `qupv3_se20_2uart` 的 TX/RX pinctrl；`wcn786x` 节点（fragment@82）没有 UART 引用，说明 stock 通过 hsuart3 使用 SE20。基础 DT（`inspect/vendor_boot_b/dtb.dts`）：`hsuart0` = `qup_uart@1994000`（line 25，`status = "disabled"`，line 19685），overlay 未启用 SE18；overlay 只启用 SE20。
   - 因此 mainline 把 Bluetooth 挂在 SE18 与 stock 相反。补丁 `0017b` 在 `kaanapali.dtsi` 增加 `uart20: serial@1a84000`（中断 GIC_SPI 857，时钟 `GCC_QUPV3_WRAP4_S1_CLK`，interconnect 同 i2c20，`qup_uart20_default` pinctrl GPIO30/31 `qup4_se1`，`bias-pull-up`），infiniti 改为 `&uart20` 并同步 `serial1 = &uart20`。
-  - 注：上游 commit `c147fba272`（PR #100，2026-12-12，早于 2026-12-13 的 `devices-1` 运行）正是把 Bluetooth 放在 `&uart18`；其提交信息说明在 OnePlus 15 真机测试时控制器可启动并扫描到周边设备，`FEATURES.md:655` 也记录 2026-12-13 `devices-1`（probe）蓝牙工作。因此，`0017b` 按 stock `dtbo_b` 切换 UART 与已有真机工作记录直接冲突，不能仅凭 stock DT 断言当前 DT 的 UART 是错的。`0017b` 内容结构本身正确（见 §4.2），但是否应用须先在真机用 `dmesg`、`/sys/class/tty`、`/proc/device-tree` 核实实际 HCI 端口：若 `uart18`（SE18）下 `hci0` 正常且 `serial@1a84000` 未启用/无控制器响应，则不应应用 `0017b`；确认 SE20 才是实际端口后再应用。PDC 修复已拆分为 `0017a`，与本冲突无关，可先行独立应用。
+  - 注：上游 commit `c147fba272`（PR #100，2026-12-12，早于 2026-12-13 的 `devices-1` 运行）正是把 Bluetooth 放在 `&uart18`；其提交信息说明在 OnePlus 15 真机测试时控制器可启动并扫描到周边设备，`FEATURES.md:655` 也记录 2026-12-13 `devices-1`（probe）蓝牙工作。因此，`0017b` 按 stock `dtbo_b` 切换 UART 与已有真机工作记录直接冲突，不能仅凭 stock DT 断言当前 DT 的 UART 是错的。`0017b` 内容结构本身正确（见 §4.2），但 §7 的 Android 运行时证据已确认实际 HCI 端口为 SE18/`uart18`，所以该补丁已否决、不应用。PDC 修复已拆分为 `0017a`（与 UART 无关，已合入本地内核分支）。
 - 驱动与固件命名：
   - `hci_qca.c:3269` 匹配 `qcom,wcn7860-bt`；`qca_soc_data_wcn7860` 2597-2609；serdev probe 读取 `firmware-name` 字符串数组到 `firmware_name[2]`（2861-2862），`qca_get_firmware_name` 取 `[0]`（322-329）、`qca_get_rampatch_name` 取 `[1]`（333-338）。
   - `btqca.c:906-912`：NVM 名为 `qca/<firmware-name[0]>`，带扩展名时直接使用；rampatch 为 `qca/<firmware-name[1]>`（`btqca.c:814-817`），且因给了 rampatch_name，`config.type` 保持 `TLV_TYPE_PATCH`（若不给会走 WCN7860 默认 `qca/gngbtfw%02x.mbn` ELF，`btqca.c:860-866`；NVM 默认 `gngbtnv`，963 行）。
@@ -108,7 +108,7 @@
 - Wi-Fi：`ATH12K=m`、`ATH_REG_DYNAMIC_USER_REG_HINTS=y`、`MAC80211=m`、`CFG80211=m`、`POWER_SEQUENCING_QCOM_WCN=y`、`PCI_PWRCTRL_PWRSEQ=y`、`QCOM_AOSS_QMP=y`、`MHI_BUS=m`、`MHI_BUS_PCI_GENERIC=m`、`QRTR=y`、`QRTR_MHI=m`（均已设置）。
 - 蓝牙：`BT=m`、`BT_HCIUART=m`、`BT_HCIUART_SERDEV=y`、`BT_HCIUART_QCA=y`、`BT_QCA=m`（均已设置）。
 - NFC：`NFC=m`、`NFC_NCI=m`、`NFC_NXP_NCI=m`、`NFC_NXP_NCI_I2C=m`、`I2C_QCOM_GENI=y`（均已设置）。
-- 结论：无需 config 改动；`0017a`/`0017b` 均仅包含 DTS，且各自可独立 `git apply --check` 到 `e82798fd6`。
+- 结论：无需 config 改动；`0017a`/`0017b` 均仅包含 DTS，且各自可独立 `git apply --check` 到 `e82798fd6`（后续 `0017a` 已合入本地内核分支，`0017b` 已否决）。
 
 ## 3. Boot tail / phonewave 现状与建议
 
@@ -123,15 +123,15 @@
 
 ## 4. 已提交补丁内容（`patches/0017a-*`、`patches/rejected/0017b-*`）
 
-两个补丁均为 format-patch 风格、针对 `e82798fd6`、Signed-off-by: AskaEth <i@yeij.top>，各自可独立 `git apply --check`；原合并补丁 `patches/0017-wireless.patch` 已删除。`0017a` 可先应用；`0017b` 为待真机验证改动（见 §6.1）。
+两个补丁均为 format-patch 风格、针对 `e82798fd6`、Signed-off-by: AskaEth <i@yeij.top>，各自可独立 `git apply --check`；原合并补丁 `patches/0017-wireless.patch` 已删除。`0017a` 已合入本地内核分支；`0017b` 已否决、不应用（见 §7）。
 
-### 4.1 `patches/0017a-wcn7860-pmu-pdc.patch`（可应用，仅 PDC）
+### 4.1 `patches/0017a-wcn7860-pmu-pdc.patch`（已合入本地内核，仅 PDC）
 
 - `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`
   - `wcn7860-pmu`：新增 `qcom,qmp = <&aoss_qmp>;` 与 4 条 `qcom,aoss-pdc-config`（S2J1.m enable/1、S2J1.v enable/1、upval/876、dwnval/876），与 stock `wcn786x.qcom,pdc_init_table` 一致（先例 `kaanapali-nubia-nx809j`、`sm8750-oneplus-erhai`）。
 - 不包含 Bluetooth UART 改动。
 
-### 4.2 `patches/rejected/0017b-wireless-bt-uart.patch`（待真机验证，不含 PDC）
+### 4.2 `patches/rejected/0017b-wireless-bt-uart.patch`（已否决，不含 PDC）
 
 - `arch/arm64/boot/dts/qcom/kaanapali.dtsi`
   - 新增 `uart20: serial@1a84000`（`qcom,geni-uart`，IRQ GIC_SPI 857，`GCC_QUPV3_WRAP4_S1_CLK`，interconnect `qup-core`/`qup-config`/`qup-memory`，`qup_uart20_default`，默认 disabled）；
@@ -139,7 +139,7 @@
 - `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`
   - `aliases { serial1 = &uart20; }`（原 `&uart18`）；
   - `&uart18` 蓝牙节点迁移为 `&uart20`（注释改为 stock high-speed UART / SE20），其他属性（`compatible`、`firmware-name`、PMU LDO supply、`max-speed`）不变。
-- 说明：与上游 commit `c147fba272`（PR #100）及 `FEATURES.md:655` 的真机工作记录冲突；应用前必须按 §5/§6.1 用真机 `dmesg`、`/sys/class/tty`、`/proc/device-tree` 核实实际 HCI 端口。
+- 说明：与上游 commit `c147fba272`（PR #100）及 `FEATURES.md:655` 的真机工作记录冲突；§7 的 Android 运行时证据已确认实际 HCI 端口为 SE18/`uart18`，该补丁已否决、不应用。
 
 ## 5. 真机验证命令
 
@@ -185,7 +185,7 @@ nfctool -l   # 或 nfctool -p 开始轮询后贴卡
 
 ## 6. 风险与未决问题
 
-1. **蓝牙 UART 与上游真机记录冲突（应用前必须核实）**：当前树 `&uart18`（SE18，`0x1994000`，GPIO26/27）来自上游 commit `c147fba272`（PR #100，2026-12-12，早于 2026-12-13 的 `devices-1` 运行）；该提交信息说明在 OnePlus 15 真机测试时控制器可启动并扫描到周边设备，`FEATURES.md:655` 也记录 2026-12-13 `devices-1`（probe）蓝牙工作。`0017b` 依据 stock `dtbo_b`（8 个条目均为 SE20 `0x1a84000`，hsuart3，GPIO30/31 `qup4_se1`，SE18 保持 disabled）把 UART 迁到 `uart20`，与该真机工作记录冲突，不能仅凭 stock DT 判定必须切换。`0017b` 结构经 dtc/checkpatch 校验正确，但在真机用 `dmesg`、`/sys/class/tty`、`/proc/device-tree` 确认实际 HCI 端口（`uart18` 是否有 `hci0`、`serial@1a84000` 是否启用/有响应）之前，不应应用 `0017b`；确认后再决定是否保留 UART 迁移。`0017a`（PDC）已拆为独立补丁，可先行应用，与本冲突无关。
+1. **蓝牙 UART：`0017b` 已否决、不应用**：当前树 `&uart18`（SE18，`0x1994000`，GPIO26/27）来自上游 commit `c147fba272`（PR #100，2026-12-12，早于 2026-12-13 的 `devices-1` 运行）；该提交信息说明在 OnePlus 15 真机测试时控制器可启动并扫描到周边设备，`FEATURES.md:655` 也记录 2026-12-13 `devices-1`（probe）蓝牙工作。`0017b` 依据 stock `dtbo_b`（8 个条目均为 SE20 `0x1a84000`，hsuart3，GPIO30/31 `qup4_se1`，SE18 保持 disabled）把 UART 迁到 `uart20`，与该真机工作记录冲突。§7 的 Android 运行时只读核实确认 Bluetooth HAL 实际打开 `/dev/ttyHS0` → `1994000`（SE18/`uart18`），因此 `0017b` **不应应用**，仅保留在 `patches/rejected/` 作为记录。`0017a`（PDC）已拆为独立补丁并合入本地内核分支，与本冲突无关。
 2. **AOSS PDC 仅补了 S2J1 初始化**：stock 还有 `qcom,pdc_mode_vote_table`（L3K1 模式投票）与 cnss 的 `vreg_pdc_map`；mainline `pwrseq-qcom-wcn.c` 只支持 `qcom,aoss-pdc-config`（一次性 QMP 消息），没有运行时 L3K1 投票。对 Wi-Fi/BT 基本工作和睡眠待机的影响需真机测。
 3. **board-2.bin 缺失 / board.bin 为通用 BDF**：`board.bin` = stock `bdwlan.elf`（两槽一致），并非按 PLK110 board id 的 `bdwlan.eXX`；ath12k 会打印 `board-2.bin` 查找失败并回退 API1，功能可用但射频校准/法规参数可能非本机最优。真机若出现信号弱/速率低，按 §3.2 处理。
 4. **BT NVM 为通用 `brhbtnv20.bin`**：stock 有 `brhbtnv20.b2e/b3e/...`，且 pudding 记录通用 NVM 会导致约 50 dB 灵敏度损失；本机应确认控制器上报的 board id（`dmesg`/`btmgmt`/stock 行为），必要时在 DTS 改 `firmware-name` 指向对应 `brhbtnv20.bXX`（并补入 tail）。另外 `brhperifw20.*`（Peri）当前未打包，也未打开 `hci_uart.pad4_peri_*` / `btqca.pad4_factory_nvm` 参数。

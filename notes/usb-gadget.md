@@ -6,7 +6,7 @@
 
 基线：
 
-- 内核/DTS：`linux-perpetua/`，`3b0553505`（本地补丁 `0001`–`0015` 之上）；USB gadget 相关为 `patches/0007-usb-gadget-acm-serial-console.patch` 与 `patches/0008-usb-gadget-f_ecm-defer-ecm-allocation.patch`。
+- 内核/DTS：`linux-perpetua/`，`55c180ba5`（本地 `plk110` 分支，含 `0017a`/`0018`/`0020`/`0022`）；USB gadget 相关为 `patches/0007-usb-gadget-acm-serial-console.patch` 与 `patches/0008-usb-gadget-f_ecm-defer-ecm-allocation.patch`。
 - 配置：`build-infiniti/.config`（daily）与 `build-infiniti-debug/.config`（debug）。
 - Phonewave：`phonewave/`，生成补丁的基准为 `origin/main` `c06e7ea5405cdc186bf553bb2e80a422e4197843`；同时验证可干净应用到本地 `main` `eb8a16e45bdb31b9ed2b04bc607d8cf63891a3ee`（两者只差 `devices/infiniti/boot/build-boot.sh` 一行）。
 - 验证方式：临时副本离线验证（`git apply --check`、`git am`、`sh -n`、fake-root 测试、`systemd-analyze verify`）；本环境无 PLK110 真机，**真机枚举与读写尚未验证**。
@@ -24,7 +24,7 @@
 - 默认安全集选为 **CDC ACM serial + CDC ECM network**（`default` 预设），与共享 `init_boot` 已建立的 `phone` gadget 完全一致；`start default` 检测到现有 gadget 的函数与绑定已匹配时直接报告 “already active”，不重枚举、不打断 USB/SSH。
 - `mass_storage` 不放进默认集，只在 `storage` 预设中并且必须设置 `STORAGE_FILE`（绝对路径的普通文件或块设备）；默认只读（`STORAGE_RO=1`），避免宿主误写/误格手机数据。
 - 早期用户空间的 ACM + ECM gadget、`phonewave-tail`、`devices/infiniti/boot/tail/phone.conf` 与 USB runtime PM 配置均未改动；debug 变体的内核 ACM console + ECM 行为保持不变。
-- 未改内核；在核对内核代码时发现 `0007` 的 `CONFIG_USB_F_ACM_CONSOLE` 可能与 `u_serial.c` 的既有行为重复（见 §2.3），已在塔台记录 finding，需真机确认 daily/debug 的 `console` 属性与串口输出区分。
+- 未改内核；在核对内核代码时发现 `0007` 的 `CONFIG_USB_F_ACM_CONSOLE` 可能与 `u_serial.c` 的既有行为重复（见 §2.3），已记录为待确认项，需真机确认 daily/debug 的 `console` 属性与串口输出区分。
 
 ## 2. 现有启动链路与内核事实
 

@@ -54,7 +54,8 @@ gaps.
   patch `0020` carries that name into `oneplus,panel-name` to select the panel
   at runtime; the DT model is `OnePlus 15 (infiniti)`. AD296 support comes from
   patches `0002`/`0004`/`0006` plus the native 4:2:2 DSC fixes `0013`–`0015`;
-  AD296 was verified on real hardware (rescue shell, default refresh rate).
+  AD296 was verified on real hardware (debug `7.3.10 #10` build, default refresh
+  rate).
   AA601 and the new AC180 path (1264x2780@120 Hz, RGB DSC, no AOD/low-power)
   are not yet verified on real hardware.
 - Bluetooth runs on UART18 (SE18, `1994000`): an Android runtime check
@@ -122,7 +123,7 @@ gaps.
 - [`notes/upstream-pr-plan.md`](notes/upstream-pr-plan.md) — upstream PR readiness and patch grouping plan.
 - [`notes/patch-hygiene.md`](notes/patch-hygiene.md) — checkpatch/applicability cleanup record.
 - `patches/` — PLK110 patches for `linux-perpetua` and `phonewave` (including audio `0018`, camera profiles `0019`, panel universal `0020`, `phone-charge` `0021`, refresh-rate rules `0022`, display colour `0024` and USB gadget presets `0025`; `0017b` is rejected by Bluetooth UART evidence and must not be applied).
-- [`vbmeta/`](vbmeta/README.md) — verification-disabled vbmeta images (A16/A17 sources and a self-made generic image) with checksums and usage notes.
+- [`vbmeta/`](vbmeta/README.md) — verification-disabled vbmeta images (A16/A17 sources and a fresh-key self-made image) with checksums and usage notes.
 
 ## References
 

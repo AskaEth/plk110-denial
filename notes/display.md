@@ -75,9 +75,9 @@ AD296 命令以“长度字节 + DCS 命令/payload”的紧凑表形式保存�
 
 - **PWM mode1 / mode2**：AD296 的 `oplus,pwm-switch-config = <0x6000067>` 比 AA601 多了 mode2 支持，并提供了 `pwm-switch-mode1/2-command`、`pwm-switch-mode2-panel-on-command`、`timming-switch-pwm-mode2-command`、`aod-on/off-pwm-mode2-command` 及 `oplus,pwm-mode2-cmd-switch-map`。这些命令必须与厂商亮度 / DC 调光状态机以及 lp1/nolp/timing-switch 联动；当前驱动不进入 PWM mode2，本补丁未接入，需要在确认亮度阈值（`oplus,pwm-switch-mode1-states-info = <0x02 0x48a 0x00>`）与 DC 调光策略后再实现。
 - **gamma 校准数据**：`oplus,dsi-panel-gamma-compensation-command` 在 DTBO 中寄存器 `0x84..0x80` 的 6 字节 payload 全为 0，`oplus,dsi-panel-gamma-compensation-page0/1-command` 也仅切换 page `0x2f`。原厂很可能在运行时由面板 EEPROM / 厂商用户态填充真实 gamma 表；当前属性只发送 DTBO 精确占位序列，**在拿到真实校准数据前不建议启用**。
-- **timing-switch-compensation / loading-effect / uir**：AD296 的 `qcom,mdss-dsi-timing-switch-compensation-command`、loading-effect 相关命令尚未移植。
+- **timing-switch-compensation / loading-effect / uir**：截至本段记录（`0004` 阶段）AD296 的 `qcom,mdss-dsi-timing-switch-compensation-command`、loading-effect 相关命令尚未移植；后续已由 `0006` 接入（见 Part 2），刷新率切换规则由 `0022` 实现（见 Part 4），仍未真机验证。
 - **ADFR min-fps / rate 切换**：`0002` 中的 `oneplus_aa601_rate_multi()` 仍沿用 AA601 参数表；AD296 的 `adfr-min-fps-5-command` 比 AA601 多出 `97 03`、`b1 03`、`a1 01 02` 等写操作，且 90/144 Hz 的 `timing-switch-command` 与 120/60 Hz 形态不同。需要真机确认各刷新率切换与 ADFR 静态显示行为。
-- **面板 ID 校验**：驱动仍未读取/校验 `PanelID 0x00670400`，仅通过 DT compatible 区分 AD296 / AA601。
+- **面板 ID 校验**：驱动仍未读取/校验 `PanelID 0x00670400`；本段记录（`0004` 阶段）仅通过 DT compatible 区分 AD296 / AA601，后续 `0020` 改为优先读取 `oneplus,panel-name` 并支持 AC180（见 [`notes/panel-universal.md`](panel-universal.md)）。
 
 ### 5. 静态风险
 
@@ -203,11 +203,11 @@ DSI 流几何与 PPS 均正确，但 DSI 命令引擎已起帧却等不到 DPU �
 - `dpu_hw_catalog.h` 新增 `DPU_DSC_FULL_ICH_PREC` feature；`catalog/dpu_13_0_kaanapali.h` 8 个 DSC 块启用；
 - `dpu_hw_dsc_1_2.c` 在支持该 feature 且 `bits_per_component > 8` 时置 `ENC_DF_CTRL BIT(12)`；保留命令模式 `DSC_CFG BIT(17)`。
 
-checkpatch 0 errors / 0 warnings。最终干净镜像：
+checkpatch 0 errors / 0 warnings。当时（0015 阶段）的最终干净镜像（历史记录，已被后续 0020/0022 构建取代）：
 
 - `boot-daily.img`：`7.3.10 #17 (AskaEth@perpetua)`，SHA256 `b653fdbbdae18bd0e51825d2a848cebb9353a09c125cd645dca7e04fde7ae0db`
 - `boot-debug.img`：`7.3.10 #11 (AskaEth@perpetua)`，SHA256 `4ed15b5f86d981c5dd124b4ba22c6459bda4852b7bed97cfb61e942ff55e9a64`
-- 调试构建的临时命令记录在 `docs/PITFALLS.md` 附录（最终镜像已不含这些参数）。
+- 调试构建的临时命令记录在 `docs/PITFALLS.md` 附录（最终镜像已不含这些参数）。当前最新镜像（含 `0022`）见 [`notes/offline-validation.md`](offline-validation.md) 历史说明与 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 第 1 节。
 
 ### 9. 第四轮真机（0015 最终构建）：显示正常
 
@@ -352,7 +352,7 @@ DTBO 中相关属性：
 
 ### 1. 环境与抓取方法
 
-- 设备/系统：PLK110，crDroid 13.1（Android 13），运行原厂 vendor 内核（非主线内核）。
+- 设备/系统：PLK110，crDroid 13.1（Android 17），运行原厂 vendor 内核（`6.12.81-android16-6`，非主线内核）。
 - 面板：AD296（A0020），5 个 DRM 模式 `1272x2772x{60,90,120,144,165}cmd`，默认 165 Hz；`dumpsys display` 另报告 82.5 / 72 / 55 / 48 / 45 / 41.25 Hz 等 ADFR 派生刷新率以及 1080x2354 分辨率组。
 - 切档方式：
   - `settings put system min_refresh_rate <rate>` 与 `peak_refresh_rate <rate>`；
@@ -445,20 +445,20 @@ SHA 为逐包 `[1 字节长度][payload]` 拼接后 sha256 的前 16 位十六�
 
 ### 5. 后续修改与 0022 实现情况
 
-以下只是基于本次抓取的改进建议，本次任务**没有**修改任何内核/补丁代码；实施前需在真机验证。
+以下为基于本次抓取的改进建议；其中第 1 项已由 `0022` 实现（见 Part 4），其余未改动；实施前需在真机验证。
 
 1. **【0022 已实现，见 Part 4】** 将 AD296 的速率切换选择改为厂商规则：记录切换前速率，若源或目标为 165 Hz 发送目标 timing 的 compensation，否则发送目标 timing 的 timing-switch；进入 165 Hz 统一走 `compensation_165_cmds`，去掉对 AA601 rate 命令的回退。可保留 `timing_switch_compensation` 作为调试绕过项或改为内部状态。
 2. 删除 `compensation_60/90/120/144/165_cmds` 末尾多余的 `04 FF 5A A5 00` 包（vendor 序列最后已有一包 `FF 5A A5 00`）。`compensation_144` 待补抓 165→144 后确认。
 3. 评估移除 `oneplus_ad296_rate_multi()` 中每次切换后无条件追加的 `adfr-min-fps-5`，仅在显式 `adfr_min_fps` 控制或厂商等价状态机触发时发送；需真机验证移除后 60/90/120 Hz 的 ADFR 低帧率行为。
 4. 确认 timing-switch/compensation 的发送模式：核实 wait `0x40` 的含义及原厂 kickoff 的 HS/LP 状态；如需要，匹配原厂的 HS 发送或按包插入等待。抓取日志显示常规 timing-switch 与 compensation 的 wait 字节和 kickoff `ctrl_flags` 相同（`0x40` / `0x60`，`msg_flags=0x00`）；两者 DTBO 描述符中 `dsi_hs_mode` 与 `dsi_hs_sync2_mode` 的状态差异无法从本次日志直接观察，需结合厂商驱动源码确认。
-5. **【已随文档合并完成】** 同步更新 `notes/ad296-remaining-display.md`（现为 Part 2）第 2.2、3、4 节里已被本次抓取取代的疑问（compensation 与 timing-switch 是替代而非串联、165 Hz 走 compensation、`adfr-min-fps-5` 行为、发送模式）；Part 2 已加注指向 Part 4。
+5. **【已随文档合并完成】** 同步更新原 `notes/ad296-remaining-display.md`（现为 Part 2）第 2.2、3、4 节里已被本次抓取取代的疑问（compensation 与 timing-switch 是替代而非串联、165 Hz 走 compensation、`adfr-min-fps-5` 行为、发送模式）；Part 2 已加注指向 Part 4。
 6. 补充缺失抓取：165↔144 两个方向（含 `compensation_144`）、手动 `min_fps` 写入在各档位实际发出的 ADFR 命令序列、以及冷启动/亮屏首次进入各档的选择。
 
 ### 6. 验证与局限
 
 - 所有命令统计（包数、payload 字节、sha）均由抓取 dmesg 重新解码并独立复算；sha 定义见第 3 节，与抓取脚本输出一致。
 - `rate-60-dmesg.txt` 首个 60 Hz 抓取未包含 timing-switch 事件（仅记录到 `adfr-min-fps-0-command`），60 Hz 切换证据采用 `rate-60-from120-dmesg.txt`；`rate-90/120/144/165` 与 `trans-*` 均包含完整 timing-switch/compensation 命令块。
-- 抓取仅在单台设备、原厂 Android 13 vendor 内核上完成，每个切换仅抓 1 s dmesg/ftrace；帧间隔中位数来自 `sde_evtlog` 的 vblank 回调采样，未做长时间稳定性、温升、ADFR 动态降频或不同亮度/DC 状态下的测试。
+- 抓取仅在单台设备、原厂 Android 17 vendor 内核（`6.12.81-android16-6`）上完成，每个切换仅抓 1 s dmesg/ftrace；帧间隔中位数来自 `sde_evtlog` 的 vblank 回调采样，未做长时间稳定性、温升、ADFR 动态降频或不同亮度/DC 状态下的测试。
 - 未验证主线内核在真机上的实际显示行为；compensation 内部页 24 表参数与 wait 语义、HS/LP 状态均以抓取日志为准，未经厂商源码核对。
 - 原始 dmesg/trace 含设备运行日志与标识，未入库；`readonly-sysfs.txt` 含面板序列号/BTB SN，明确未复制到本文档。
 
@@ -466,7 +466,7 @@ SHA 为逐包 `[1 字节长度][payload]` 拼接后 sha256 的前 16 位十六�
 
 日期：2026-12-25
 
-依据：本文 Part 3 的 Android 原厂抓取结论。补丁 `patches/0022-ad296-refresh-rate-rules.patch` 基于 `linux-perpetua` 分支 `plk110` 提交 `3b0553505`，只改 `drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c`，未改命令表数据。
+依据：本文 Part 3 的 Android 原厂抓取结论。补丁 `patches/0022-ad296-refresh-rate-rules.patch` 基于 `linux-perpetua` 分支 `plk110` 提交 `082c5e5fb`（开发时 HEAD `3b0553505`），只改 `drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c`，未改命令表数据。
 
 ### 1. 改动内容
 
@@ -518,7 +518,7 @@ SHA 为逐包 `[1 字节长度][payload]` 拼接后 sha256 的前 16 位十六�
 - 在 WSL 中的临时内核源码与构建目录副本（未修改共享树）上：
   - 单对象编译 `make -C <tmp-src> ARCH=arm64 LLVM=1 O=<tmp-build> drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.o`：退出码 0，无警告；确认对象文件时间晚于修改后的源文件。
   - `scripts/checkpatch.pl --no-tree` 检查生成的 0022 补丁：`total: 0 errors, 0 warnings, 67 lines checked`。
-  - 在共享 `linux-perpetua` 树（当前 HEAD `3b0553505`）上执行 `git apply --check` 通过（只读检查，未修改共享树）。
+  - 在共享 `linux-perpetua` 树（当时 HEAD `3b0553505`；`0022` 已提交为当前 HEAD `55c180ba5`）上执行 `git apply --check` 通过（只读检查，未修改共享树）。
 - 补丁由临时副本中的完整提交经 `git format-patch` 生成，含 `Signed-off-by: AskaEth <i@yeij.top>`。
 
 ### 5. 剩余风险与后续

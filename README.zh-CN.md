@@ -27,7 +27,7 @@
 
 - 一加 15 各区域版本的硬件相同，仅型号/代号与固件基线不同。
 - PLK110 的 bootloader 传入 `oplusboot.prjname=24831`，而上游 DT 的 `fdt-handoff` 节点只接受 `24863`。如果不加入 `24831`，内核不会切换到内置设备树。对应补丁见 `patches/`。
-- 一加 15 同主板可能装配 AA601、AD296 或 AC180 面板。bootloader 在命令行 `msm_drm.dsi_display0=` 中传入面板名，补丁 `0020` 通过 fdt-handoff `*-string` 将该名字传到 `oneplus,panel-name` 以在运行时选择面板，并把 DT model 改为 `OnePlus 15 (infiniti)`。AD296 支持由补丁 `0002`/`0004`/`0006` 以及 native 4:2:2 DSC 修复 `0013`–`0015` 提供；AD296 已在真机 rescue 环境验证正常显示（默认刷新率）。AA601 与新增的 AC180 路径（1264x2780@120 Hz，RGB DSC，无 AOD/低功耗）尚未真机验证。
+- 一加 15 同主板可能装配 AA601、AD296 或 AC180 面板。bootloader 在命令行 `msm_drm.dsi_display0=` 中传入面板名，补丁 `0020` 通过 fdt-handoff `*-string` 将该名字传到 `oneplus,panel-name` 以在运行时选择面板，并把 DT model 改为 `OnePlus 15 (infiniti)`。AD296 支持由补丁 `0002`/`0004`/`0006` 以及 native 4:2:2 DSC 修复 `0013`–`0015` 提供；AD296 已在真机 rescue 环境验证正常显示（debug `7.3.10 #10` 构建，默认刷新率）。AA601 与新增的 AC180 路径（1264x2780@120 Hz，RGB DSC，无 AOD/低功耗）尚未真机验证。
 - 蓝牙使用 UART18（SE18，`1994000`）：Android 运行时核实 Bluetooth HAL 打开 `/dev/ttyHS0` → `1994000.qcom,qup_uart`。补丁 `0017b`（迁移到 SE20/`uart20`）不应用；补丁 `0017a` 补充 WCN7860 PMU PDC 配置，已包含在当前内核分支中。
 - AD296 刷新率切换按补丁 `0022` 使用原厂规则：源/目标任一为 165 Hz 时发送目标 `timing-switch-compensation-command`，其余发送目标 `timing-switch-command`；`timing_switch_compensation` sysfs 保留为强制 compensation 的覆盖开关。真机切换尚未验证，见 [`notes/display.md`](notes/display.md)。
 - PLK110 的 `modem` 分区固件与上游基线不同；`stock-firmware` 的哈希不匹配只会打印警告，不会阻止启动，但应使用 PLK110 自己的 `stock-firmware.sha256`。Wi-Fi/BT tail 目前使用来自 slot B 的通用 `board.bin`（`bdwlan.elf`）与 `brhbtnv20.bin`，真机确认 board id 后可能需要替换为对应文件。
@@ -38,7 +38,7 @@
 ## 安全事项
 
 - 通过官方安装器刷入 Denial 会替换当前活动槽位的 `boot` 和 `init_boot`，并把根文件系统写入 `userdata` 或 `denial`。
-- 刷机前请备份 boot chain 分区（`boot`、`init_boot`、`vendor_boot`、`dtbo`）和用户数据；另一 A/B 槽位保留原 Android 引导链，但 `userdata` 可能被清空，且 TrustZone 密钥变化可能导致其加密数据无法解锁。
+- 刷机前请备份 boot chain 分区（`boot`、`init_boot`、`vendor_boot`、`dtbo`、`vbmeta`、`vbmeta_system`、`vbmeta_vendor`）和用户数据；另一 A/B 槽位保留原 Android 引导链，但 `userdata` 可能被清空，且 TrustZone 密钥变化可能导致其加密数据无法解锁。
 - 不要刷写 bootloader、分区表、`modem`、`bluetooth`、`persist` 或其他固件分区；安装前必须备份并用与固件匹配的 `flags=3` vbmeta 关闭校验（见 `docs/FLASHING.md` §2.5）。
 - 原厂 `boot.img`、固件、分区备份、设备序列号等私有数据以及令牌必须保存在本仓库之外。
 

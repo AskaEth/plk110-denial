@@ -98,9 +98,9 @@ panel-name-string {
 - `fdt-handoff.c` 单对象编译（使用 `build-infiniti` 中 `.fdt-handoff.o.cmd` 参数，输出到 `/tmp/m25src/fdt-handoff.o`）：退出码 0，无 warning/error。
 - 设备树：使用 `build-infiniti` 同款 clang 预处理 + `scripts/dtc/dtc` 编译修改后的 `kaanapali-oneplus-infiniti.dts` 到 `/tmp/m25src/panel.dtb`：通过；目标 phandle `0x95` 确认解析到 `panel@0`，`model = "OnePlus 15 (infiniti)"`、三 compatible 与 `panel-name-string` 节点均在 DTB 中。
 - AC180 on-command 比对：临时脚本解析厂商 `dsi-panel-AC180-P-3-A0020-dsc-cmd.dtsi` 的 `qcom,mdss-dsi-on-command` 与驱动 `oneplus_ac180_on()`，结果 63/63 命令字节序列一致、延时 `[2, 120, 20]` 一致，`b2/b3/b4/b5` 均带末尾 `0x00`。
-- 两个 YAML binding 通过 Python `yaml.safe_load` 解析；当前 WSL 环境未安装 dtschema，未执行完整 dt-schema 校验。
+- 两个 YAML binding 通过 Python `yaml.safe_load` 解析；系统 WSL 环境未安装 dtschema，完整 dt-schema 校验改用临时 `venv-dtschema` 环境完成（见下条）。
 - binding 正则与 schema：`yaml.safe_load` + `re.compile` 通过（`fdt-handoff.yaml` 的 pattern `-address$`、`.*-string$`；`oneplus,infiniti-aa601.yaml`）；使用 `venv-dtschema` 的 `dt-doc-validate` 通过；用全部 bindings 列表替换本文件后执行 `dt-mk-schema -j` 通过并产出合法 processed-schema JSON（仅有仓库既有的 `novatek,nt36536` 重复 compatible 告警）。`devices/check` 通过 `python3 -m py_compile`。
-- 补丁可应用性：新补丁（commit `4e50baefa`，sha256 `dfe306809e3eaeb310e57a273826287155b1bd670dca252ef6d42da67ef5c883`）`git apply --cached --check` 在基于 `e82798fd6` 的干净临时索引上通过。当前 WSL HEAD `3b0553505` 已包含本补丁的旧版本 `e8b41e959`，因此直接对新补丁执行 `git apply --check` 会因文件已修改而失败（重复应用）；在临时副本中先 `git apply -R` 撤销旧 `e8b41e959` 改动（保留 `c9c2de066`/`3b0553505` 等其他提交）后，新补丁 `git apply --check` 通过，应用后 6 个文件与预期完全一致。
+- 补丁可应用性（历史记录）：新补丁（commit `4e50baefa`，sha256 `dfe306809e3eaeb310e57a273826287155b1bd670dca252ef6d42da67ef5c883`）`git apply --cached --check` 在基于 `e82798fd6` 的干净临时索引上通过。当时 WSL HEAD `3b0553505` 含本补丁的旧版本 `e8b41e959`，直接对新补丁执行 `git apply --check` 会因文件已修改而失败（重复应用）；在临时副本中先 `git apply -R` 撤销旧 `e8b41e959` 改动（保留 `c9c2de066`/`3b0553505` 等其他提交）后，新补丁 `git apply --check` 通过，应用后 6 个文件与预期完全一致。该修正版 `0020` 已合入内核树（`082c5e5fb`），当前 `plk110` HEAD 为 `55c180ba5`（另含 `0022`）。
 - `scripts/checkpatch.pl --strict --no-tree patches/0020-panel-universal.patch`：**0 errors, 1 warning**。唯一 warning 为 “DT binding docs and includes should be a separate patch”，源于单个补丁同时包含 binding 与驱动/DTS 改动；其余 0 errors / 0 checks。
 
 ## 6. 安全与回归注意

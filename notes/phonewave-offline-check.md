@@ -12,9 +12,10 @@ Phonewave 自带离线测试、infiniti boot tail 与当前内核配置/笔记�
   + 13 项未提交 WIP（audio topology/UCM、dmail/feature-map、stock-firmware、`image/boot-tail` 等）；
   另有 `pr/infiniti-dmail` 分支 `b1491d2` 与独立 worktree `pr-phonewave/`。
 - Phonewave 上游 `origin/main`：`01f2aba`（`git ls-remote` + 临时浅克隆到 `tmp-pwcheck/upstream` 验证）。
-- 内核：`linux-perpetua/` HEAD `3b0553505`（包含 `c9c2de066` 0018 audio、
+- 内核：`linux-perpetua/` HEAD `3b0553505`（本记录快照时点；包含 `c9c2de066` 0018 audio、
   `e8b41e959` 0020 panel、`3b0553505` 0017a WCN7860 PDC）；构建产物
   `releases/local-infiniti/daily/`（release `7.3.10`，2026-12-25 09:50 构建）。
+  后续 `0022` 已将分支 HEAD 推进至 `55c180ba5`，不改变本文 phonewave/rootfs 侧结论。
 - 私有输入：`vault/infiniti/`、`device-backup/`、`inspect/`、`refs/op15-modules/`。
   （以上均为工作区根下的相对路径，工作区包含 `phonewave/`、`linux-perpetua/`、`vault/` 等。）
 

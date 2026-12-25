@@ -23,8 +23,9 @@ no profile selected the single-device flow and output layout above are
 unchanged. See [section 4.1](#41-hardware-profiles) and
 [`../profiles/infiniti-universal.conf`](../profiles/infiniti-universal.conf).
 
-For hardware status and overall plan see [`archive/OUTLINE.md`](archive/OUTLINE.md) and
-[`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md).
+For current hardware status see [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md)
+and [`../README.md`](../README.md); the original adaptation plan is archived in
+[`archive/OUTLINE.md`](archive/OUTLINE.md).
 
 ## 1. What the workflow produces
 
@@ -86,9 +87,10 @@ phone is only for testing and flashing.
 ### Sources
 
 - [`denialwm/linux-perpetua`](https://github.com/denialwm/linux-perpetua),
-  branch `perpetua/v7.3`, with the PLK110 patches in
-  [`../patches/`](../patches/) applied (`0001` for `oplusboot.prjname=24831`,
-  `0002` for the AD296 panel).
+  branch `perpetua/v7.3`, with the PLK110 kernel patches in
+  [`../patches/`](../patches/) applied as listed in
+  [`../patches/README.md`](../patches/README.md) (current series through `0022`;
+  `0017b` is rejected and lives in `patches/rejected/`).
 - [`denialwm/phonewave`](https://github.com/denialwm/phonewave), branch `main`,
   with `0003` applied if the upstream tail does not yet include the VPU
   firmware path. The helper uses `image/boot-tail`.
@@ -272,13 +274,14 @@ that share the PLK110 stock partition layout and firmware baseline. It leaves
 profiles only where a hardware combination really needs different private
 inputs (for example a different vault or stock template).
 
-> **Scope limit**: this profile layer is build-time only. The kernel currently
-> supports the PLK110 `oplusboot.prjname=24831` and the AD296 panel (with the
-> AA601 compat path) selected statically via patches `0001`/`0002`. Truly
-> universal OnePlus 15 support across all regional units and panel sources
-> still requires kernel runtime panel detection and runtime `prjname` coverage;
-> that is a separate follow-up. Until then, prefer building the universal
-> profile and verifying display/boot on each hardware combination.
+> **Scope limit**: this profile layer is build-time only. The kernel series
+> now covers the PLK110 `oplusboot.prjname=24831` (plus `24863`) and runtime
+> panel detection for AD296/AA601/AC180 via `0020` (`oneplus,panel-name` in
+> `fdt-handoff`), with AD296 refresh-rate rules in `0022`. `oplusboot.prjname`
+> coverage is still limited to `24831`/`24863`, so new regional values would
+> still need adding; hardware profiles remain build-time inputs (different
+> vaults/templates), not kernel feature switches. Verify display/boot on each
+> hardware combination after flashing.
 
 **Kernel build deduplication**: with `--build-kernel`, profiles that resolve to
 the same device, build directory and debug config (for the debug variant) share
@@ -300,8 +303,10 @@ If `OUTPUT_DIR` is not set by the caller, a run with profiles defaults it to
 
 ## 5. Build steps
 
-1. Apply the PLK110 patches to the checkouts (`git apply ../patches/0001...`
-   and `0002` in `linux-perpetua`, `0003` in `phonewave` when needed).
+1. Apply the PLK110 patches to the checkouts as listed in
+   [`../patches/README.md`](../patches/README.md) (kernel series plus
+   `0003` in `phonewave` when needed; `0017b` is rejected and must not be
+   applied).
 
 2. Configure and build the kernel. This can be done manually:
 

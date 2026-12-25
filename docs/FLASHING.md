@@ -4,7 +4,7 @@
 
 适用范围：OnePlus 15（PLK110，SM8850 / *kaanapali*，codename *infiniti*），使用 Denial 官方手册 [Install on a phone](https://manual.denialwm.org/docs/install-on-a-phone/) 的 **官方 `init_boot` 安装器路线**。
 
-> **官方发布状态**：OnePlus 15 目前尚未出现在官方手册的已发布设备表中；本项目的 `boot-*.img` 是自行构建的镜像。上游设备配置以 **CPH2747 / 项目号 `24863` / 槽位 A / 独立 `denial` 分区** 为基线；不同区域型号、槽位与分区布局可能不同，请以目标设备的实际型号、`current-slot` 与分区表为准，不要直接照抄上游的槽位后缀或 `denial` 命令。
+> **官方发布状态**：OnePlus 15 目前尚未出现在官方手册的已发布设备表中；本项目的 `boot-*.img` 是自行构建的镜像。上游设备配置最初以 **CPH2747 / 项目号 `24863` / 槽位 A / 独立 `denial` 分区** 为基线；本项目补丁已加入 `24831`，并把 DT model 与面板兼容改为 `OnePlus 15 (infiniti)` / AD296·AA601·AC180。不同区域型号、槽位与分区布局可能不同，请以目标设备的实际型号、`current-slot` 与分区表为准，不要直接照抄上游的槽位后缀或 `denial` 命令。
 >
 > **数据风险**：刷机会替换当前活动槽上的 Android，并把 Denial 根文件系统写入 `denial` 或 `userdata`；没有 `denial` 分区时会清空 Android 用户数据。Denial 使用 TrustZone 保存锁定 PIN/密钥后，另一槽的 Android 加密数据也可能无法解锁。刷机前必须备份。
 
@@ -89,7 +89,7 @@ cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 
 - 建议只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial` 或 `userdata`；刷到其他槽位或切换槽位未验证，存在风险，不建议这样做。另一槽保留原来的 Android 引导链，但由于 `userdata` 可能被覆盖且 TrustZone 密钥可能变化，不能把它当作完整的 Android 数据退路。
 - 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`modemst` 或分区表；`vbmeta` 只允许按 §2.5 使用与本机固件匹配的镜像关闭校验，且必须先备份原厂镜像。
-- 不要手动切换 slot，不要擦除整个 UFS 或重新分区。
+- 切换 slot 未经真机验证，存在风险，不建议手动切换；不要擦除整个 UFS 或重新分区。
 
 ### 2.5 关闭 vbmeta 校验（必须步骤）
 
@@ -528,14 +528,14 @@ sudo pacman -Syu
 - 预期证据：DSI connector 状态 `connected`、`enabled`（合成器完成 modeset 后）；`modes` 包含 `1272x2772` 及 60/90/120/144/165 Hz 模式。
 - 通过：connector 存在且 `connected`，模式含 1272x2772；合成器运行后 `enabled`。
 - 失败 / 告警：无 DSI connector 或 `status` 非 `connected` → `FAIL`；`enabled` 非 `enabled` 或缺少 1272x2772 模式 → `WARN`，确认 Denial 合成器是否已启动并点亮面板。
-- 备注：面板核心点亮依赖 AD296 初始化序列；AD296 的 AOD/gamma/HBM/PWM-DC 尚未从原厂节点完整移植，这些显示特性暂不作为首次点亮失败项，但要单独记录为已知限制（见 `HARDWARE_ADAPTATION.md` 与 `docs/archive/DT_DIFF_CHECKLIST.md`）。
+- 备注：面板核心点亮依赖 AD296 初始化序列；AD296 的 AOD/HBM/loading-effect/UIR 等已由 `0004`/`0006` 接入驱动（仍未真机验证），PWM mode2、big-DC 与真实 gamma 校准数据尚未移植；这些显示特性暂不作为首次点亮失败项，但要单独记录为已知限制（见 `HARDWARE_ADAPTATION.md` 与 `notes/display.md`）。
 
 #### 4.3 面板探测与显示错误日志
 
 - 命令：`dmesg | grep -iE -e 'msm_drm' -e 'drm_panel' -e 'dsi_' -e 'panel-oneplus' -e 'AD296' -e 'AA601' | tail -n 30`
 - 预期证据：面板驱动 probe/初始化成功，无 `fail`/`error`/`timeout` 行；真机亮屏，颜色与分辨率正常，无花屏/闪屏。
 - 通过：日志无面板/DSI 错误且显示正常。
-- 失败：面板/DSI 错误行（`msm_drm`、`drm_panel`、`dsi_`、`panel-oneplus` 等）或黑屏/花屏；记录 `dmesg` 并复核 `panel-oneplus-infiniti` 的 compatible 匹配（`oneplus,infiniti-ad296` / `oneplus,infiniti-aa601`）。
+- 失败：面板/DSI 错误行（`msm_drm`、`drm_panel`、`dsi_`、`panel-oneplus` 等）或黑屏/花屏；记录 `dmesg` 并复核 `panel-oneplus-infiniti` 的 compatible 匹配（`oneplus,infiniti-ad296` / `oneplus,infiniti-aa601` / `oneplus,infiniti-ac180`）与运行时 `panel model:` 日志。
 
 #### 4.4 背光与亮度
 

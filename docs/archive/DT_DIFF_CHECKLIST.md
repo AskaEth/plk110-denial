@@ -4,7 +4,7 @@
 
 用途：把原厂 PLK110 的 `dtbo` / `vendor_boot` 信息与上游 `linux-perpetua` 的 `kaanapali-oneplus-infiniti.dts` 做静态对照，列出已知差异、已处理项和待真机/待补项。本文档不替代真机验证。
 
-> 说明：本清单为 2026-12-24 的静态对照记录；AD296 显示/刷新率等后续移植状态见 [`notes/display.md`](../../notes/display.md)，触控/音频/充电/摄像头等状态见 [`notes/hardware.md`](../../notes/hardware.md) 与 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md)。
+> 说明：本清单为 2026-12-24 的静态对照记录；AD296 显示/刷新率等后续移植状态见 [`notes/display.md`](../../notes/display.md)，触控/音频/充电/摄像头等状态见 [`notes/hardware.md`](../../notes/hardware.md) 与 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md)。后续进展：AD296 的 AOD/low-power/HBM/loading-effect/UIR/ADFR 已由 `0004`/`0006` 接入（gamma/PWM mode2 仍待补，均未真机验证）；运行时面板识别由 `0020` 实现；dt-schema 与 checkpatch 已完成（见 [`notes/offline-validation.md`](../../notes/offline-validation.md) 与 [`notes/patch-hygiene.md`](../../notes/patch-hygiene.md)）。
 
 ## 1. 调研来源与方法
 
@@ -96,13 +96,13 @@
 - AD296 面板核心 `on-command`：从原厂 `dtbo` 提取并接入驱动，DT compatible 更新为 `oneplus,infiniti-ad296` 优先；编译通过。
 - VPU 固件 `vpu40_2v.mbn`：发现 tail 缺失后已补入私有 vault，重建 boot 镜像并静态验证。
 - 上游 Phonewave tail 打包脚本的 VPU 路径遗漏：已生成补丁 `patches/0003-phonewave-infiniti-include-vpu-firmware-in-boot-tail.patch`。
-- `devices/check infiniti` 静态检查：除当前环境缺少 `dt-schema` 外，其余检查通过。
+- `devices/check infiniti` 静态检查：除当时环境缺少 `dt-schema` 外，其余检查通过（后续已安装并跑通，含 `0020` 修正后的 `082c5e5fb` 全部 ok）。
 
-### 待离线/待真机
+### 待离线/待真机（2026-12-24 记录；dt-schema/checkpatch 与 AOD/HBM/loading-effect 已由后续完成，见上）
 
-- [ ] 从 AD296 节点继续移植 AOD / lp1 / nolp / ultra-low-power / gamma / HBM / PWM-DC / dynamic float TE 等序列。
-- [ ] 安装 `dt-schema` 后运行完整 `devices/check` 并处理 schema 告警。
-- [ ] 处理 `checkpatch` 告警（补丁缺少 commit description / `Signed-off-by`；AD296 生成代码有超长行）。
+- [ ] 从 AD296 节点继续移植 gamma / PWM mode2 / big-DC 等剩余序列（AOD/low-power/HBM/loading-effect/UIR/ADFR 已由 `0004`/`0006` 接入）。
+- [x] 安装 `dt-schema` 后运行完整 `devices/check` 并处理 schema 告警（已完成；`0020` 修正后 `082c5e5fb` 全部 ok）。
+- [x] 处理 `checkpatch` 告警（已完成，见 `notes/patch-hygiene.md` 与 `notes/offline-validation.md`）。
 - [ ] 需要真机确认触摸/音频/充电/传感器/摄像头/基带/USB/NFC/IR 等子系统在主线驱动下的实际表现。
 - [ ] 生成 PLK110 的 `stock-firmware.sha256` / release 标签，并评估是否上游化。
 - [ ] 编写首启诊断脚本与逐模块验收脚本，刷机后直接执行并回填结果。

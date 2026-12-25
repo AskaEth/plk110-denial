@@ -204,7 +204,7 @@ ls -l /dev/uff_fp 2>/dev/null || true   # 仅备查：若驱动改用 uff_fp 名
 
 适用范围：OnePlus 15（PLK110 / infiniti，SM8850 / kaanapali），Denial Mobile + Linux Perpetua。覆盖触摸、无线、音频、显示之外的其余外设：摄像头（IMX906 / OV50D40 / S5KJN5 / IMX709、AK7375 / DW9719、AT24 EEPROM、闪光灯、CAMSS）、ADSP 传感器、充电/电池/电量计/BCL/无线充电、热管理、UFF 指纹电源、USB/Type-C/DP Alt Mode，以及模块加载与固件/板级配置。
 
-审查基线：
+审查基线（历史快照；当前 `plk110` HEAD 为 `55c180ba5`，含 `0017a`/`0018`/`0020`/`0022`）：
 
 - 内核/DTS：WSL `linux-perpetua`，`e82798fd6`（本地补丁 `0001`–`0015` 之上）。
 - 配置：`devices/config infiniti` 在临时目录重新生成的 `.config`，以及 `releases/local-infiniti/daily/artifacts/kernel.config`、`modules-root/lib/modules/7.3.10/`。
@@ -213,11 +213,13 @@ ls -l /dev/uff_fp 2>/dev/null || true   # 仅备查：若驱动改用 uff_fp 名
 
 状态图例与 `HARDWARE_ADAPTATION.md` 一致：✅ 真机已验证、🟡 代码/配置已就绪待真机、⬜ 尚未完成或需真机/私有材料。
 
+> **充电结论更新**：本 Part 2 基于较早基线，其中“SuperVOOC/旁路未实现、NU1669 固件可能需主机下发”的判断已被后续主线更新部分取代——`perpetua/v7.3` 已合入 `qcom_battmgr` 的旁路/限充/口温/OTG（PR #102）与 NU1669 收发（PR #163），`FEATURES.md` 有真机记录；PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC 与电池温度降流仍未实现。以 [`notes/fastcharge.md`](fastcharge.md) 与 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 当前状态为准。
+
 ### 1. 结论摘要
 
 - **内核、DTS、配置侧没有发现需要修改的缺口**。四摄、AF、EEPROM、闪光灯、CAMSS + 外置 CSI2 PHY、ADSP 传感器、PMIC GLINK/battmgr、BCL、NU1669、热区、UFF 指纹、USB-C/DP Alt Mode 的 DT 节点和驱动绑定一一对应；`devices/config infiniti` 生成的配置中对应驱动全部为 `=y`/`=m`，`modules.alias` 含全部 OF modalias，`modules.dep.bin` 随 tail 打包。
 - **离线可补的用户态缺口在摄像头**：`services/camera/braun/sensors/` 缺 IMX906、IMX709、S5KJN5 的 sensor profile。IMX906/IMX709 的增益编码 `16384 - 16384/gain` 没有线性最小值，braun 会退回“gain unknown, left at 1x”，自动曝光无法调模拟增益；`devices/infiniti/boot/tail/` 也缺少三颗后摄的 role 标定文件。已提供 `patches/0019-phonewave-braun-infiniti-camera-profiles.patch`。
-- **需真机或私有材料的项**：SuperVOOC/旁路充电协议、NU1669 芯片固件、ADSP 传感器的 stock `vendor`/`odm` 配置与 `persist` 标定、指纹用户态（可信应用、标定、屏下位置）、相机色彩/对焦/LSC 标定。
+- **需真机或私有材料的项**：SuperVOOC/私有快充协议（旁路/限充与 NU1669 收发已由主线支持，见上）、NU1669 芯片固件是否需主机下发、ADSP 传感器的 stock `vendor`/`odm` 配置与 `persist` 标定、指纹用户态（可信应用、标定、屏下位置）、相机色彩/对焦/LSC 标定。
 - **低优先级观察（未改）**：
   - `s5kjn5` 驱动请求 `vddm`、`vddio1p2` 两路稳压器，但 DT 只给出 `vddio`/`vddd`/`vdda`/`afvdd`。`devices/infiniti/kernel.config` 构建中 `CONFIG_REGULATOR=y` 且 DT 环境允许 dummy regulator，驱动 probe 不会失败，只会在 dmesg 留下 “supply vddm not found, using dummy regulator”；`vddio1p2` 是 1.2 V I/O 模式专用，本机用 1.8 V I/O，可忽略。若确认 VDDM 与 `vreg_l1m_1p0` 同轨可再补 alias。
   - 主线 `nu1669-charger.c` 不加载厂商 DT 的 `oplus,fw_data`（见 4.3）。
@@ -236,7 +238,7 @@ ls -l /dev/uff_fp 2>/dev/null || true   # 仅备查：若驱动改用 uff_fp 名
 | 相机用户态 braun | 🟡 | `services/camera/braun/src/camera.rs:410-520`；`sensors/*.toml` | 本次补 3 个 profile + 3 个 role；zoom/色彩/对焦标定需真机 | `braunctl list`、拍照 |
 | ADSP 传感器（lsm6dsv/ak09919/tcs3760/wise_rgb） | 🟡 | `phone.conf:4` `sensors=adsp`；`services/sensors/hexagonrpcd/stock-sensors`；`persist.img` 有 `sensors/registry/registry`、`sensors/sensors_list.txt`；`CONFIG_QCOM_FASTRPC=m`、`QCOM_Q6V5_PAS=m` | stock `vendor`/`odm` 配置与 persist 标定只在真机，不在仓库 | `systemctl status hexagonrpcd@adsp steinerd`、`steinerctl` |
 | 霍尔/皮套 | 🟡 | DTS `97-114`（`event-hall-sensor`，GPIO 98，`SW_LID`） | 无 | `evtest` 开关皮套 |
-| PMIC GLINK 充电/电量计 | 🟡 | DTS `335-401`；`qcom_battmgr.c:449,1166,4628,5241-5248`；`kernel.config` 继承 `QCOM_PMIC_GLINK=y`、`UCSI_PMIC_GLINK=y`、`BATTERY_QCOM_BATTMGR=m` | SuperVOOC/旁路充电未实现；只有 PD 9 V/2 A、普通 2 A 与 4 档口温限流 | `/sys/class/power_supply/*` |
+| PMIC GLINK 充电/电量计 | 🟡 | DTS `335-401`；`qcom_battmgr.c:449,1166,4628,5241-5248`；`kernel.config` 继承 `QCOM_PMIC_GLINK=y`、`UCSI_PMIC_GLINK=y`、`BATTERY_QCOM_BATTMGR=m` | 主线已支持 PD 9 V/2 A、旁路（`charge_behaviour`）、75/80% 限充、4 档口温限流与 OTG boost（PR #102，`FEATURES.md` 真机记录）；SuperVOOC 等私有快充未实现（见 `notes/fastcharge.md`） | `/sys/class/power_supply/*` |
 | BCL（PMIH0108 / PMH0101） | 🟡 | DTS `1076-1089,2152-2161`；`pmih0108.dtsi:52-59`；`kernel.config:33`；`qcom-bcl-hwmon.c:1455-1458` | 阈值沿用 bootloader；主线每路 2 级告警，厂商 DT 为 3 级 | `hwmon`/`thermal_zone` |
 | 无线充电 NU1669 | 🟡 | DTS `1650-1668`；`kernel.config:63`；`nu1669-charger.c:1-21,767-830`；`panel-dtbo/entry0.dts:4641` `oplus,fw_data` | 主线驱动不加载 `oplus,fw_data`；磁吸对齐 `magcvr_mkh100a` 未适配 | `/sys/class/power_supply/wireless*` |
 | 热管理（板/壳/皮/USB-C/XO） | 🟡 | DTS `276-332,536-730,1763-1800`；`kernel.config:22,53`；`persist.img` 温度通道数据 | 早启模块未内置（观察项） | `/sys/class/thermal/*` |
@@ -341,7 +343,7 @@ PERPETUA_BUILD=... PHONEWAVE_KERNEL=... PHONEWAVE_VAULT=... \
 
 #### 4.4 充电协议（需用户态/新驱动）
 
-- 主线 `qcom_battmgr` 仅实现 PD 9 V/2 A、非 PD 墙充 2 A、4 档口温限流、无线 Boost、双串电量显示；SuperVOOC/SVOOC 的高压直充、旁路充电、充电 IC 策略需 OPlus 私有协议支持，不在本次外设审查范围，也未见上游驱动。若需要快充，属于新驱动/用户态工作量。
+- 主线 `qcom_battmgr` 实现 PD 9 V/2 A、旁路（`charge_behaviour=inhibit-charge`）、75/80% 限充、4 档口温限流、无线 Boost 与双串电量显示（PR #102）；SuperVOOC/SVOOC 的高压直充、ADSP voocphy、UFCS/PPS 及充电 IC 策略仍需 OPlus 私有协议支持，不在本次外设审查范围，也未见上游驱动。若需要这些快充能力，属于新驱动/用户态工作量；详见 [`notes/fastcharge.md`](fastcharge.md)。
 
 #### 4.5 指纹用户态（需真机/私有材料）
 
@@ -415,7 +417,7 @@ modinfo -F alias /usr/lib/modules/$(uname -r)/kernel/drivers/media/i2c/imx906.ko
 
 ### 6. 无法离线完成项汇总
 
-- SuperVOOC/SVOOC、旁路充电、OPlus 私有充电策略/温区曲线。
+- SuperVOOC/SVOOC、PPS/UFCS/PD-QC 12 V 与 OPlus 私有充电策略/温区曲线（旁路、限充、口温限流已由主线支持）。
 - NU1669 芯片固件（`oplus,fw_data`）是否需主机下发；磁吸对齐 `magcvr_mkh100a`。
 - ADSP 传感器 stock `vendor`/`odm` 配置与 `persist` 标定实际读取、传感器数据上报与唤醒。
 - 指纹传感器家族确认、签名 TA、标定导入、屏下位置/光照与 Gatekeeper/安全存储配置。

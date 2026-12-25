@@ -1,8 +1,10 @@
-# 离线验证记录：HEAD 3b0553505 与本地 boot 镜像
+# 离线验证记录（历史快照）：HEAD 3b0553505 与本地 boot 镜像
 
 日期：2026-12-25
 
-本记录汇总不刷机情况下对当前 PLK110 内核与本地 boot 镜像的静态/结构验证。所有检查均在临时副本或只读方式下进行，未修改共享内核树、phonewave 或发布产物；不包含任何真机序列号或个人路径。
+> **历史说明**：本记录是 `plk110` 分支在 HEAD `3b0553505`、镜像 `#18`/`#12`（SHA-256 `c3715a73…`/`4d050850…`）时的快照。随后 `0020` 的 binding 正则与 `devices/check` `-string` 支持已在 HEAD `082c5e5fb` 修正，`0022` 已合入 HEAD `55c180ba5` 并构建新镜像 `1562eb59…`/`25844528…`；当前状态见 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 第 1 节与 [`notes/display.md`](display.md) Part 4。下文“失败/当前 HEAD”等表述仅指本文快照时点，保留作历史记录。
+
+本记录汇总不刷机情况下对当时 PLK110 内核与本地 boot 镜像的静态/结构验证。所有检查均在临时副本或只读方式下进行，未修改共享内核树、phonewave 或发布产物；不包含任何真机序列号或个人路径。
 
 ## 0. 验证对象
 
@@ -19,7 +21,7 @@
 
 ## 1. devices/check 与 dt-schema
 
-### 1.1 直接对当前 HEAD 运行
+### 1.1 直接对当时 HEAD（`3b0553505`）运行
 
 命令（在 `linux-perpetua` 根目录、使用隔离的 `dtschema 2026.12` 环境）：
 
@@ -73,8 +75,8 @@ FAIL  fdt-handoff: panel-name-string: bad name or target
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | `devices/infiniti/dt-schema.known` 的 3 条 finding | 既有、已接受 | 与 `docs/archive/STATIC_CHECKS.md` 记录一致；修正正则后无新增 dt-schema finding |
-| dt-schema 缓存重建崩溃（`nothing to repeat`） | **新增失败** | `0020`/`e8b41e959` 引入的 `"*-string$"` 非法正则；导致 `devices/check` 无法在当前 HEAD 完成 dt-schema |
-| `fdt-handoff: panel-name-string: bad name or target` | **新增失败** | `0020`/`e8b41e959` 新增 `-string` 子节点；`devices/check` 目前只接受 `-address` 子节点 |
+| dt-schema 缓存重建崩溃（`nothing to repeat`） | **当时新增失败；已在 `082c5e5fb` 修复** | `0020`/`e8b41e959` 引入的 `"*-string$"` 非法正则；`0020` 已改为 `".*-string$"` 并在 `082c5e5fb` 重跑通过 |
+| `fdt-handoff: panel-name-string: bad name or target` | **当时新增失败；已在 `082c5e5fb` 修复** | `0020`/`e8b41e959` 新增 `-string` 子节点；`devices/check` 已扩展支持 `-string`，重跑全部 ok |
 | 其余 registry/config/DTB/identity/Image/hygiene | 通过 | 见 §1.2 |
 
 ### 1.4 缓存副作用与恢复
@@ -184,11 +186,11 @@ scripts/checkpatch.pl --no-tree --color=never <patch>
 - `devices/check` 的其余检查与 17 个提交的 hygiene 检查在修正临时 binding 正则后全部通过；dt-schema 没有超出 3 条既有 `dt-schema.known` 的新 finding。
 - `0017a`、`0018` checkpatch 均为 0 errors / 0 warnings。
 
-### 失败 / 警告（需要在后续提交中处理）
+### 失败 / 警告（当时遗留项；前两项已在后续提交处理）
 
-1. **新增失败（0020 / `e8b41e959`）**：`fdt-handoff.yaml` 的 `"*-string$"` 不是合法正则，`dt-mk-schema` 报 `re.error: nothing to repeat at position 0`，导致当前 HEAD 上带 dt-schema 的 `devices/check` 无法完成；建议改为 `".*-string$"`（或等价的 `"-string$"`，dtschema 以 `regex.search` 匹配）。
-2. **新增失败（0020 / `e8b41e959`）**：修正上述正则后，`devices/check` 报 `FAIL  fdt-handoff: panel-name-string: bad name or target`，因为脚本仅接受以 `-address` 结尾的 handoff 子节点；`panel-name-string` 的 `target = <0x96>` 本身有效。需要更新 `devices/check` 以支持 `-string` 子节点（同时校验其必需字段与 target phandle）。
-3. **警告（0020）**：checkpatch 提示 DT binding 文档应拆分为单独补丁。
+1. **当时新增失败（0020 / `e8b41e959`），已修复**：`fdt-handoff.yaml` 的 `"*-string$"` 不是合法正则，`dt-mk-schema` 报 `re.error: nothing to repeat at position 0`，导致当时 HEAD 上带 dt-schema 的 `devices/check` 无法完成；`0020` 已改为 `".*-string$"`，并在 `082c5e5fb` 重跑 `devices/check infiniti` 全部 ok。
+2. **当时新增失败（0020 / `e8b41e959`），已修复**：修正上述正则后，`devices/check` 报 `FAIL  fdt-handoff: panel-name-string: bad name or target`，因为脚本当时仅接受以 `-address` 结尾的 handoff 子节点；`panel-name-string` 的 `target = <0x96>` 本身有效。`devices/check` 已更新支持 `-string` 子节点（同时校验其必需字段与 target phandle），在 `082c5e5fb` 重跑通过。
+3. **警告（0020）**：checkpatch 提示 DT binding 文档应拆分为单独补丁（仍为独立提交时的待处理项）。
 4. **工具健壮性（devices/check）**：`processed_schema()` 在 `dt-mk-schema` 成功前就清空/打开 `processed-schema.json`，失败时会留下 0 字节缓存；建议先生成临时文件、成功后再替换。
 
 ### 无法离线验证
@@ -197,4 +199,4 @@ scripts/checkpatch.pl --no-tree --color=never <patch>
 - `/chosen/fdt-handoff` 运行时替换 bootloader 树、从 `msm_drm.dsi_display0=` 截取面板名、`stock-bootargs`/`keep-initrd` 行为，以及 bootloader 对本 boot 镜像/AVB footer 的实际接受情况。
 - 模块在目标内核上的实际加载/签名/依赖（vermagic、模块签名、firmware 查找路径），以及启动时从 modem 分区挂载的 stock 固件内容（ADSP/CDSP/modem/IPA）。
 - userspace（phonewave tail 中的 systemd 单元、dmail/denial 配置、stock-firmware 绑定）实际运行效果。
-- 上述静态检查通过只能说明构建产物、DT 结构、AVB 与清单在离线层面自洽；`devices/check` 的两个新增失败需先修复，才能让该检查在当前 HEAD 上恢复到 rc=0。
+- 上述静态检查通过只能说明构建产物、DT 结构、AVB 与清单在离线层面自洽。当时快照（HEAD `3b0553505`）的两个 `devices/check` 新增失败已在 `082c5e5fb` 修复；当前 HEAD `55c180ba5`（含 `0022`）的 `devices/check` 全部 ok，新镜像 SHA-256 为 `1562eb59…`/`25844528…`（见 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 第 1 节）。

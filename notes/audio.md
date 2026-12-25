@@ -35,7 +35,9 @@ PCM 编号（前端流顺序 = topology 中 `STREAM_SG_PCM_ADD` 顺序）：
 
 ## 2. 当前状态
 
-### 内核（linux-perpetua e82798fd6）
+### 内核（linux-perpetua `e82798fd6`，本审计基线；当前 `plk110` HEAD `55c180ba5` 已合入 `0018`/`0020`/`0022`）
+
+> 以下 §2/§3 中“当前 mainline DTS 缺失/没有”等表述均指 `e82798fd6` 审计基线；对应内核改动已由 `patches/0018-audio.patch` 补上并合入当前本地 `plk110` 分支（`c9c2de066`），尚未真机验证。
 
 - `kaanapali-oneplus-infiniti.dts` 的 `sound` 节点已有：
   - `speaker-playback-dai-link`：`PRIMARY_MI2S_RX` ↔ `speaker_top`/`speaker_bottom`（I2C0 0x34/0x35，复位 GPIO 2/160，`nxp,sense-slot` 0/1）；
