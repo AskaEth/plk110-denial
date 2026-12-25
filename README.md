@@ -21,22 +21,26 @@ official `init_boot` installer path:
 Adaptation work is ongoing. A debug boot image has booted on real hardware
 through the official `init_boot` rescue path: the PLK110 AD296 panel lights up
 and displays correctly (DSC 1.2 native 4:2:2, default refresh rate). The
-2026-12-25 local kernel branch adds audio paths (patch `0018`), runtime panel
-detection for AA601/AD296/AC180 with DT model `OnePlus 15 (infiniti)`
-(`0020`), and the WCN7860 PMU PDC fix (`0017a`). New `boot-daily.img`
-(SHA-256 `c3715a73…`) and `boot-debug.img` (`4d050850…`) images were built and
-statically verified on 2026-12-25 and await real-device verification.
-Installing a full Denial root filesystem to `userdata` has not been tested
-yet. Only real-device evidence is treated as verified; see
-[`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) for the full per-module
-checklist and progress.
+2026-12-25 local kernel branch (HEAD `55c180ba5`) adds audio paths (patch
+`0018`), runtime panel detection for AA601/AD296/AC180 with DT model
+`OnePlus 15 (infiniti)` (`0020`), AD296 refresh-rate switching rules (`0022`),
+and the WCN7860 PMU PDC fix (`0017a`); the Bluetooth UART migration (`0017b`)
+is rejected by Android runtime evidence. `devices/check` passes for the current
+series after the `082c5e5fb` fix. New `boot-daily.img` (SHA-256 `1562eb59…`)
+and `boot-debug.img` (`25844528…`) images were built and statically verified
+on 2026-12-25 and await real-device verification. Installing a full Denial
+root filesystem to `userdata` has not been tested yet. Only real-device
+evidence is treated as verified; see [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)
+for the status header, full per-module checklist, progress log and capability
+gaps.
 
 - Upstream `linux-perpetua` already contains `devices/infiniti` and
   `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`; the device is
   listed in the denialwm Perpetua device set (21 devices).
 - Kernel built: `7.3.10+` (clang 19.0.1, Rust 1.99.1).
 - Boot images: built from the PLK110 stock `boot` template with AVB/unpack
-  static verification; the 2026-12-25 daily/debug images are not yet flashed.
+  static verification; the 2026-12-25 daily/debug images (built with `0022`)
+  are not yet flashed.
 
 ## PLK110 findings
 
@@ -58,6 +62,12 @@ checklist and progress.
   Patch `0017b` (moving Bluetooth to SE20/`uart20`) is not applied; patch
   `0017a` adds the WCN7860 PMU PDC rail configuration included in the current
   kernel branch.
+- AD296 refresh-rate switching follows the vendor Android rules in patch
+  `0022`: any switch involving 165 Hz uses the target
+  `timing-switch-compensation-command`, other switches use the target
+  `timing-switch-command`; the `timing_switch_compensation` sysfs control is
+  kept as an override. Real-device switching is not verified yet; see
+  [`notes/display.md`](notes/display.md).
 - PLK110 `modem` partition firmware differs from the upstream baseline; the
   stock-firmware hash mismatch is a warning only, but a PLK110-specific
   `stock-firmware.sha256` should be used. The Wi-Fi/BT tail currently uses the
@@ -88,31 +98,28 @@ checklist and progress.
 ## Files
 
 - [`OUTLINE.md`](OUTLINE.md) — full adaptation outline, status and build notes.
-- [`CAPABILITY_GAPS.md`](CAPABILITY_GAPS.md) — known capability gaps, design limits and unverified items.
-- [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — 100% hardware/module adaptation workflow, status and checklist.
+- [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — compact status header, 100% hardware/module adaptation workflow, progress log and capability gaps (§5).
 - [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md) — stock PLK110 DT/DTBO vs upstream device tree and firmware difference audit.
 - [`STATIC_CHECKS.md`](STATIC_CHECKS.md) — static validation results (dt-schema, checkpatch, build).
-- [`docs/PITFALLS.md`](docs/PITFALLS.md) — pitfalls log from real-device bring-up (AD296 white static, DSC 4:2:2, etc.).
-- [`docs/RESCUE_DSC_DEBUG.md`](docs/RESCUE_DSC_DEBUG.md) — rescue-shell DSC runtime debugging knobs and commands.
-- [`docs/FIRST_BOOT_CHECKLIST.md`](docs/FIRST_BOOT_CHECKLIST.md) — first-boot verification checklist.
-- [`docs/FLASHING.md`](docs/FLASHING.md) — flashing tutorial for daily and debug boot images (including Type-C serial console).
+- [`docs/FLASHING.md`](docs/FLASHING.md) — flashing tutorial for daily and debug boot images (Type-C serial console, log extraction, recovery) plus Appendix A first-boot verification checklist.
+- [`docs/PITFALLS.md`](docs/PITFALLS.md) — real-device bring-up pitfalls (AD296 white static, DSC 4:2:2, etc.) plus Appendix rescue-shell DSC debug commands.
 - [`docs/BUILDING.md`](docs/BUILDING.md) — build prerequisites and boot-image workflow.
 - `scripts/bringup-check.sh` — read-only post-flash diagnostic script.
 - `scripts/build-boot-local.sh` — sanitized local build helper (emits daily + debug boot images).
 - `scripts/infiniti-debug.config` — debug-variant kernel config fragment (pstore/ftrace + Type-C ACM serial console).
-- `notes/dp-audio.md` — USB-C DisplayPort audio adaptation notes and verification steps.
-- [`notes/baseband.md`](notes/baseband.md) — baseband/call adaptation notes, offline fixes and blockers.
-- [`notes/touch-input.md`](notes/touch-input.md) — touch, keys, haptics, IR and fingerprint audit (no kernel patch needed).
+- [`notes/display.md`](notes/display.md) — AD296 display features, loading-effect/UIR/ADFR, refresh-rate capture and `0022` rules, decoded commands.
+- [`notes/audio.md`](notes/audio.md) — audio paths, topology/UCM/voice gaps and USB-C DisplayPort audio.
+- [`notes/hardware.md`](notes/hardware.md) — touch/keys/haptics/IR/fingerprint audit, cameras/sensors/charging/USB-C audit, display/camera factory colour calibration data and Android read-only baseline.
 - [`notes/wireless.md`](notes/wireless.md) — Wi-Fi/BT/NFC audit, PMU PDC fix, firmware risks and Bluetooth UART18 verification.
-- [`notes/audio.md`](notes/audio.md) — audio paths, topology/UCM gaps and voice profile requirements.
-- [`notes/peripherals.md`](notes/peripherals.md) — cameras, sensors, charging, fingerprint and USB-C audit.
+- [`notes/baseband.md`](notes/baseband.md) — baseband/call adaptation notes, offline fixes and blockers.
 - [`notes/panel-universal.md`](notes/panel-universal.md) — runtime panel detection and AC180 support.
 - [`notes/fastcharge.md`](notes/fastcharge.md) — wired/wireless fast-charging audit and test plan.
-- [`notes/ad296-refresh-rate-capture.md`](notes/ad296-refresh-rate-capture.md) — AD296 refresh-rate capture reference from the vendor Android kernel (decoded commands in `notes/ad296-refresh-rate-commands.txt`).
-- `notes/ad296-display-features.md` — AD296 display feature porting notes.
-- `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR, ADFR, timing-switch compensation notes.
-- `notes/patch-hygiene.md` — checkpatch/applicability cleanup record.
-- `patches/` — PLK110 patches for `linux-perpetua` and `phonewave` (including audio `0018`, camera profiles `0019`, panel universal `0020`, `phone-charge` `0021`; `0017b` is rejected by Bluetooth UART evidence and must not be applied).
+- [`notes/usb-gadget.md`](notes/usb-gadget.md) — USB gadget presets (default off) and verification steps.
+- [`notes/offline-validation.md`](notes/offline-validation.md) — offline validation record for the kernel branch and local boot images.
+- [`notes/phonewave-offline-check.md`](notes/phonewave-offline-check.md) — phonewave/rootfs offline check and stock data availability.
+- [`notes/upstream-pr-plan.md`](notes/upstream-pr-plan.md) — upstream PR readiness and patch grouping plan.
+- [`notes/patch-hygiene.md`](notes/patch-hygiene.md) — checkpatch/applicability cleanup record.
+- `patches/` — PLK110 patches for `linux-perpetua` and `phonewave` (including audio `0018`, camera profiles `0019`, panel universal `0020`, `phone-charge` `0021`, refresh-rate rules `0022`, display colour `0024` and USB gadget presets `0025`; `0017b` is rejected by Bluetooth UART evidence and must not be applied).
 
 ## References
 

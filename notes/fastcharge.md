@@ -10,7 +10,7 @@
 - `denialwm/phonewave` `main`，HEAD `01f2aba`（公共仓库临时克隆）。
 - `OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850`，分支 `oneplus/sm8850_b_16.0.0_oneplus_15`，用于核对 stock 充电 DT 与 `oplus_chg_v2` 驱动接口（公共 OSS 源码）。
 - 真机只读取证：PLK110 / OP611FL1，Android 17（`CP2A.260605.016`），stock 内核 `6.12.81-android16-6`，KSU `su` 下读取 `/sys/class/power_supply`、`/sys/class/oplus_chg`、`/sys/class/oplus_mms`、`/sys/firmware/devicetree/base`、`/sys/bus/i2c/devices` 与 `dmesg`；未插快充头（仅 USB SDP 5 V/0.5 A），未修改充电状态。
-- 本地 `HARDWARE_ADAPTATION.md` / `notes/peripherals.md` 基于更早的树写成；其中“SuperVOOC/旁路未实现、NU1669 固件可能需主机下发”的结论已部分过时：当前 `perpetua/v7.3` 已合入 `qcom_battmgr` 的 Kaanapali 电池/口温/OTG/限充（PR #102）与 NU1669 收发（PR #163），`FEATURES.md` 的 infiniti 段已记录 2026-12-14 与 2026-12-21 的真机结果。
+- 本地 `HARDWARE_ADAPTATION.md` / `notes/hardware.md` Part 2 基于更早的树写成；其中“SuperVOOC/旁路未实现、NU1669 固件可能需主机下发”的结论已部分过时：当前 `perpetua/v7.3` 已合入 `qcom_battmgr` 的 Kaanapali 电池/口温/OTG/限充（PR #102）与 NU1669 收发（PR #163），`FEATURES.md` 的 infiniti 段已记录 2026-12-14 与 2026-12-21 的真机结果。
 
 ## 1. 结论摘要
 
@@ -321,7 +321,7 @@ echo 80 > /sys/class/power_supply/qcom-battmgr-bat/charge_control_end_threshold
 
 ## 8. 开放问题与已知不一致
 
-1. **本地文档/树基线**：`HARDWARE_ADAPTATION.md`、`notes/peripherals.md` 基于更早基线，称 NU1669 固件需主机下发、SuperVOOC/旁路未实现；当前公共 `perpetua/v7.3` 已合入 NU1669 与 Kaanapali battery manager 支持（`FEATURES.md` 有真机记录）。本说明以公共 `perpetua/v7.3` HEAD `18f06e51` 为准；WSL 中的 `plk110` 分支 `e8b41e959` 在本机不可访问，需确认其与公共分支的差异后再合并。
+1. **本地文档/树基线**：`HARDWARE_ADAPTATION.md`、`notes/hardware.md` Part 2 基于更早基线，称 NU1669 固件需主机下发、SuperVOOC/旁路未实现；当前公共 `perpetua/v7.3` 已合入 NU1669 与 Kaanapali battery manager 支持（`FEATURES.md` 有真机记录）。本说明以公共 `perpetua/v7.3` HEAD `18f06e51` 为准；WSL 中的 `plk110` 分支 `e8b41e959` 在本机不可访问，需确认其与公共分支的差异后再合并。
 2. **本机不是快充现场**：真机当前是 stock Android 17（`CP2A.260605.016`）且仅接 USB SDP（5 V/0.5 A，`battery/current_now` 约 200–500 mA），没有 PD/PPS/UFCS/120 W/AirVOOC 充电器。协议动态行为、温升与功率上限均未在 mainline 上复测。
 3. **`cps4061.bin` / `qcom,wireless-fw-name`**：stock `battery_charger` 有 `qcom,wireless-fw-name = "cps4061.bin"`，`pmic-glink-debug` I2C 上有 `cps4061@30`（`qcom,i2c-pmic`），但 OSS 树与主线都没有对应 Nuvolta 之外的驱动；当前主线用 NU1669，未加载该固件。若后续 AirVOOC 或无线充电异常，需确认 CPS4061 是否是充电固件侧的另一颗控制器（本机 NU1669 固件 `0x7d` 正常识别）。
 4. **固件 SDAM 限充**：PR #102 记录 OnePlus 15 的 SoCCP 固件把 `0x48` 限充写入 SDAM，`qcom_battmgr` 仅在启动时告警；若用户之前在 stock 设置过限充，mainline 可能停在低电量。需要在 stock 清除或在主线做受控清理。

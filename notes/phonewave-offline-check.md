@@ -236,7 +236,7 @@ mount -o loop,ro tail-test.erofs tail-test-mnt
   `phone.conf` 无 `gatekeeper`/`secure-storage`/`keymint`。可参考 `devices/nx809j/boot/tail/`（Goodix 超声）
   与 `devices/rtwo/boot/tail/`，但必须先确认 stock 的 TA 文件名、`Project=`、worker（`uff` vs `goodix`）、
    标定目录与屏下位置；`FEATURES.md:671` 记录为 “Goodix ultrasonic behind OPLUS UFF in QTEE”，
-   而 `notes/peripherals.md` 指出 binding 与 persist 文件名的歧义尚未消除。stock vendor ramdisk 中可见
+   而 `notes/hardware.md` Part 2 指出 binding 与 persist 文件名的歧义尚未消除。stock vendor ramdisk 中可见
    `oplus_bsp_uff_fp_driver.ko`（确认 UFF 平台），但 TA 与 worker 仍需 vendor/odm。
 - **设备事实小差异**：`devices/infiniti/device.toml:9` 的 `panel = "oneplus,infiniti-panel"` 与 DT 实际
   compatible（`oneplus,infiniti-ad296`, `...-ac180`, `...-aa601`）不一致；当前 Phonewave 代码不读取该

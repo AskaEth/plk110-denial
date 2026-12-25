@@ -1,6 +1,8 @@
 # 静态检查记录
 
-最后更新：2026-12-24
+最后更新：2026-12-25
+
+> 说明：本文件记录到补丁 `0012` 的阶段；后续 `0017a`–`0025` 的 checkpatch、`devices/check`（0020 修正后 HEAD `082c5e5fb` 全部 ok）与镜像静态验证见 [`notes/offline-validation.md`](notes/offline-validation.md) 与 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) 第 1 节。
 
 本文件记录不刷机即可完成的静态验证、脚本规范和设备树 schema 检查结果。
 
@@ -55,7 +57,7 @@
 | 0011 infiniti ramoops 节点 | **0 errors, 0 warnings** | 2×512 KiB crash dump、256 KiB console、1 MiB pmsg |
 | 0012 DisplayPort 音频 DAI link | **0 errors, 0 warnings** | 新增 `mdss_dp0` ↔ `DISPLAY_PORT_RX_0` link；用户态 topology/UCM 待补 |
 
-应用性校验与折行等价性核对详见 `notes/patch-hygiene.md`；当前所有公开补丁 checkpatch 均无 error/warning。
+应用性校验与折行等价性核对详见 `notes/patch-hygiene.md`；本表补丁除 `0007` 的 1 条风格告警外均无 error/warning，后续补丁检查见 `notes/offline-validation.md`。
 
 `devices/check infiniti ../build-infiniti a3529d729`（含 dt-schema 与新增代码 hygiene 规则）在加入 `0008`–`0011` 后通过，rc=0。
 

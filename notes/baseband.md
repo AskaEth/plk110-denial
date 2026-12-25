@@ -37,7 +37,7 @@
 - `phonewave/devices/infiniti/boot/tail/phone.conf`：增加 `modem=dmail`，确保 tail 生成 `dmail.service`。
 - `phonewave/devices/infiniti/boot/tail/dmail/feature-map` + `systemd/system/oplus-feature-map.service` + `dmail.service.d/10-feature-map.conf`：在 dmail 启动 modem 前，从 `oplusreserve1` 读取 XML `<Feature>` 记录并写入 `/sys/devices/platform/project-info/feature_map`，避免 modem 无 IMEI / illegal ME（`oplus-project` 驱动只分配 SMEM item，不负责填充）。
 - 同步 `stock-firmware.sha256` 为 PLK110 启动槽基线，并在 `stock-firmware.conf` 的 `required` 中加入 `modem.mdt`、`modem_dtb.mdt`、`ipa_fws.mdt`，缺失时在救援屏提前拦截。
-- `scripts/bringup-check.sh` 与 `docs/FIRST_BOOT_CHECKLIST.md` 的 modem 检查改为 `dmailctl`/dmail/rmtfs/tqftpserv/`feature_map`，不再以 ModemManager/mmcli 为主。
+- `scripts/bringup-check.sh` 与 `docs/FLASHING.md` 附录 A 的 modem 检查改为 `dmailctl`/dmail/rmtfs/tqftpserv/`feature_map`，不再以 ModemManager/mmcli 为主。
 - 内核/DTS 基带审查：`remoteproc_mpss`、`ipa`、`rmtfs_mem`、QRTR/glink/rpmsg、`CONFIG_QCOM_OPLUS_PROJECT` 与固件路径齐全，无需额外 DTS 修改；memshare/下游 msm-imem 节点不是主线必需。
 - 验证：`phonewave-tail: all checks pass`；feature_map XML 提取逻辑在本机只读验证通过；两版 boot tail 已重新打包并包含上述配置。
 

@@ -1,5 +1,21 @@
 # OnePlus 15 (PLK110) — 100% 全硬件 / 全模块适配流程与进度
 
+## 状态一览（2026-12-25）
+
+- [x] 启动与 AD296 显示：debug 镜像经官方 `init_boot` rescue 路径真机启动，AD296 点亮/显示正常（0013–0015）
+- [ ] 完整 Denial 安装与首次启动：未执行（`userdata` 未写入，安装屏/加密/锁屏未验证）
+- [ ] 显示运行时：面板运行时识别（0020）与刷新率规则（0022）已合入 HEAD `55c180ba5`，新镜像 `1562eb59…`/`25844528…` 待真机回归
+- [ ] AOD / HBM / gamma / loading-effect / UIR / PWM mode2：内核已接部分控制，实际显示与真实 gamma 校准数据待真机/原厂数据
+- [ ] 触摸 / 按键 / 振动：既有真机记录可用，当前新镜像待复核；IR 发射与霍尔未验证
+- [ ] 无线：WCN7860 PMU PDC（0017a）已合入；蓝牙 UART18 已核实，0017b 否决不应用；Wi-Fi/BT/NFC 待真机
+- [ ] 音频：0018 内核链路就绪；topology/UCM 未打包，voice profile（原厂 ACDB）缺失，通话路由未通
+- [ ] 摄像头：0019 braun profile/role 就绪；四摄出流、对焦与色彩标定待真机，标定值不入库
+- [ ] 基带：dmail 配置与 feature map 已补；通话/短信/移动数据待真机，通话音频与 GNSS 缺口仍在
+- [ ] 指纹：内核电源/复位/中断节点齐全；用户态 `sensor.conf`、签名 TA、gatekeeper 缺失
+- [ ] 充电：PD 9 V/2 A、Qi、旁路/限充/OTG 已支持；SuperVOOC、PPS、UFCS、AirVOOC 等需固件协议与真机
+- [ ] USB gadget 预设（0025）与校色工具（0024）：补丁已生成并静态验证，预设默认不启动，待 phonewave 应用/真机
+- [ ] 离线验证与上游 PR：devices/check 在 `082c5e5fb` 通过；镜像静态/AVB 校验通过；上游 PR 待提交（见 `notes/upstream-pr-plan.md`）
+
 本文档用于跟踪 OnePlus 15（PLK110，SM8850 / kaanapali / infiniti）在 **Denial Mobile（Linux Perpetua + Phonewave + 官方 init_boot 安装器）** 上的全硬件适配进度。
 
 > 状态只按“有真机证据”更新；仅编译通过或配置存在不算完成。
@@ -31,19 +47,21 @@
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | 只读调研与恢复准备 | ✅ | 已确认 PLK110 分区、slot、设备树和关键差异；备份 boot chain / modem / bluetooth / persist / modemst 等并校验 |
-| 内核与设备树构建 | 🟡 | Linux Perpetua `7.3.10` 构建成功；本地 `plk110` 分支在 `e82798fd6`（含 `0001`–`0015`）之上合入 `0017a` WCN7860 PMU PDC、`0018` 音频、`0020` 面板运行时识别与 AC180 支持（HEAD `3b0553505`）；`0017b` 蓝牙 UART 迁移经 Android 运行时证据否决，不应用；`devices/check`（含 dt-schema）曾对 HEAD `3b0553505` 首次失败（0020 的 `fdt-handoff.yaml` `"*-string$"` 非法正则、`devices/check` 不认 `-string` 子节点）；0020 已修正为 `".*-string$"` 并扩展 `devices/check` 支持 `-string`（HEAD `082c5e5fb`），重跑 `devices/check infiniti` 全部 ok（含 `fdt-handoff: panel-name-string`、`dt-schema: no findings beyond devices/infiniti/dt-schema.known`）；checkpatch：`0017a`/`0018` 0 errors/0 warnings，`0020` 0 errors/1 warning（binding 应拆分为独立 patch 的告警） |
-| boot.img 打包与静态校验 | 🟡 | 2026-12-25 基于 PLK110 原厂 boot 模板构建 `boot-daily.img`（daily `7.3.10 #18`，SHA-256 `c3715a73…`）与 `boot-debug.img`（debug `7.3.10 #12`，`4d050850…`），AVB/解包静态校验通过；尚未刷入真机验证 |
+| 内核与设备树构建 | 🟡 | Linux Perpetua `7.3.10` 构建成功；本地 `plk110` 分支在 `e82798fd6`（含 `0001`–`0015`）之上合入 `0017a` WCN7860 PMU PDC、`0018` 音频、`0020` 面板运行时识别与 AC180 支持、`0022` AD296 刷新率切换规则（HEAD `55c180ba5`）；`0017b` 蓝牙 UART 迁移经 Android 运行时证据否决，不应用；`devices/check`（含 dt-schema）曾对 HEAD `3b0553505` 首次失败（0020 的 `fdt-handoff.yaml` `"*-string$"` 非法正则、`devices/check` 不认 `-string` 子节点）；0020 已修正为 `".*-string$"` 并扩展 `devices/check` 支持 `-string`（HEAD `082c5e5fb`），重跑 `devices/check infiniti` 全部 ok（含 `fdt-handoff: panel-name-string`、`dt-schema: no findings beyond devices/infiniti/dt-schema.known`）；checkpatch：`0017a`/`0018`/`0022` 0 errors/0 warnings，`0020` 0 errors/1 warning（binding 应拆分为独立 patch 的告警） |
+| boot.img 打包与静态校验 | 🟡 | 2026-12-25 基于 PLK110 原厂 boot 模板构建含 0022 的 `boot-daily.img`（SHA-256 `1562eb59…`）与 `boot-debug.img`（`25844528…`），AVB/解包静态校验通过；尚未刷入真机验证（此前 0020 后镜像 `c3715a73…`/`4d050850…` 亦未刷入） |
 | Denial 通用镜像 | ✅ | `denial-mobile-2026.12.20.zip` 校验并解压，含 `userdata.img`、`init_boot.img`、`flash.sh` |
-| AD296 面板核心初始化 | ✅ | `0013`–`0015` 修复后已在真机验证正常点亮与显示：2026-12-25 刷入 debug `7.3.10 #10`（默认刷新率；同批 daily `#16` 仅构建、未单独真机验证）；后续最终干净镜像 `#17`/`#11` 与 `0020` 后的新镜像 `#18`/`#12` 尚未真机验证 |
+| AD296 面板核心初始化 | ✅ | `0013`–`0015` 修复后已在真机验证正常点亮与显示：2026-12-25 刷入 debug `7.3.10 #10`（默认刷新率；同批 daily `#16` 仅构建、未单独真机验证）；后续最终干净镜像 `#17`/`#11`、`0020` 后镜像 `#18`/`#12` 与 `0022` 后新镜像（`1562eb59…`/`25844528…`）尚未真机验证 |
 | AD296 AOD / low-power / HBM / gamma / dynamic-float | 🟡 | 补丁 `0004` 已接入 AD296 的 lp1/nolp、aod high/low、ulp、HBM、gamma 占位与 dynamic-float 序列并编译通过；尚未真机验证 |
-| AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation） | 🟡 | 补丁 `0006` 已接入精确命令表与可选 sysfs 控制；`notes/ad296-refresh-rate-capture.md` 记录了原厂 Android 抓取结果（165 Hz 使用 compensation、部分 compensation 数组末尾多一包 `04 FF 5A A5 00`、切换规则待调整），建议改动尚未实施；尚未真机验证 |
+| AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation） | 🟡 | 补丁 `0006` 已接入精确命令表与可选 sysfs 控制；`0022` 已按原厂规则实现刷新率切换（源/目标含 165 Hz 用目标 compensation，其余目标 timing-switch；`timing_switch_compensation` 保留为强制 compensation 调试覆盖，见 `notes/display.md` Part 4）；仍未删除 compensation 数组末尾多余的 `04 FF 5A A5 00`、仍追加 `adfr-min-fps-5`，发送模式（HS/LP、wait）待确认；尚未真机验证 |
 | AD296 PWM mode2 / bigdc / gamma 校准数据 | ⬜ | PWM mode2、big-DC 及真实 gamma 校准数据尚未移植；gamma 当前仅为 DTBO 全零占位，不建议启用 |
 | 面板运行时识别（AD296 / AA601 / AC180） | 🟡 | 补丁 `0020` 通过 fdt-handoff `*-string` 传递 `oneplus,panel-name` 运行时选择面板，DT model 改为 `OnePlus 15 (infiniti)`；AD296 保持已验证配置，AA601 数值不变，AC180 新增 1264x2780@120 Hz RGB DSC（无 AOD/低功耗/ULP）；AA601 与 AC180 尚未真机验证 |
-| 首启诊断与构建脚本 | ✅ | `scripts/bringup-check.sh`、`docs/FIRST_BOOT_CHECKLIST.md`、`docs/BUILDING.md`、`scripts/build-boot-local.sh` 已就绪并通过脚本语法/端到端静态验证 |
+| 首启诊断与构建脚本 | ✅ | `scripts/bringup-check.sh`、`docs/FLASHING.md`（附录 A 首次启动验证清单）、`docs/BUILDING.md`、`scripts/build-boot-local.sh` 已就绪并通过脚本语法/端到端静态验证 |
 | 全硬件功能验证 | 🟡 | 已通过官方 `init_boot` rescue 路径真机启动并验证 AD296 显示；触摸、按键、振动与充电等有既有真机记录（见各模块），其余模块与 2026-12-25 新镜像仍需真机逐项验证 |
 | 公开文档与仓库 | ✅ | 中英文 README、OUTLINE、补丁与本文档整理在 `AskaEth/plk110-denial`（远端只保留脱敏版本）；上游 `denialwm/linux-perpetua` 已有 `devices/infiniti`，设备已列入 denialwm Perpetua 设备列表（21 devices） |
+| 离线验证与上游 PR | 🟡 | `notes/offline-validation.md`、`notes/phonewave-offline-check.md`、`notes/upstream-pr-plan.md` 已完成；`devices/check` 在 `082c5e5fb` 全部 ok，新镜像通过离线静态/AVB 校验；上游 PR 待提交 |
+| USB gadget 预设与校色工具 | 🟡 | `patches/0024` phone-display-color（按面板选择 QDCM 生成 GC LUT）与 `patches/0025` phonewave USB gadget 预设（默认不启动）已生成并离线验证，尚未应用到 phonewave/真机 |
 
-当前最近一次构建产物（2026-12-25）：`boot-daily.img` SHA-256 `c3715a73817c0520bfc52e0e04b3fb3709c43ec51c73c50b43db2ed53e111a99`、`boot-debug.img` SHA-256 `4d0508508128f9627826fe5aed6911384b126a3884863bc200c347951aff6f8e`，均通过 AVB/解包静态校验；尚未刷入真机验证。
+当前最近一次构建产物（2026-12-25，含 `0022`）：`boot-daily.img` SHA-256 `1562eb59178709011fc07f6e71c526eaa8cf1475a7cbbe8da79e29085115de5b`、`boot-debug.img` SHA-256 `258445285086f1b6b6af4094e562df75f04244892e980a5d300e6b9de43fd83f`，均通过 AVB/解包静态校验；尚未刷入真机验证。
 
 ## 2. 全硬件 / 全模块清单
 
@@ -68,17 +86,17 @@
 
 | 模块 | 当前状态 | 待做 / 风险 | 验证目标 |
 | --- | --- | --- | --- |
-| 面板 AD296 P-3-A0020 核心点亮 | ✅ | `0013`–`0015` 修复后已在真机验证正常点亮与显示（2026-12-25，默认刷新率，debug `7.3.10 #10` 真机刷入；同批 daily `#16` 仅构建）；`0020` 保持 AD296 的 DSC/时序/初始化数值不变，新镜像 `#18`/`#12` 待回归 | 开机亮屏、颜色/分辨率正确、无花屏 |
+| 面板 AD296 P-3-A0020 核心点亮 | ✅ | `0013`–`0015` 修复后已在真机验证正常点亮与显示（2026-12-25，默认刷新率，debug `7.3.10 #10` 真机刷入；同批 daily `#16` 仅构建）；`0020`/`0022` 保持 AD296 的 DSC/时序/初始化数值不变（0022 仅改刷新率切换规则），新镜像待回归 | 开机亮屏、颜色/分辨率正确、无花屏 |
 | 面板 AA601 / AC180 与运行时识别 | 🟡 | `0020` 按 bootloader 传入的 `oneplus,panel-name` 运行时选择 AD296/AA601/AC180，DT model 改为 `OnePlus 15 (infiniti)`；AA601 数值未变，AC180 新增 1264x2780@120 Hz RGB DSC（无 AOD/低功耗/ULP）；AA601/AC180 均未真机验证 | 在 AA601/AC180 上确认 `panel model:` 日志、点亮与显示 |
-| DSI / DSC / 60–165 Hz | 🟡 | AD296 native 4:2:2 DSC 与默认刷新率已在真机正常显示；60/90/120/144/165 Hz 逐档切换尚未真机验证；`notes/ad296-refresh-rate-capture.md` 给出原厂切换规则参考（165 Hz 走 compensation、部分 compensation 数组末尾多一包 `04 FF 5A A5 00`、切换后追加 ADFR min-fps 的差异），主线尚未按此修改 | `modetest` 列出模式、关键刷新率切换 |
+| DSI / DSC / 60–165 Hz | 🟡 | AD296 native 4:2:2 DSC 与默认刷新率已在真机正常显示；60/90/120/144/165 Hz 逐档切换尚未真机验证；`0022` 已按原厂规则实现切换（源/目标含 165 Hz 用目标 compensation，其余目标 timing-switch；见 `notes/display.md` Part 4）；遗留：compensation 数组末尾多余 `04 FF 5A A5 00`、切换后无条件追加 `adfr-min-fps-5`、HS/LP 发送模式待确认 | `modetest` 列出模式、关键刷新率切换 |
 | 背光与亮度 | 🟡 | 沿用现有 DCS 背光控制；需确认 AD296 亮度范围 | 亮度调节、最低/最高亮度 |
-| HBM / DC 调光 / gamma / 色彩 | 🟡 | HBM、gamma 占位、dynamic-float（`0004`）与 loading-effect/UIR（`0006`）已接入；PWM/DC mode2、big-DC 与真实 gamma 校准数据待补 | 各亮度与色彩模式验证 |
-| AOD / 息屏显示 | 🟡 | AD296 lp1/nolp、aod high/low、ulp 序列已加入 `0004`；`0006` 增加可选 timing-switch-compensation/ADFR 控制；pwm-mode2 AOD 路径待补；AC180 不提供 AOD/低功耗；未真机验证 | 锁屏息屏、唤醒恢复 |
+| HBM / DC 调光 / gamma / 色彩 | 🟡 | HBM、gamma 占位、dynamic-float（`0004`）与 loading-effect/UIR（`0006`）已接入；PWM/DC mode2、big-DC 与真实 gamma 校准数据待补；`0024` phone-display-color 可按面板选择 QDCM 生成 GC LUT（离线验证，未真机） | 各亮度与色彩模式验证 |
+| AOD / 息屏显示 | 🟡 | AD296 lp1/nolp、aod high/low、ulp 序列已加入 `0004`；`0006` 增加可选 timing-switch-compensation/ADFR 控制，`0022` 将 compensation 纳入原厂切换规则（sysfs 保留为调试覆盖）；pwm-mode2 AOD 路径待补；AC180 不提供 AOD/低功耗；未真机验证 | 锁屏息屏、唤醒恢复 |
 | HDR / 色彩管理 | ⬜ | 面板节点含 HDR 属性；Denial 合成器侧需验证 | HDR 内容与 EDID/10-bit 输出 |
 | GPU Adreno 840 | 🟡 | 需要内核 GPU 驱动 + Mesa/turnip + GPU 固件（已准备 tail 固件） | `glxinfo`/`vulkaninfo`、渲染与 suspend |
 | 视频硬件编解码 | 🟡 | 依赖 Venus/视频驱动与固件 | H.264/HEVC/VP9/AV1 解码与编码 |
 | DisplayPort over USB-C | 🟡 | 依赖 USB-C/DP PHY 与面板/合成器 | 外接显示器、MST dock |
-| 触摸 Synaptics S3910 (SPI) | ✅ | `syna,s3910`，SPI19，240 Hz；`notes/touch-input.md` 离线审查无需内核改动；phonewave `FEATURES.md` 记录 2026-12-13 真机 Touch、亮屏唤醒、双击唤醒可用；当前新镜像待复核 | 单点/多点、边缘、休眠唤醒 |
+| 触摸 Synaptics S3910 (SPI) | ✅ | `syna,s3910`，SPI19，240 Hz；`notes/hardware.md` Part 1 离线审查无需内核改动；phonewave `FEATURES.md` 记录 2026-12-13 真机 Touch、亮屏唤醒、双击唤醒可用；当前新镜像待复核 | 单点/多点、边缘、休眠唤醒 |
 | 电源键 / 音量键 / 组合键 | ✅ | 电源=PMK8850 pwrkey，音量+=pon_resin，音量-=PMH0101 GPIO6，Plus=TLMM97 `KEY_PROG1`；无 alert slider；`FEATURES.md` 记录 2026-12-13 Keys 可用 | 按键事件、长按、恢复组合键 |
 | 指纹（OPLUS UFF） | 🟡 | DT/驱动/电源节点齐全（`OPLUS_UFF_FP`）；缺用户态 `sensor.conf`、签名 TA、`denial/fingerprint.json`、gatekeeper/secure-storage，传感器家族待确认；`FEATURES.md` 记录 partial | 录入、解锁、失败重试 |
 | 振动 / 线性马达 | ✅ | PMIH0108 LRA + `qcom-spmi-haptics` + `hapticd`；`FEATURES.md` 记录 2026-12-14 Haptics 可用（vmax 1600 mV，LRA 7690 us） | 触感反馈与强度 |
@@ -103,7 +121,7 @@
 | Bluetooth WCN7860 (hci_qca) | 🟡 | 已核实主线 `&uart18` 正确：Android 运行时 Bluetooth HAL 打开 `/dev/ttyHS0` → `1994000`（SE18/uart18）；`0017b`（迁移到 SE20/`uart20`）不应应用；`0017a` PDC 已合入；tail 使用通用 `brhbtnv20.bin`，board id 特定 NVM 待确认；当前镜像未真机验证 | 扫描、配对、音频、休眠重连 |
 | NFC NXP SN220T | 🟡 | stock 为 SN220T（`nxp-nci`，i2c21 0x28，GPIO 34/35/75）；`NFC_NXP_NCI_I2C=m` 与 `neard` 在镜像中；未在当前 mainline 镜像复核；stock `nxp,sn-vbat`/GPIO174 未建模 | 读卡、开关、nfcpy/服务测试 |
 | GNSS / GPS | ❌ | OnePlus 15 上 dmail 的 LOC session 被 modem 以 `GeneralError` 拒绝；需 QMI LOC 适配，离线配置不能解决 | 冷/热启动定位 |
-| IR 红外发射 | 🟡 | `LIRC` + `IR_SPI` + `ir-spi` 节点/引脚已齐，`notes/touch-input.md` 未发现内核缺口；尚未在 infiniti 真机验证；L9B 3.2 V 供电、默认占空比/极性待确认 | 发射与接收设备验证 |
+| IR 红外发射 | 🟡 | `LIRC` + `IR_SPI` + `ir-spi` 节点/引脚已齐，`notes/hardware.md` Part 1 未发现内核缺口；尚未在 infiniti 真机验证；L9B 3.2 V 供电、默认占空比/极性待确认 | 发射与接收设备验证 |
 | USB Device / Host / OTG | 🟡 | DWC3 + QMP USB3/DP PHY；OTG 反向 5 V 由 `qcom_battmgr` 支持；需 runtime PM 验证 | ADB/SSH gadget、U 盘、键盘、DP |
 | USB PD 固定 9 V / 旁路 / 限充 | ✅ | mainline `qcom_battmgr` 支持 PD 9 V/2 A、`charge_behaviour=inhibit-charge`、75/80% 限充与 OTG boost；`FEATURES.md` 记录 devices-4 真机可用；当前新镜像待复核 | `phone-charge HOST`、PD 档位、重插保持 |
 | 快充协议（PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC） | ❌ | 需要 ADSP 固件握手、认证、温控闭环与真实充电器；主线未实现，`notes/fastcharge.md` 给出缺口与验证计划，`patches/0021` 提供只读诊断工具 `phone-charge` | 需固件 + 真机 |
@@ -225,32 +243,114 @@
 - **面板差异与 `0020` 静态校验 caveat**：OnePlus 15 同主板可装 AA601、AD296 或 AC180 面板；PLK110 实测为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`）。补丁 `0020` 通过 fdt-handoff `*-string` 把 bootloader 的 `panel-name` 传入 DT，运行时选择面板，并把 DT model 改为 `OnePlus 15 (infiniti)`；AD296 数值保持不变，AA601 数值不变，AC180 新增 1264x2780@120 Hz RGB DSC（无 AOD/低功耗/ULP）。AD296 默认刷新率已在真机验证正常显示（debug `7.3.10 #10`）；AA601 与 AC180 尚未真机验证。**静态校验**：`0020` 早期版本曾使 `devices/check` 失败（非法正则与 `-string` 节点规则）；修正为 `".*-string$"` 并在 `devices/check` 增加 `-string` 校验后（HEAD `082c5e5fb`），重跑 `devices/check infiniti` 全部 ok，含 `panel-name-string` 与 dt-schema 无新增 finding。checkpatch 结果：`0017a`/`0018` 0 errors/0 warnings，`0020` 0 errors/1 warning（binding 应拆分为独立 patch）。
   - AD296 与 AA601 的 off-command、时序、DSC、PHY timings 和 timing-switch 命令一致，on-command 不同，60/90/120/144/165 各 timing 差异集中在 rate 设置命令块；
   - 补丁 `0004` 已接入 AD296 的 AOD / low-power / HBM / gamma 占位 / dynamic-float 序列；补丁 `0006` 已接入 loading-effect/UIR、ADFR min-fps、per-rate timing-switch 与可选 timing-switch-compensation；**PWM mode2 / big-DC / 真实 gamma 校准数据仍未移植**，gamma 序列在 DTBO 中为全零占位，拿到真实校准数据前不要启用；
-  - `notes/ad296-refresh-rate-capture.md` 记录原厂 Android 抓取结果：165 Hz 走 compensation，`compensation_60/90/120/165_cmds` 末尾比厂商多一包 `04 FF 5A A5 00`，切换后无条件追加 `adfr-min-fps-5` 与厂商不一致，发送模式（HS/LP、wait）待确认；相关修改建议均未实施。
+  - `notes/display.md` Part 3/4 记录原厂抓取结果与 `0022` 实现：165 Hz 走 compensation、其余目标 timing-switch（`0022` 已实现，sysfs `timing_switch_compensation` 保留为强制 compensation 调试覆盖）；`compensation_60/90/120/165_cmds` 末尾仍比厂商多一包 `04 FF 5A A5 00`，切换后仍无条件追加 `adfr-min-fps-5`，发送模式（HS/LP、wait）待确认；上述遗留项尚未修改。
 - **蓝牙 UART**：Android 运行时只读核实 Bluetooth HAL 打开 `/dev/ttyHS0` → `1994000`（SE18/`uart18`），与上游 `c147fba272` 及 FEATURES 真机记录一致；主线现有 `&uart18` 正确，补丁 `0017b`（迁移到 SE20/`uart20`）不应应用。`0017a` 仅补 WCN7860 PMU PDC，与 UART 无关，已合入。
 - **固件基线**：PLK110 `modem` 分区固件哈希与上游默认基线不同；`stock-firmware` 只警告不阻止，但应使用 PLK110 自己的 `stock-firmware.sha256`。Wi-Fi/BT tail 目前使用来自 slot B 的通用 `board.bin`（`bdwlan.elf`）与 `brhbtnv20.bin`，非按 board id 的 `bdwlan.eXX`/`brhbtnv20.bXX`；真机需确认射频校准与灵敏度，必要时替换。
 - **数据丢失风险**：原厂没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`；刷机前必须备份并确认。
 - **安装器兼容性**：当前使用官方通用 `init_boot.img` 与 `userdata.img`；如后续自建 `userdata.img`，需在独立 Linux 环境按 Phonewave 镜像流程构建。
 - **构建环境注意**：`erofs-utils 1.4` 不支持 `-b4096` 时需去掉该参数；模块必须 strip（`INSTALL_MOD_STRIP=1`），否则 tail 超出 boot 分区。
-- **音频与充电缺口**：补丁 `0018` 已补耳机/HPH/MBHC/USBSS 与 DMIC/VA Capture 内核链路，但 topology/UCM 草稿未打包，voice profile 依赖原厂 ACDB；充电侧 PD 9 V/2 A、Qi、旁路、限充与反向无线已覆盖，PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC 与电池温度降流需固件与真机。详见 `notes/audio.md`、`notes/fastcharge.md` 与 `CAPABILITY_GAPS.md`。
+- **音频与充电缺口**：补丁 `0018` 已补耳机/HPH/MBHC/USBSS 与 DMIC/VA Capture 内核链路，但 topology/UCM 草稿未打包，voice profile 依赖原厂 ACDB；充电侧 PD 9 V/2 A、Qi、旁路、限充与反向无线已覆盖，PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC 与电池温度降流需固件与真机。详见 `notes/audio.md`、`notes/fastcharge.md` 与本文第 5 节。
 - **上游状态**：上游 `denialwm/linux-perpetua` 已有 `devices/infiniti`，设备已列入 denialwm Perpetua 设备列表（21 devices）；安装介质与设备配置仍属于适配中状态，任何真机变化都要有日志与恢复证据。
+- **USB gadget 预设（0025）**：`patches/0025-phonewave-usb-gadget-presets.patch` 增加可通过配置启用的 gadget 预设，默认不自动启动；待应用到 phonewave 与真机验证，详见 `notes/usb-gadget.md`。
+- **校色数据与工具（0024）**：`patches/0024-phonewave-phone-display-color.patch` 按面板选择 QDCM 并生成 1024 项 GC LUT，离线验证通过；未在真机加载，详见 `notes/hardware.md` Part 3。
 
-## 5. 进度日志
+## 5. 能力缺陷与未验证项（原 CAPABILITY_GAPS.md）
+
+最后更新：2026-12-25
+
+范围：OnePlus 15（PLK110 / infiniti）Denial Mobile 适配中，当前已识别的能力缺陷、设计限制和必须真机/外部条件才能关闭的项目。状态以静态检查和公开参考实现为依据；已由 phonewave `FEATURES.md` 记录的真机结果在表中标注，未真机验证的项目不标为可用。本轮依据 `notes/{hardware,wireless,audio,panel-universal,fastcharge,display}.md` 与 `patches/0017a`–`0025` 更新。
+
+### 5.1 基带 / 移动通信
+
+| 能力项 | 类型 | 当前状态 | 原因 / 缺口 | 离线能否补 |
+| --- | --- | --- | --- | --- |
+| 2G / 3G / 4G / 5G 驻网、频段与载波聚合 | 未验证 + 外部依赖 | 🟡 未真机验证 | 取决于 modem 固件、SIM、运营商、区域网络与射频校准；dmail 支持网络类型设置（含 5G SA/NSA 判定），但无法软件保证所有频段/运营商 | 只能补配置/诊断，实际能力必须真机与 SIM/网络验证 |
+| 移动数据（rmnet + IPA） | 未验证 | 🟡 配置已补，待真机 | `dmail/device.toml`（IPA/DPM/QMAP）与 `modem=dmail` 已加入 boot tail；尚未真机验证 IPA/rmnet 通路 | 配置已离线补；最终连通性需真机 |
+| 短信 SMS | 未验证 | 🟡 配置已补，待真机 | dmail 的 WMS 已实现，`dmail/device.toml` 与 `modem=dmail` 已补入 tail；依赖 SIM 解锁与驻网 | 配置已离线补；需真机收发验证 |
+| 语音通话（CS/VoLTE） | 外部依赖 + 音频缺口 | 🟡 基带配置已补，待真机 | `dmail/device.toml` 与 `modem=dmail` 已补；VoLTE 依赖运营商 PDC/IMS 支持、modem 固件与正确的 `[ims]` 字段；通话音频另见下行 | 基带配置可离线补；VoLTE 注册依赖运营商；通话音频需 voice profile/UCM |
+| 通话音频（听筒/扬声器/麦克风/免提） | 能力缺口 | ⬜ 当前不可用 | 补丁 `0018` 已补 HPH/耳机/MBHC/USBSS 与 AMIC/DMIC（VA Capture）内核链路，但仍缺 `devices/infiniti/audio/voice.toml`、`OnePlus-15-voice.bin`（依赖原厂 ACDB，当前不在 vault）与 UCM `Voice Call` verb；`callaudio` 无可切换 profile；听筒走顶部 TFA9865 还是 WCD939x EAR 未确认 | 可离线准备 topology/UCM 草稿与 voice profile 生成链；实际路由、回声消除和音量需真机调试 |
+| 双卡双待 | 设计限制 | 🟡 仅单卡激活 | dmail 设计为一次启用一张 SIM，可通过设置切换卡槽，不支持同时双卡待机 | 需 dmail/用户态架构开发，非当前配置可补 |
+| eSIM / eUICC | 未实现 | ⬜ 不可用 | 需要 LPA/eUICC 用户态服务与 modem 侧配置，当前未实现/未验证 | 不能仅靠当前离线配置补齐 |
+| GNSS / 定位 | 能力缺陷/阻塞 | ❌ 当前不可用 | 见下方 §5.3.1：OnePlus 15 上 dmail 的 LOC session 被 modem 以 GeneralError 拒绝 | 需 QMI LOC 适配，离线配置不能解决 |
+| 基带内核/DTS 链路（MPSS remoteproc、IPA、QRTR、rmnet） | 未验证 | 🟡 静态审查无缺口 | 设备树和模块已配置 `remoteproc_mpss`、`ipa`、`rmtfs_mem`、`rmnet`、`qrtr`、`q6v5_pas`、`CONFIG_QCOM_OPLUS_PROJECT` 等；与同 SoC 参考一致，PAS 认证与 modem 固件行为需真机 | 无需离线改 DTS；真机验证 |
+| IMEI / modem feature map（`oplus-project`） | 集成缺口（已离线补，待真机） | 🟡 服务已加入 tail | `oplus-project` 只分配 SMEM item，不填充 XML `<Feature>`；无内容会导致 modem 无 IMEI。已加 `dmail/feature-map` + `oplus-feature-map.service`，启动 modem 前从 `oplusreserve1` 提取 XML 写入 sysfs | 离线逻辑已补；实际写入/IMEI 识别需真机 |
+
+### 5.2 蓝牙与蓝牙音频
+
+| 能力项 | 类型 | 当前状态 | 原因 / 缺口 | 离线能否补 |
+| --- | --- | --- | --- | --- |
+| 蓝牙控制器（WCN7860 / hci_qca） | 未验证 | 🟡 配置就绪（当前镜像待验证） | 固件 `brhbtfw20.tlv`/`brhbtnv20.bin` 已打包，`radio-addr` 设置地址；补丁 `0017a` 补 WCN7860 PMU PDC（HEAD 已含）；tail 使用通用 `brhbtnv20.bin`，board id 特定 NVM 待确认；当前构建未真机验证 | 需真机 |
+| 蓝牙 UART 端口（WCN7860） | 已核实 | ✅ `uart18` 正确 | 2026-12-25 Android 运行时只读核实：Bluetooth HAL 打开 `/dev/ttyHS0` → `1994000`（SE18/`uart18`）；主线现有 `&uart18` 正确，`patches/0017b`（迁移到 SE20/`uart20`）不应应用 | — |
+| SBC | 软件已支持 | 🟡 未真机协商验证 | PipeWire 基础 A2DP codec | 需耳机真机验证 |
+| AAC | 软件已支持 | 🟡 未真机协商验证 | PipeWire/BlueZ AAC 支持，取决于耳机支持 | 需耳机真机验证 |
+| aptX / aptX HD | 软件已支持 | 🟡 未真机协商验证 | PipeWire + libfreeaptx 提供 aptX/aptX HD/aptX LL 系列 | 需耳机真机验证 |
+| LDAC | 软件已支持 | 🟡 未真机协商验证 | PipeWire + libldac；取决于耳机支持 | 需耳机真机验证 |
+| **aptX Adaptive** | **能力缺陷** | ❌ 不支持 | 当前 PipeWire/libfreeaptx 无可用开源 Adaptive 编解码实现，镜像未包含对应插件 | 不能靠内核配置补；需要引入可用的编解码库/插件（受许可与实现限制） |
+| **LHDC** | **能力缺陷** | ❌ 不支持 | 镜像和 PipeWire 未包含 LHDC 编解码库/插件，手机不会提供该 A2DP endpoint | 不能靠内核配置补；需要额外编解码实现与打包 |
+| mSBC / LC3（HFP / LE Audio） | 软件已包含，硬件未验证 | 🟡 未验证 | HFP mSBC 和 LC3 软件 codec 已包含；LE Audio/LC3 实际可用性取决于 WCN7860 控制器与耳机 | 需真机验证 |
+
+### 5.3 USB-C DisplayPort 音视频
+
+| 能力项 | 类型 | 当前状态 | 原因 / 缺口 | 离线能否补 |
+| --- | --- | --- | --- | --- |
+| DP 视频输出（USB-C Alt Mode） | 未验证 | 🟡 配置就绪 | `mdss_dp0`、QMP combo PHY、PMIC GLINK connector、`typec_dp_altmode`/`wcd939x-usbss` 配置齐全；上游参考已验证 dock 输出，当前构建未真机验证 | 需真机与显示器/扩展坞验证；视频链路本身无明显软件缺口 |
+| **DP 音频输出** | **能力缺陷** | ❌ 当前不可用 | 内核 DAI link 已补（补丁 `0012`），`0018` 补 USB-C 模拟耳机（HPH/MBHC/USBSS）内核路径；但官方 rootfs 与 phonewave 尚未打包 OnePlus-15 的 AudioReach topology（`qcom/kaanapali/OnePlus-15-tplg.bin`）和 UCM（`OnePlus-15/HiFi.conf`）；草稿已离线编译但未打包/未真机验证 | 可离线完成 topology/UCM 草稿并打包；实际出声需真机与支持音频的 DP sink |
+| DP 音频高规格/多声道 | 限制 | ⬜ 未支持 | `sc8280xp` 机器驱动当前将 BE 固定为 48 kHz / 2 声道；需扩展 convert 属性或调整机器驱动 | 后续可修改驱动/DTS；非当前首要缺口 |
+| USB ACM 串口 + ECM 网卡同时启用 | 部分真机验证 | 🟡 ACM 已可用，ECM 未验证 | debug 镜像已在真机通过 rescue shell 验证 Type-C ACM 串口可用（2026-12-25）；ECM 网卡尚未真机枚举验证；两版均保留 ACM+ECM，debug 额外启用 ACM 内核 console | 需真机验证 ECM |
+
+#### 5.3.1 Wi-Fi 7 与 GNSS / GPS
+
+| 能力项 | 类型 | 当前状态 | 原因 / 缺口 | 离线能否补 |
+| --- | --- | --- | --- | --- |
+| Wi-Fi（WCN7860 / ath12k） | 未验证 | 🟡 配置基本齐全，待真机 | `ath12k` + `ath12k_wifi7` 模块、`WCN7860/hw2.0` 固件（amss/m3/board/aux/regdb）和 PCIe 节点已打包；补丁 `0017a` 补 `wcn7860-pmu` AOSS PDC S2J1（HEAD 已含）；`board-2.bin` 缺失会回退通用 `board.bin`（slot B `bdwlan.elf`），非按 board id；`qcom,no-dbs` 未设置；当前构建未真机验证 | 需真机；可先用 `iw`/`nmcli` 验证 |
+| Wi-Fi/BT 固件与校准（board.bin / brhbtnv20.bin） | 风险 | 🟡 通用文件 | tail 使用通用 `bdwlan.elf` 与 `brhbtnv20.bin`，非 `bdwlan.eXX`/`brhbtnv20.bXX`；可能影响射频校准/灵敏度，需真机确认 board id | 确认后替换为 board-id 特定文件并补入 tail |
+| Wi-Fi 7（802.11be / EHT） | 硬件/驱动支持，特性未逐项验证 | 🟡 部分验证参考 | ath12k 支持 802.11be（wifi7 模块），同 WCN7860 参考设备验证过 160 MHz EHT 2x2；320 MHz、MLO、6 GHz 与 AP/路由器/地区 regdb 相关，当前未逐项验证 | 需真机、Wi-Fi 7 路由器与法规配置验证；不能声称所有 Wi-Fi 7 特性“完美” |
+| GNSS / GPS（modem QMI LOC） | 能力缺陷/阻塞 | ❌ 当前不可用（OnePlus 15 已知 session 拒绝） | `dmail/device.toml` 已补，但 `services/modem/dmail/src/location.rs` / `DESIGN.md` 记录：OnePlus 15（SM8850）可注册 privileged client，随后 LOC session 返回 `GeneralError`；上游参考 GNSS 为 partial，等 `linux-perpetua #144` 与 modem 相关 PR | 需要 QMI LOC client/session 协议工作或 modem/用户态适配；仅靠当前离线配置无法解决 |
+| GNSS 冷启动辅助（XTRA/粗定位） | 限制 | ⬜ 未验证 | 依赖数据网络下载 XTRA、时间同步与可选 Wi-Fi 定位；无粗定位时冷启动可能需要数分钟 | 需要真机与网络条件验证 |
+
+### 5.4 其他已明确的未完成项
+
+| 能力项 | 类型 | 当前状态 | 原因 / 缺口 |
+| --- | --- | --- | --- |
+| 有线快充协议（PD/QC 12 V、PPS、UFCS、SuperVOOC 120 W） | 能力缺陷 | ❌ 未实现 | 主线仅支持 PD 固定 9 V/2 A（18 W 预算）与 5 V DCP；PD/QC 12 V（36 W）、PPS（11 V/5 A）、UFCS、SuperVOOC 需 ADSP 固件握手、认证与温控闭环；`notes/fastcharge.md` §4.3/§7 给出路线，需真实充电器与真机 |
+| 无线快充（AirVOOC / AirSVOOC 50 W）、电池温度降流、无线 FOD / 磁吸对齐 | 能力缺陷 | ❌ 未实现 | mainline 支持 Qi BPP/EPP 与反向无线，但不发送厂商无线快充握手/FOD/CP 配置，也无电池温度到充电电流的链路；`magcvr_mkh100a` 未适配 |
+| 已覆盖的充电能力 | 已验证（FEATURES 记录） | ✅ 主线已支持 | PD 固定 9 V/2 A、Qi BPP/EPP、反向无线、旁路（`charge_behaviour`）、75/80% 限充、连接器过温限流、OTG boost；`FEATURES.md` 记录 devices-4/devices-19 真机结果；`patches/0021` 新增只读诊断工具 `phone-charge`，当前新镜像待复核 |
+| 音频用户态（topology / UCM / voice） | 能力缺口 | 🟡 草稿/部分 | `0018` 已补内核音频链路；topology/UCM 草稿离线编译通过但未打包；缺 `voice.toml`/`OnePlus-15-voice.bin`（原厂 ACDB 不在 vault）与 `VoiceCall` verb；TFA9865 I2S SD0/SD1、AMIC/DMIC 物理映射与增益、听筒路径待真机确认 |
+| AD296 PWM mode2 / big-DC / 真实 gamma 校准数据；刷新率切换规则 | 能力缺陷 | ⬜ 未移植（切换规则 0022 已实现） | 缺少原厂校准数据与状态机；`0022` 已实现原厂切换规则（165 Hz 用目标 compensation、其余目标 timing-switch，见 `notes/display.md` Part 4），但 compensation 数组末尾多余 `04 FF 5A A5 00` 未删、切换后仍追加 `adfr-min-fps-5`、HS/LP 发送模式待确认；gamma 为全零占位，不建议启用 |
+| 面板 AA601 / AC180 与运行时识别 | 未验证 | 🟡 代码就绪 | `0020` 已实现运行时 `oneplus,panel-name` 识别与 AC180 支持，DT model 改为 `OnePlus 15 (infiniti)`；仅 AD296 真机验证，AA601/AC180 未验证；AC180 无 AOD/低功耗/ULP |
+| 相机标定与用户态 | 未验证/缺口 | 🟡 | Denial 使用 `braun` 相机栈；`0019` 已补 IMX906/IMX709/S5KJN5 的 sensor profile 与三颗后摄 role；三颗后摄 zoom/对焦/CCM/shading、前摄 role 与实拍调参需真机测量，设备标定值不入公开仓库 |
+| 指纹用户态 | 未验证/缺口 | 🟡 内核就绪 / ⬜ 用户态 | DT/驱动/电源节点齐全，但缺 `fingerprint/sensor.conf`、签名 TA、`denial/fingerprint.json`、gatekeeper/secure-storage；传感器家族（Goodix 超声？）待确认 |
+| 触摸 / 按键 / 振动 / IR / 霍尔及变体 | 部分已验证 | ✅/🟡 | `notes/hardware.md` Part 1：S3910 触摸、侧键、PMIH0108 振动有真机记录（FEATURES 2026-12-13/14）；IR 发射、霍尔阈值检测与 17×38 触摸变体（panel_type 10）未验证；触摸固件更新/恢复不支持 |
+| NFC 与无线前端 | 未验证/风险 | 🟡 | SN220T + `nxp-nci` i2c21 配置、`neard` 已在镜像，未在当前 mainline 镜像复核；stock `nxp,sn-vbat`/GPIO174 与 `nfc_bob1_cell` 未建模；Wi-Fi/BT 固件使用通用 board/NVM 文件 |
+| 热管理 / BCL 早启 | 限制 | 🟡 | 热敏 ADC 模块在 rootfs 挂载后才加载，早启/救援阶段缺少 `skin`/`xo` critical 与口温限流；BCL `=m` 且主线每路 2 级（stock 3 级），阈值沿用 bootloader |
+| 其他硬件模块（传感器服务、加密、Droidloom 等） | 未验证/部分缺口 | 🟡/⬜ | 详见本文第 2 节；需要真机逐项验证与后续修复 |
+
+### 5.5 说明
+
+- 标为“未验证”的项目表示代码/配置存在但没有真机证据，不等于已知可用。
+- 标为“能力缺陷/设计限制/未实现”的项目才是当前没有实施方案或在现有架构下不能直接支持的能力。
+- 标为“FEATURES 记录”的项目有 phonewave `FEATURES.md` 的真机记录，但 2026-12-25 新镜像仍需复核。
+- 清单只记录通用 PLK110/项目状态，不包含设备序列号、IMEI、MAC、私有固件或本地路径。
+
+## 6. 进度日志
 
 ### 2026-12-25
 
+- **0022 合入与最终镜像（待真机）**：`0022-ad296-refresh-rate-rules.patch` 实现原厂 AD296 刷新率切换规则（源/目标任一为 165 Hz 用目标 compensation，其余用目标 timing-switch；`timing_switch_compensation` 保留为强制 compensation 调试覆盖），已合入 WSL `plk110` HEAD `55c180ba5`，checkpatch 0 errors/0 warnings。`devices/check infiniti`（含 dt-schema）在 `082c5e5fb`（0020 正则/`-string` 修正后）全部 ok（含 `panel-name-string`、dt-schema 无新增 finding）。含 0022 的新镜像通过 AVB/解包静态校验：`boot-daily.img` SHA-256 `1562eb59178709011fc07f6e71c526eaa8cf1475a7cbbe8da79e29085115de5b`、`boot-debug.img` SHA-256 `258445285086f1b6b6af4094e562df75f04244892e980a5d300e6b9de43fd83f`；尚未刷入真机。详见 `notes/display.md` Part 4。
+- **离线验证与文档合并**：新增 `notes/offline-validation.md`、`notes/phonewave-offline-check.md`、`notes/upstream-pr-plan.md`、`notes/usb-gadget.md`，以及 `patches/0024`（phone-display-color）与 `0025`（USB gadget 预设）；旧笔记已合并：`notes/display.md`（ad296-display-features/remaining-display/refresh-rate-capture/refresh-rate-impl/commands.txt）、`notes/audio.md`（+ dp-audio）、`notes/hardware.md`（touch-input/peripherals/color-calibration/android-vendor-baseline）；`docs/FLASHING.md` 并入首次启动清单（附录 A），`docs/PITFALLS.md` 并入 rescue DSC 调试命令（附录），`CAPABILITY_GAPS.md` 并入本文第 5 节。
 - **真机首次启动**：仅刷入 `boot-debug.img`（kernel `7.3.10 #4`，2026-12-24 21:46 CST）+ 官方 `init_boot.img`（未刷 `userdata`），内核与 `init_boot` 正常启动到 rescue shell，Type-C ACM 串口可用；开机第一屏（bootloader splash）之后屏幕花屏（彩色条纹/雪花噪点，隐约可见 UI 轮廓）。原 Android 数据未改动。
 - **第一次修复（失败）**：误判为 AD296 厂商 4:2:2 PPS 与主线 RGB 4:4:4 冲突，补丁 `0013-ad296-rgb-dsc-init.patch`（`2afe28eed`）按 AA601 上游方案裁剪初始化并换成 `0x80` RGB PPS，构建身份改为 `AskaEth@perpetua`；真机复测（kernel `#5`，串口全量日志已保存）仍然花屏，`dmesg`/`kms` 显示 DSI 命令模式与 DSC command-mode 配置正常但无效。
-- **最终定位**：通过 GitHub 调研（`Freak21227/kernel` `dffa565`/`6e774c5be5`、`Sunshineix/pma120-uefi-build` panel XML）确认 AD296/AA601 原厂 PPS 为 **DSC 1.2 native 4:2:2**，主线 `dsi_populate_dsc_params()` 强制 `convert_rgb=1` 与 4:4:4 RC 表导致主机编码与面板解码不一致；同时 bootloader 留下的暖屏 DDIC 直接初始化会确定性白雪花屏，首次 prepare 需先发 DCS `0x28`(20 ms)+`0x10`(120 ms, HS) 再复位。回退 RGB 补丁，替换为 `0013-ad296-native-422-dsc.patch`（WSL `8500b18ff`）：AD296 使用 `bits_per_pixel=16<<4`、`native_422=1`，`dsi_host` 按 `DRM_DSC_1_2_422`（有效 bpp 查表）生成 PPS，离线生成的 94 字节 PPS 与原厂 `0x81` 完全一致；首次 prepare 增加暖屏下电步骤。详见 `notes/ad296-display-features.md` 第 6 节与 `docs/PITFALLS.md`。
+- **最终定位**：通过 GitHub 调研（`Freak21227/kernel` `dffa565`/`6e774c5be5`、`Sunshineix/pma120-uefi-build` panel XML）确认 AD296/AA601 原厂 PPS 为 **DSC 1.2 native 4:2:2**，主线 `dsi_populate_dsc_params()` 强制 `convert_rgb=1` 与 4:4:4 RC 表导致主机编码与面板解码不一致；同时 bootloader 留下的暖屏 DDIC 直接初始化会确定性白雪花屏，首次 prepare 需先发 DCS `0x28`(20 ms)+`0x10`(120 ms, HS) 再复位。回退 RGB 补丁，替换为 `0013-ad296-native-422-dsc.patch`（WSL `8500b18ff`）：AD296 使用 `bits_per_pixel=16<<4`、`native_422=1`，`dsi_host` 按 `DRM_DSC_1_2_422`（有效 bpp 查表）生成 PPS，离线生成的 94 字节 PPS 与原厂 `0x81` 完全一致；首次 prepare 增加暖屏下电步骤。详见 `notes/display.md` Part 1 第 6 节与 `docs/PITFALLS.md`。
 - **重编**：daily/debug 两版镜像已重新构建（kernel `7.3.10`，`AskaEth@perpetua`）并通过 AVB/解包静态校验；`boot-daily.img` SHA256 `82d36503…`、`boot-debug.img` SHA256 `7d69a08d…`。待真机复测花屏是否消除；同时构建脚本已增加多硬件 profile（`profiles/infiniti-universal.conf`）用于 OnePlus 15 通用镜像，详见 `docs/BUILDING.md`。
 - **第二次真机（失败）**：刷入 `0013` 镜像（kernel `#6`，2026-12-25 00:53 CST）+ 官方 `init_boot.img`，仍为花屏且更彻底（无 UI 轮廓，中上部偏紫）；串口日志 `串口日志` 出现 `enc35 frame done timeout` / `wait_for_idle ret:-110`，`dsi0_ctrl` 快照显示 `STATUS0=0x5`（CMD engine + MDP busy）、FIFO 全空，DSI 流几何正确但等不到 DPU 压缩数据。
 - **第二轮定位（厂商源码对照）**：从 `OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850`（`oneplus/sm8850_b_16.0.0_oneplus_15`）取得 AD296 panel dtsi 与 `sde_hw_dsc_1_2.c` / `sde_encoder_dce.c` / `dsi_panel.c`，确认 AD296 为 native 4:2:2、`qcom,mdss-dsc-bit-per-pixel=<8>`、`qcom,src-chroma-format=<1>`、topology `<2 2 1>`、链路 1112.6/1363.2 Mbps/lane。厂商在 `drm_dsc_config` 存 8<<4 后在 PPS/寄存器乘 2；主线 DRM 存 16<<4 而 DPU/DSI 仍按下游语义再乘 2，导致 `DSC_MAIN_CONF` bpp 32.0（厂商 16.0）、`initial_lines` 2（厂商 4）、DSI 链路 2.587 Gbps（厂商 1.1126）。
-- **`0014` 修复**：新增 `patches/0014-ad296-native422-dpu-dsi-fix.patch`（WSL `3183069e3`，checkpatch 0/0）：`dpu_hw_dsc_1_2.c` 仅对 420 加倍、`dpu_encoder.c` 2 DSC→1 INTF 走 merge initial_lines 且不再二次加倍、`dsi_host.c` 对 422 使用有效 8 bpp、面板 5 档 vtotal 对齐厂商链路率。已重新构建 daily/debug 镜像（daily `7.3.10 #13 (AskaEth@perpetua)`，debug `7.3.10 #7 (AskaEth@perpetua)`）并通过 AVB/解包静态校验：`boot-daily.img` SHA256 `76089a43…`、`boot-debug.img` SHA256 `cdab2f51…`；已放到 Windows `Windows 测试目录`，待真机复测。详见 `notes/ad296-display-features.md` 第 7 节与 `docs/PITFALLS.md`。
+- **`0014` 修复**：新增 `patches/0014-ad296-native422-dpu-dsi-fix.patch`（WSL `3183069e3`，checkpatch 0/0）：`dpu_hw_dsc_1_2.c` 仅对 420 加倍、`dpu_encoder.c` 2 DSC→1 INTF 走 merge initial_lines 且不再二次加倍、`dsi_host.c` 对 422 使用有效 8 bpp、面板 5 档 vtotal 对齐厂商链路率。已重新构建 daily/debug 镜像（daily `7.3.10 #13 (AskaEth@perpetua)`，debug `7.3.10 #7 (AskaEth@perpetua)`）并通过 AVB/解包静态校验：`boot-daily.img` SHA256 `76089a43…`、`boot-debug.img` SHA256 `cdab2f51…`；已放到 Windows `Windows 测试目录`，待真机复测。详见 `notes/display.md` Part 1 第 7 节与 `docs/PITFALLS.md`。
 - **第三次真机（0014，仍花屏）**：刷入 `0014` 镜像（kernel `#7`）后 `frame done timeout`/`wait_for_idle` 全部消失，DSI `STATUS0=0x0`，确认 DPU→DSI 取帧链路已通；画面仍错乱，屏幕上部呈横向花纹。日志 `串口日志`。
-- **`0015` 修复与黑屏排查**：拉取一加 OSS 完整 `display-drivers/msm` 逐寄存器对比，0014 后仅剩 `ENC_DF_CTRL` BIT(12)（`FULL_ICH_PREC`，厂商对 bpc>8 置位）和 `DSC_CFG` BIT(17)（主线命令模式置位）两处差异。首次 0015（`d22c98bfa`）同时补 BIT(12) 并去掉 BIT(17)，真机刷入后全黑屏（无 frame done 超时、DSI 空闲），判定 BIT(17) 在主线命令模式不能去掉；恢复 BIT(17)、保留 FULL_ICH_PREC。真机验证使用带临时参数与日志的调试提交 `045d6de2e`（真机刷入 debug `#10`；同批 daily `#16` 仅构建），随后整理为最终提交 `e82798fd6` 移除临时 `module_param` 与日志；`patches/0015-dpu-dsc-full-ich-prec.patch` 已更新为干净版本。调试命令记录保留在 `docs/RESCUE_DSC_DEBUG.md`。详见 `notes/ad296-display-features.md` 第 7、8 节。
+- **`0015` 修复与黑屏排查**：拉取一加 OSS 完整 `display-drivers/msm` 逐寄存器对比，0014 后仅剩 `ENC_DF_CTRL` BIT(12)（`FULL_ICH_PREC`，厂商对 bpc>8 置位）和 `DSC_CFG` BIT(17)（主线命令模式置位）两处差异。首次 0015（`d22c98bfa`）同时补 BIT(12) 并去掉 BIT(17)，真机刷入后全黑屏（无 frame done 超时、DSI 空闲），判定 BIT(17) 在主线命令模式不能去掉；恢复 BIT(17)、保留 FULL_ICH_PREC。真机验证使用带临时参数与日志的调试提交 `045d6de2e`（真机刷入 debug `#10`；同批 daily `#16` 仅构建），随后整理为最终提交 `e82798fd6` 移除临时 `module_param` 与日志；`patches/0015-dpu-dsc-full-ich-prec.patch` 已更新为干净版本。调试命令记录保留在 `docs/PITFALLS.md` 附录。详见 `notes/display.md` Part 1 第 7、8 节。
 
-- **真机成功（显示正常）**：刷入 0015 调试构建（debug `7.3.10 #10` 真机验证；daily `#16` 为同批构建，未单独刷入验证），无需任何运行时参数，屏幕正常点亮并正常显示；日志显示 `dpu-dsc0/1: mode=0x3 bpp=0x100 lines=4 main_conf=0x205402ca enc_df=0x12bc1004 cfg=0x00023501`，无 frame done 超时/DPU 错误。结论：`FULL_ICH_PREC`（ENC_DF_CTRL bit12）与命令模式 `DSC_CFG BIT(17)` 两者都必须置位。随后移除临时调试参数/日志，重建最终干净镜像：daily `7.3.10 #17`（SHA256 `b653fdbb…`）/ debug `7.3.10 #11`（SHA256 `4ed15b5f…`），并整理文档、补丁与公开仓库。详见 `notes/ad296-display-features.md` 第 9 节；最终干净镜像 `#17`/`#11` 与 `0020` 后的新镜像 `#18`/`#12` 尚未真机验证。
+- **真机成功（显示正常）**：刷入 0015 调试构建（debug `7.3.10 #10` 真机验证；daily `#16` 为同批构建，未单独刷入验证），无需任何运行时参数，屏幕正常点亮并正常显示；日志显示 `dpu-dsc0/1: mode=0x3 bpp=0x100 lines=4 main_conf=0x205402ca enc_df=0x12bc1004 cfg=0x00023501`，无 frame done 超时/DPU 错误。结论：`FULL_ICH_PREC`（ENC_DF_CTRL bit12）与命令模式 `DSC_CFG BIT(17)` 两者都必须置位。随后移除临时调试参数/日志，重建最终干净镜像：daily `7.3.10 #17`（SHA256 `b653fdbb…`）/ debug `7.3.10 #11`（SHA256 `4ed15b5f…`），并整理文档、补丁与公开仓库。详见 `notes/display.md` Part 1 第 9 节；最终干净镜像 `#17`/`#11` 与 `0020` 后的新镜像 `#18`/`#12` 尚未真机验证。
 - **离线适配更新**：本地 `plk110` 分支 HEAD `3b0553505` 在 `e82798fd6` 之上合入 `0018-audio`（WCD939x HPH/耳机/MBHC/USBSS graph、AMIC 与 VA DMIC/VA Capture、禁用未用 WSA macro）、`0020-panel-universal`（fdt-handoff `*-string` 传递 `oneplus,panel-name`，运行时识别 AD296/AA601/AC180，新增 AC180 1264x2780@120 Hz RGB DSC，DT model 改为 `OnePlus 15 (infiniti)`）与 `0017a-wcn7860-pmu-pdc`（WCN7860 PMU AOSS PDC S2J1）。`devices/check`（含 dt-schema）在 0020 修正后（HEAD `082c5e5fb`）重跑全部 ok（含 `panel-name-string`、dt-schema 无新增 finding）。checkpatch：`0017a`/`0018` 0 errors/0 warnings，`0020` 0 errors/1 warning（binding 应拆分为独立 patch）。`0017b` 蓝牙 UART 迁移经 Android 运行时只读核实否决：Bluetooth HAL 打开 `/dev/ttyHS0` → `1994000`（SE18/`uart18`），主线现有 `&uart18` 正确，该补丁不应用。
-- **新增离线笔记与补丁**：`notes/touch-input.md`（S3910/按键/振动/IR/指纹审查，无需内核补丁）、`notes/wireless.md`（Wi-Fi/BT/NFC 审计，含 PDC 与固件风险）、`notes/audio.md`、`notes/peripherals.md`（+ `0019` phonewave braun 相机 sensor profile/role，不含设备标定值）、`notes/panel-universal.md`、`notes/fastcharge.md`（+ `0021` phonewave `phone-charge` 只读诊断工具）、`notes/ad296-refresh-rate-capture.md` 与命令表（原厂 Android 抓取：165 Hz 走 compensation、compensation 数组末尾多一包 `04 FF 5A A5 00`、切换规则待调整，未改驱动）。
+- **新增离线笔记与补丁**：`notes/hardware.md` Part 1（S3910/按键/振动/IR/指纹审查，无需内核补丁）、`notes/wireless.md`（Wi-Fi/BT/NFC 审计，含 PDC 与固件风险）、`notes/audio.md`、`notes/hardware.md` Part 2（+ `0019` phonewave braun 相机 sensor profile/role，不含设备标定值）、`notes/panel-universal.md`、`notes/fastcharge.md`（+ `0021` phonewave `phone-charge` 只读诊断工具）、`notes/display.md` Part 3 与命令表（原厂 Android 抓取：165 Hz 走 compensation、compensation 数组末尾多一包 `04 FF 5A A5 00`、切换规则待调整，未改驱动）。
 - **新镜像（待真机）**：2026-12-25 构建 `boot-daily.img`（daily `7.3.10 #18`，SHA-256 `c3715a73817c0520bfc52e0e04b3fb3709c43ec51c73c50b43db2ed53e111a99`）与 `boot-debug.img`（debug `7.3.10 #12`，`4d0508508128f9627826fe5aed6911384b126a3884863bc200c347951aff6f8e`），通过 AVB/解包静态校验；尚未刷入/真机验证。
 - **充电与音频审计结论**：主线已覆盖 USB PD 9 V/2 A、NU1669 Qi BPP/EPP 与反向无线、旁路、75/80% 限充、连接器过温限流与 OTG boost（`FEATURES.md` 有 devices-4/devices-19 真机记录）；PD/QC 12 V、PPS、UFCS、SuperVOOC 120 W、AirVOOC 50 W、电池温度降流与无线 FOD 需固件握手/认证/温控与真机验证，未实现。音频 topology/UCM 草稿未打包，voice profile 依赖原厂 ACDB（当前不在 vault）。
 - **上游**：`denialwm/linux-perpetua` 已有 `devices/infiniti`；设备已列入 denialwm Perpetua 设备列表（21 devices in Perpetua）。
@@ -263,25 +363,25 @@
 - 校验并解压 Denial 官方 `denial-mobile-2026.12.20` 镜像。
 - 补齐 DT 要求的 `qcom/kaanapali/oneplus/infiniti-vendor/vpu40_2v.mbn`（来自原厂 `/vendor/firmware`），更新 tail 并重新生成、静态校验 boot 镜像。
 - 生成原厂 `dtbo` vs 上游设备树的差异清单 `DT_DIFF_CHECKLIST.md`，并补出 Phonewave tail 打包遗漏 VPU 路径的补丁 `0003`。
-- 并行完成并集成：AD296 AOD/HBM/gamma/dynamic-float 驱动补丁 `0004` + notes；首启诊断脚本 `scripts/bringup-check.sh` 与 `docs/FIRST_BOOT_CHECKLIST.md`（已修复 FDT 路径及告警级别）；脱敏构建脚本 `scripts/build-boot-local.sh` 与 `docs/BUILDING.md`；dt-bindings 扩展补丁 `0005`；静态检查记录 `STATIC_CHECKS.md`。
+- 并行完成并集成：AD296 AOD/HBM/gamma/dynamic-float 驱动补丁 `0004` + notes；首启诊断脚本 `scripts/bringup-check.sh` 与 `docs/FLASHING.md` 附录 A（已修复 FDT 路径及告警级别）；脱敏构建脚本 `scripts/build-boot-local.sh` 与 `docs/BUILDING.md`；dt-bindings 扩展补丁 `0005`；静态检查记录 `STATIC_CHECKS.md`。
 - `devices/check` 启用 dt-schema 后在当时代码基线通过（未含后续 `0020`；0020 修正后 `devices/check` 已通过（HEAD `082c5e5fb`），见第 1 节）；重新编译并打包 `boot.img`，AVB 静态校验通过。
 - 同步更新进度表：AD296 核心显示、AOD/low-power/HBM/gamma/dynamic-float 标为 🟡（代码就绪待真机），PWM mode2/loading-effect/ADFR/gamma 校准数据标为 ⬜；首启诊断与构建脚本标为 ✅。
-- 第二轮并行完成并集成：`0006` AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation、per-rate timing-switch），集成时修复编译问题（`adfr_reg` 改用 `mipi_dsi_dcs_write_var_seq_multi`）后编译通过；`0001`/`0002`/`0003`/`0005` 补丁完成 commit description/Signed-off-by 与超长行清理，checkpatch 全部 0 errors / 0 warnings；`notes/patch-hygiene.md`、`notes/ad296-remaining-display.md` 已入库。
+- 第二轮并行完成并集成：`0006` AD296 剩余显示特性（loading-effect/UIR、ADFR、timing-switch-compensation、per-rate timing-switch），集成时修复编译问题（`adfr_reg` 改用 `mipi_dsi_dcs_write_var_seq_multi`）后编译通过；`0001`/`0002`/`0003`/`0005` 补丁完成 commit description/Signed-off-by 与超长行清理，checkpatch 全部 0 errors / 0 warnings；`notes/patch-hygiene.md`、`notes/display.md` Part 2 已入库。
 - 重新编译 `Image + modules` 并打包 `boot.img`，当时代码基线的 `devices/check`（含 dt-schema）与 AVB 静态校验均通过（后续 `0020` 引入的失败见第 1 节）。
 - 构建策略更新：每次构建启动镜像默认生成 **daily（日用）** 与 **debug（调试）** 两版，输出 `boot-daily.img` / `boot-debug.img`；debug 版合并 `scripts/infiniti-debug.config`，额外启用 pstore/ftrace/printk caller/更大 log buffer，以及 `CONFIG_USB_F_ACM_CONSOLE`，通过通用 `init_boot` 创建的 `acm.usb0` 把 Type-C USB 端口作为内核串口控制台输出（`console=ttyGS0`）。补丁 `0007` 已加入；daily 版不自动开启 ACM 控制台。
 - 按需求调整 debug 的 USB 策略：两个版本保留全部模块，驱动配置一致，开机均自动启用 ACM 串口与 ECM USB 网卡；debug 额外启用 `CONFIG_USB_F_ACM_CONSOLE=y` 将 ACM 注册为内核 console。补丁 `0008` 的延迟分配功能保留为可选（`CONFIG_USB_F_ECM_DEFER`，debugfs 开关 `usb_f_ecm_auto_enable`），但 daily/debug 默认均不启用该延迟。刷机教程见 `docs/FLASHING.md`。
 - 从原厂 `dtbo` 提取 AD296 面板节点，比较 AD296/AA601 差异，生成 AD296 核心初始化序列并接入现有面板驱动；增量编译通过，生成 `patches/0002-drm-panel-oneplus-infiniti-Add-AD296-panel-support.patch`。
 - 建立中英文 README、OUTLINE 与本进度文档，公开仓库只保留脱敏内容。
 - 对照 Denial 官方手册 `install-on-a-phone` 校对 `docs/FLASHING.md`，补充官方安装屏命令边界、SSH 公钥/加密/恢复密钥、系统更新与 Packages 内核回滚细节；通用化槽位、分区、固件校验与自定义镜像更新说明：以 `current-slot` 动态判断槽位、按设备分区表选择 `denial`/`userdata`、保持 bootloader 解锁、启动槽 `modem` 固件校验语义，以及自定义 boot 不在官方签名更新源中。
-- 新增 [`CAPABILITY_GAPS.md`](CAPABILITY_GAPS.md)：集中记录基带、蓝牙音频、USB-C DP 音视频及其他方面的能力缺陷、设计限制与未验证项。
-- 离线收尾：补丁 `0009`（dt-bindings 允许 ramoops 动态保留内存）、`0010`（pstore/ram 支持动态 reserved-memory 区域）、`0011`（infiniti 增加 stock 布局的 ramoops 节点：2×512 KiB crash dump、256 KiB console、1 MiB pmsg）；补丁 `0008` 改用 debugfs 开关 `usb_f_ecm_auto_enable`，不再使用 module_param；debug 配置不启用该延迟，ACM 串口 console 与 ECM 同时自动启用。当时代码基线的 `devices/check`（含 dt-schema 与 hygiene）通过（0020 修正后 `devices/check` 已通过（HEAD `082c5e5fb`），见第 1 节）；daily/debug 两版镜像重编并通过 AVB/解包静态校验，模块清单一致（各 969 个模块）；`bringup-check.sh` 与 `FIRST_BOOT_CHECKLIST.md` 增加 ramoops / ECM 开关检查。
-- 补充 DisplayPort 音频内核链路：补丁 `0012` 在 `sound` 节点增加 `DisplayPort Playback` DAI link（`mdss_dp0` ↔ `q6apmbedai DISPLAY_PORT_RX_0`），当时代码基线的 checkpatch 与 `devices/check` 通过（0020 修正后 `devices/check` 已通过（HEAD `082c5e5fb`），见第 1 节），两版镜像重编通过 AVB/解包校验；用户态 AudioReach topology 与 UCM 路由待补。 另已完成用户态调研与 OnePlus-15 topology/UCM 草稿（m4 展开及 `alsatplg` 离线编译通过，尚未接入正式镜像/根文件系统），详见 `notes/dp-audio.md`。
+- 新增能力缺陷清单（现并入本文第 5 节）：集中记录基带、蓝牙音频、USB-C DP 音视频及其他方面的能力缺陷、设计限制与未验证项。
+- 离线收尾：补丁 `0009`（dt-bindings 允许 ramoops 动态保留内存）、`0010`（pstore/ram 支持动态 reserved-memory 区域）、`0011`（infiniti 增加 stock 布局的 ramoops 节点：2×512 KiB crash dump、256 KiB console、1 MiB pmsg）；补丁 `0008` 改用 debugfs 开关 `usb_f_ecm_auto_enable`，不再使用 module_param；debug 配置不启用该延迟，ACM 串口 console 与 ECM 同时自动启用。当时代码基线的 `devices/check`（含 dt-schema 与 hygiene）通过（0020 修正后 `devices/check` 已通过（HEAD `082c5e5fb`），见第 1 节）；daily/debug 两版镜像重编并通过 AVB/解包静态校验，模块清单一致（各 969 个模块）；`bringup-check.sh` 与 `docs/FLASHING.md` 附录 A 增加 ramoops / ECM 开关检查。
+- 补充 DisplayPort 音频内核链路：补丁 `0012` 在 `sound` 节点增加 `DisplayPort Playback` DAI link（`mdss_dp0` ↔ `q6apmbedai DISPLAY_PORT_RX_0`），当时代码基线的 checkpatch 与 `devices/check` 通过（0020 修正后 `devices/check` 已通过（HEAD `082c5e5fb`），见第 1 节），两版镜像重编通过 AVB/解包校验；用户态 AudioReach topology 与 UCM 路由待补。 另已完成用户态调研与 OnePlus-15 topology/UCM 草稿（m4 展开及 `alsatplg` 离线编译通过，尚未接入正式镜像/根文件系统），详见 `notes/audio.md` Part 2。
 - 基带离线补全：`phonewave/devices/infiniti/boot/tail/dmail/device.toml` 与 `phone.conf` 的 `modem=dmail` 已加入工作副本，`phonewave-tail` 检查通过；两版 boot 镜像已重新打包并包含该配置；GNSS 的 OnePlus 15 LOC session 拒绝（`GeneralError`）与通话 voice profile/UCM 列为待适配缺陷。
 - 基带补充：新增 `dmail/feature-map` + `oplus-feature-map.service`，启动 modem 前把 `oplusreserve1` 中的 XML `<Feature>` 写入 `/sys/devices/platform/project-info/feature_map`（规避无 IMEI）；同步 PLK110 `stock-firmware.sha256` 并扩展 `required`；`bringup-check.sh`/首启清单改用 `dmailctl` 与 feature_map/rmtfs 检查；内审确认内核/DTS 基带链路无缺口（无需改 DTS，memshare 等下游节点不需要）。
 - 上游 PR：`denialwm/linux-perpetua` 提交 PLK110 `prjname 24831`（PR #302）与 infiniti DisplayPort 音频 DAI link（PR #303）；`denialwm/phonewave` 提交 Draft PR #127（infiniti dmail 配置 + `oplusreserve1` feature map 写入）。DP 音频 topology/UCM 草稿因仍需真机确认 speaker/麦克风映射，暂未提交上游。
 - **尚未执行真机刷机与硬件验证；AD296 PWM mode2/big-DC 与真实 gamma 校准数据仍需原厂数据/状态机，暂无法离线补齐。**
 
-## 6. 进度更新规则
+## 7. 进度更新规则
 
 - 每个模块状态更新必须附带：日期、真机或静态验证方式、关键日志/命令结果摘要、剩余限制。
 - 未在真机验证的项目一律保持 🟡/⬜，不提前标记 ✅。

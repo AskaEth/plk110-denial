@@ -121,7 +121,7 @@ patch 0013 的 native 4:2:2 + 暖屏下电修复已生成，截至本记录待�
 3. `dsi_host.c` 的 `dsi_adjust_pclk_for_compression()` / `dsi_cmd_pixel_rate()` 用 16 bpp 而非
    有效 8 bpp，算出 2.587 Gbps/lane 的链路速率（厂商 1112.6 Mbps）。
 
-**修复**：见补丁 `0014-ad296-native422-dpu-dsi-fix.patch` 与 `notes/ad296-display-features.md` 第 7 节。
+**修复**：见补丁 `0014-ad296-native422-dpu-dsi-fix.patch` 与 `notes/display.md` Part 1 第 7 节。
 
 **教训**：把 vendor 驱动移植到主线时，同一个 `bits_per_pixel` 字段在两条代码路径里语义可能不同
 （主线 DRM 已把 422 的 2 倍编码进字段，下游在 PPS/寄存器再乘）；移植时要逐处检查所有读取
@@ -161,3 +161,68 @@ DSC 控制位逐位对账；`dpu_hw_dsc_1_2.c` 在主线里比 vendor 少了 fea
 
 三个递进状态很有参考价值：0014（bit12=0, bit17=1）→ 帧通但花屏；0015 初版
 （bit12=1, bit17=0）→ 全黑；最终（bit12=1, bit17=1）→ 正常。
+
+
+---
+
+## 附录：rescue shell DSC 调试命令（0015 调试构建，历史）
+
+> 以下参数与 `dpu-dscN` 打印只存在于 0015 开发调试构建（kernel `#10`/`#16`）；最终整理后的镜像已移除这些临时 `module_param` 和日志，显示配置固定为验证通过的组合。保留作为当时 rescue 调试手段的记录。
+
+在 rescue shell（官方 `init_boot` + debug boot）里可以直接切换 DSC 关键配置，无需重新编译或刷机；参数写入后触发一次新的显示提交（写 `tty0` 或 flash 一次 fbcon）即在当前帧生效。
+
+| 参数（`/sys/module/msm/parameters/`） | 默认 | 含义 |
+| --- | --- | --- |
+| `dsc_full_ich_prec` | `1` | 1=对支持且 bpc>8 的 DSC 置 `ENC_DF_CTRL` BIT(12)（FULL_ICH_PREC，厂商行为）；0=不置 |
+| `dsc_cmd_bit17` | `1` | 1=命令模式置 `DSC_CFG` BIT(17)（0014 能出图时的值）；0=不置（0015 黑屏时的值） |
+| `dsc_422_bpp_double` | `0` | 1=DPU 对 native 42x 的 `bits_per_pixel` 再乘 2（即旧的 32.0 bpp 行为） |
+| `dsc_bpp_override` | `0` | 非 0 时直接覆盖 DPU 写入 `DSC_MAIN_CONF` 的 bpp 字段（可用 `128`=8.0、`256`=16.0、`512`=32.0） |
+| `dsc_initial_lines` | `-1` | >=0 时覆盖 DSC `initial_lines`；`-1` 自动计算 |
+
+查看当前参数与寄存器：
+
+```sh
+ls /sys/module/msm/parameters/ 2>/dev/null
+for p in dsc_full_ich_prec dsc_cmd_bit17 dsc_422_bpp_double dsc_bpp_override dsc_initial_lines; do
+  echo -n "$p="; cat /sys/module/msm/parameters/$p 2>/dev/null; echo
+done
+# 若没有 /sys/module/msm/parameters，检查 ls /sys/module | grep -E 'msm|drm'
+dmesg | grep 'dpu-dsc' | tail -10
+# 例：dpu-dsc0: mode=0x3 bpp=0x100 lines=4 main_conf=0x205402ca enc_df=0x12bc1004 cfg=0x23501
+```
+
+修改参数并触发一帧（改了哪个值，观察屏幕变化后改回默认 `1/1/0/0/-1` 并再触发恢复）：
+
+```sh
+echo 0 > /sys/module/msm/parameters/dsc_full_ich_prec
+echo 0 > /sys/module/msm/parameters/dsc_cmd_bit17
+echo 512 > /sys/module/msm/parameters/dsc_bpp_override
+echo 4 > /sys/module/msm/parameters/dsc_initial_lines
+# 触发 fbcon 重绘（三选一，优先前两个）
+printf '\033[2J\033[H' > /dev/tty0
+cat /proc/version > /dev/tty0
+echo 1 > /sys/class/graphics/fb0/blank; echo 0 > /sys/class/graphics/fb0/blank
+```
+
+典型排查顺序：
+
+1. 先确认日志里有 `dpu-dsc0/1` 打印，核对 `main_conf/enc_df/cfg` 是否符合预期。
+2. 先单独切换 `dsc_cmd_bit17=0` 与 `1`（其他保持默认），确认它是否是黑屏/花屏的关键位。
+3. 再单独切换 `dsc_full_ich_prec=0/1`（其他保持默认），确认 FULL_ICH_PREC 对画面的影响。
+4. 若画面仍错乱：`dsc_initial_lines` 依次试 `4/2/3/5`；`dsc_bpp_override` 依次试 `256/512`（16.0/32.0），每次改完触发重绘并截一次串口日志。
+5. 确认帧缓冲本身是否正常（只写逻辑屏幕缓冲，不碰分区/数据）：
+
+   ```sh
+   dd if=/dev/zero of=/dev/fb0 bs=5120 count=2772
+   ```
+
+抓完整现场：
+
+```sh
+dmesg | tail -200 > /dev/ttyGS0 2>/dev/null
+cat /sys/kernel/debug/dri/0/kms | head -n 220
+cat /sys/kernel/debug/dri/0/state | head -n 120
+cat /sys/kernel/debug/dri/0/fb
+```
+
+Tera Term 记得用 `File → Log` 落盘，方便把完整日志带回来。
