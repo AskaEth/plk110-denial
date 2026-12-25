@@ -1,0 +1,175 @@
+From e9b8cd698d39f3b34660e0863ae05bbf3487aeed Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 10:13:26 +0800
+Subject: [PATCH] tools: add phone-charge
+
+A read-only look at a phone's charging from the host: every power supply
+with the protocol, voltage, current and limits it reports, the charging
+behaviour and thresholds, the NU1669 transmitter, the charging thermal
+zones and cooling devices, and the charger firmware's last log lines.
+With a number of seconds it prints one compact line a second to watch a
+charger negotiate. --local runs it on this machine and PHONE_CHARGE_ROOT
+points it at another root for testing; it is not forwarded over SSH.
+
+This is the read-only half of the OnePlus 15 fast charging bring-up: with
+qcom_battmgr and nu1669 in linux-perpetua it shows what the USB-PD, Qi
+and reverse-wireless paths already do, and what a SuperVOOC, PPS or UFCS
+bring-up still has to reach.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ README.md          |   2 +-
+ tools/phone-charge | 128 +++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 129 insertions(+), 1 deletion(-)
+ create mode 100755 tools/phone-charge
+
+diff --git a/README.md b/README.md
+index 5eb6076..65ec491 100644
+--- a/README.md
++++ b/README.md
+@@ -22,7 +22,7 @@ Named after Future Gadget #8 from Steins;Gate, a microwave wired to a phone.
+ | `devices/<codename>/rootfs/` | Files installed on that device, at the same path. `rootfs/usr/lib/udev/rules.d/x.rules` installs to `/usr/lib/udev/rules.d/x.rules`. |
+ | `devices/<codename>/boot/` | Packs a linux-perpetua release into the device's boot images, and the init_boot sources. |
+ | `devices/<codename>/packaging/` | Pacman packages for the device, where it has them. |
+-| `tools/` | Host scripts for any phone: `phone-reboot`, `phone-shot`, `phone-notifications`, `phone-backup` (Android storage to and from this computer), `phone-install` (build recipes here and install them, no publish), `phone-setup-again` (install builds, then back to first-start setup without writing the image), `phone-gpu-memory` (what uses the GPU's memory, each buffer counted once). Each takes the phone's SSH host. |
++| `tools/` | Host scripts for any phone: `phone-reboot`, `phone-shot`, `phone-notifications`, `phone-backup` (Android storage to and from this computer), `phone-install` (build recipes here and install them, no publish), `phone-setup-again` (install builds, then back to first-start setup without writing the image), `phone-gpu-memory` (what uses the GPU's memory, each buffer counted once), `phone-charge` (the battery, the charging protocol each supply negotiated, the charging thermals and the wireless transmitter). Each takes the phone's SSH host. |
+ | `image/` | The device image builder: one userdata image, per-device boot images. |
+ | `REMINDERS.md` | Open work, until it is done. |
+ | `services/<capability>/<name>/` | Daemons and drivers for one hardware capability: haptics, fingerprint, clock. Each is a self-contained project. |
+diff --git a/tools/phone-charge b/tools/phone-charge
+new file mode 100755
+index 0000000..0cfb9cf
+--- /dev/null
++++ b/tools/phone-charge
+@@ -0,0 +1,128 @@
++#!/bin/sh
++# A read-only report of a phone's charging: the power supplies and the
++# protocol each one negotiated, the USB-C and wireless inputs, the charging
++# thermals and cooling devices, and the charger firmware's last log lines.
++#   phone-charge HOST [SECONDS]
++#       A snapshot, or with SECONDS, one compact line per second for SECONDS.
++#   phone-charge --local [SECONDS]
++#       The same on this machine (PHONE_CHARGE_ROOT overrides /).
++set -eu
++
++usage() {
++	sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2
++	exit 2
++}
++
++root=${PHONE_CHARGE_ROOT:-}
++case ${1:-} in
++''|-h|--help)
++	usage
++	;;
++--local)
++	shift
++	secs=${1:-0}
++	case $secs in ''|*[!0-9]*) usage ;; esac
++	set -- sh -s -- "$secs" "$root"
++	;;
++*)
++	host=$1
++	secs=${2:-0}
++	case $secs in ''|*[!0-9]*) usage ;; esac
++	set -- ssh "$host" sh -s -- "$secs" ""
++	;;
++esac
++
++exec "$@" <<'EOF'
++secs=$1
++root=$2
++ps=$root/sys/class/power_supply
++
++val() {
++	v=$(cat "$1" 2>/dev/null) || true
++	[ -n "$v" ] || v=-
++	printf '%s' "$v"
++}
++
++active_type() {
++	v=$(cat "$1" 2>/dev/null) || true
++	a=$(printf '%s\n' "$v" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
++	[ -n "$a" ] && printf '%s' "$a" || printf '%s' "${v:--}"
++}
++
++if [ "$secs" -gt 0 ]; then
++	printf '# %s cap status I_uA V_uV T_dC usb usb_V_uV usb_I_uA limit_uA wls tx\n' time
++	n=0
++	while [ "$n" -lt "$secs" ]; do
++		b=$ps/battery
++		u=$ps/usb
++		wls=-
++		[ -r "$ps/nu1669-wireless/online" ] && wls=$(val "$ps/nu1669-wireless/online")
++		[ "$wls" = - ] && [ -r "$ps/wireless/online" ] && wls=$(val "$ps/wireless/online")
++		printf '%s %s %s %s %s %s %s %s %s %s %s %s\n' \
++			"$(date +%H:%M:%S)" "$(val "$b/capacity")" "$(val "$b/status")" \
++			"$(val "$b/current_now")" "$(val "$b/voltage_now")" "$(val "$b/temp")" \
++			"$(active_type "$u/usb_type")" "$(val "$u/voltage_now")" \
++			"$(val "$u/current_now")" "$(val "$u/input_current_limit")" "$wls" \
++			"$(val "$ps/nu1669-wireless/tx_state")"
++		sleep 1
++		n=$((n + 1))
++	done
++	exit 0
++fi
++
++printf '== kernel\n'
++uname -r
++
++printf '== power supplies\n'
++for p in "$ps"/*; do
++	[ -d "$p" ] || continue
++	printf -- '-- %s\n' "${p##*/}"
++	for f in online present status capacity charge_type health usb_type \
++		 voltage_now voltage_min voltage_max current_now current_max \
++		 input_current_limit voltage_ocv power_now temp cycle_count \
++		 charge_behaviour charge_control_start_threshold \
++		 charge_control_end_threshold; do
++		[ -r "$p/$f" ] || continue
++		printf '   %s: %s\n' "$f" "$(cat "$p/$f" 2>/dev/null)"
++	done
++done
++
++printf '== wireless transmitter\n'
++for p in "$ps"/nu1669-wireless "$ps"/wireless; do
++	[ -d "$p" ] || continue
++	for f in tx_enable tx_state tx_stop_reason tx_idle_timeout tx_power_now; do
++		[ -r "$p/$f" ] || continue
++		printf '   %s/%s: %s\n' "${p##*/}" "$f" "$(cat "$p/$f" 2>/dev/null)"
++	done
++done
++
++printf '== charging thermals\n'
++for z in "$root"/sys/class/thermal/thermal_zone*; do
++	[ -r "$z/type" ] || continue
++	t=$(cat "$z/type" 2>/dev/null) || continue
++	case $t in
++	*usb*|*charg*|*batt*|*conn*|*skin*|*board*|*case*)
++		printf '   zone %s %s %s\n' "${z##*/}" "$t" "$(val "$z/temp")"
++		;;
++	esac
++done
++for c in "$root"/sys/class/thermal/cooling_device*; do
++	[ -r "$c/type" ] || continue
++	t=$(cat "$c/type" 2>/dev/null) || continue
++	case $t in
++	*battmgr*|*charg*|*bcl*)
++		printf '   cooling %s %s %s/%s\n' "${c##*/}" "$t" \
++			"$(val "$c/cur_state")" "$(val "$c/max_state")"
++		;;
++	esac
++done
++
++printf '== charger modules\n'
++for m in qcom_battmgr nu1669_charger qcom_pmic_glink ucsi_pmic_glink; do
++	[ -d "$root/sys/module/$m" ] && printf '   %s\n' "$m"
++done
++
++printf '== charger log\n'
++dmesg 2>/dev/null | grep -iE 'battmgr|pmic.?glink|nu1669|ucsi|charger|PD source|connector' |
++	tail -n 30 || true
++EOF
+-- 
+2.56.1
+
