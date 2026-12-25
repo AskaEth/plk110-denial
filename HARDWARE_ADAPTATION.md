@@ -69,7 +69,7 @@
 | --- | --- | --- | --- |
 | 面板 AD296 P-3-A0020 核心点亮 | 🟡 | 已从 `dtbo` 提取 `qcom,mdss-dsi-on-command` 并接入驱动；patch `0004` 已加 AOD/HBM/gamma/dynamic-float 序列；待真机验证 | 开机亮屏、颜色/分辨率正确、无花屏 |
 | 面板 AA601 P-7-A0020 兼容 | 🟡 | 保留原 AA601 compat 与初始化路径 | 不影响国际版分支 |
-| DSI / DSC / 60–165 Hz | 🟡 | AD296 与 AA601 时序/DSC/PHY 参数一致；`0006` 接入 AD296 专属 per-rate timing-switch/ADFR 表；未真机验证 | `modetest` 列出模式、关键刷新率切换 |
+| DSI / DSC / 60–165 Hz | 🟡 | native 4:2:2 DSC 已在真机正常显示（默认刷新率）；`0006` 的 per-rate timing-switch/ADFR 与 60/90/120/144/165Hz 切换尚未逐档真机验证 | `modetest` 列出模式、关键刷新率切换 |
 | 背光与亮度 | 🟡 | 沿用现有 DCS 背光控制；需确认 AD296 亮度范围 | 亮度调节、最低/最高亮度 |
 | HBM / DC 调光 / gamma / 色彩 | 🟡 | HBM、gamma 占位、dynamic-float（`0004`）与 loading-effect/UIR（`0006`）已接入；PWM/DC mode2、big-DC 与真实 gamma 校准数据待补 | 各亮度与色彩模式验证 |
 | AOD / 息屏显示 | 🟡 | AD296 lp1/nolp、aod high/low、ulp 序列已加入 `0004`；`0006` 增加可选 timing-switch-compensation/ADFR 控制；pwm-mode2 AOD 路径待补；未真机验证 | 锁屏息屏、唤醒恢复 |
@@ -230,6 +230,19 @@
 
 ## 5. 进度日志
 
+### 2026-12-25
+
+- **真机首次启动**：仅刷入 `boot-debug.img`（kernel `7.3.10 #4`，2026-12-24 21:46 CST）+ 官方 `init_boot.img`（未刷 `userdata`），内核与 `init_boot` 正常启动到 rescue shell，Type-C ACM 串口可用；开机第一屏（bootloader splash）之后屏幕花屏（彩色条纹/雪花噪点，隐约可见 UI 轮廓）。原 Android 数据未改动。
+- **第一次修复（失败）**：误判为 AD296 厂商 4:2:2 PPS 与主线 RGB 4:4:4 冲突，补丁 `0013-ad296-rgb-dsc-init.patch`（`2afe28eed`）按 AA601 上游方案裁剪初始化并换成 `0x80` RGB PPS，构建身份改为 `AskaEth@perpetua`；真机复测（kernel `#5`，串口全量日志已保存）仍然花屏，`dmesg`/`kms` 显示 DSI 命令模式与 DSC command-mode 配置正常但无效。
+- **最终定位**：通过 GitHub 调研（`Freak21227/kernel` `dffa565`/`6e774c5be5`、`Sunshineix/pma120-uefi-build` panel XML）确认 AD296/AA601 原厂 PPS 为 **DSC 1.2 native 4:2:2**，主线 `dsi_populate_dsc_params()` 强制 `convert_rgb=1` 与 4:4:4 RC 表导致主机编码与面板解码不一致；同时 bootloader 留下的暖屏 DDIC 直接初始化会确定性白雪花屏，首次 prepare 需先发 DCS `0x28`(20 ms)+`0x10`(120 ms, HS) 再复位。回退 RGB 补丁，替换为 `0013-ad296-native-422-dsc.patch`（WSL `8500b18ff`）：AD296 使用 `bits_per_pixel=16<<4`、`native_422=1`，`dsi_host` 按 `DRM_DSC_1_2_422`（有效 bpp 查表）生成 PPS，离线生成的 94 字节 PPS 与原厂 `0x81` 完全一致；首次 prepare 增加暖屏下电步骤。详见 `notes/ad296-display-features.md` 第 6 节与 `docs/PITFALLS.md`。
+- **重编**：daily/debug 两版镜像已重新构建（kernel `7.3.10`，`AskaEth@perpetua`）并通过 AVB/解包静态校验；`boot-daily.img` SHA256 `82d36503…`、`boot-debug.img` SHA256 `7d69a08d…`。待真机复测花屏是否消除；同时构建脚本已增加多硬件 profile（`profiles/infiniti-universal.conf`）用于 OnePlus 15 通用镜像，详见 `docs/BUILDING.md`。
+- **第二次真机（失败）**：刷入 `0013` 镜像（kernel `#6`，2026-12-25 00:53 CST）+ 官方 `init_boot.img`，仍为花屏且更彻底（无 UI 轮廓，中上部偏紫）；串口日志 `串口日志` 出现 `enc35 frame done timeout` / `wait_for_idle ret:-110`，`dsi0_ctrl` 快照显示 `STATUS0=0x5`（CMD engine + MDP busy）、FIFO 全空，DSI 流几何正确但等不到 DPU 压缩数据。
+- **第二轮定位（厂商源码对照）**：从 `OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850`（`oneplus/sm8850_b_16.0.0_oneplus_15`）取得 AD296 panel dtsi 与 `sde_hw_dsc_1_2.c` / `sde_encoder_dce.c` / `dsi_panel.c`，确认 AD296 为 native 4:2:2、`qcom,mdss-dsc-bit-per-pixel=<8>`、`qcom,src-chroma-format=<1>`、topology `<2 2 1>`、链路 1112.6/1363.2 Mbps/lane。厂商在 `drm_dsc_config` 存 8<<4 后在 PPS/寄存器乘 2；主线 DRM 存 16<<4 而 DPU/DSI 仍按下游语义再乘 2，导致 `DSC_MAIN_CONF` bpp 32.0（厂商 16.0）、`initial_lines` 2（厂商 4）、DSI 链路 2.587 Gbps（厂商 1.1126）。
+- **`0014` 修复**：新增 `patches/0014-ad296-native422-dpu-dsi-fix.patch`（WSL `3183069e3`，checkpatch 0/0）：`dpu_hw_dsc_1_2.c` 仅对 420 加倍、`dpu_encoder.c` 2 DSC→1 INTF 走 merge initial_lines 且不再二次加倍、`dsi_host.c` 对 422 使用有效 8 bpp、面板 5 档 vtotal 对齐厂商链路率。已重新构建 daily/debug 镜像（daily `7.3.10 #13 (AskaEth@perpetua)`，debug `7.3.10 #7 (AskaEth@perpetua)`）并通过 AVB/解包静态校验：`boot-daily.img` SHA256 `76089a43…`、`boot-debug.img` SHA256 `cdab2f51…`；已放到 Windows `Windows 测试目录`，待真机复测。详见 `notes/ad296-display-features.md` 第 7 节与 `docs/PITFALLS.md`。
+- **第三次真机（0014，仍花屏）**：刷入 `0014` 镜像（kernel `#7`）后 `frame done timeout`/`wait_for_idle` 全部消失，DSI `STATUS0=0x0`，确认 DPU→DSI 取帧链路已通；画面仍错乱，屏幕上部呈横向花纹。日志 `串口日志`。
+- **`0015` 修复与黑屏排查**：拉取一加 OSS 完整 `display-drivers/msm` 逐寄存器对比，0014 后仅剩 `ENC_DF_CTRL` BIT(12)（`FULL_ICH_PREC`，厂商对 bpc>8 置位）和 `DSC_CFG` BIT(17)（主线命令模式置位）两处差异。首次 0015（`d22c98bfa`）同时补 BIT(12) 并去掉 BIT(17)，真机刷入后全黑屏（无 frame done 超时、DSI 空闲），判定 BIT(17) 在主线命令模式不能去掉；恢复 BIT(17)、保留 FULL_ICH_PREC。真机验证使用带临时参数与日志的调试提交 `045d6de2e`（daily `#16`/debug `#10`），随后整理为最终提交 `e82798fd6` 移除临时 `module_param` 与日志；`patches/0015-dpu-dsc-full-ich-prec.patch` 已更新为干净版本。调试命令记录保留在 `docs/RESCUE_DSC_DEBUG.md`。详见 `notes/ad296-display-features.md` 第 7、8 节。
+
+- **真机成功（显示正常）**：刷入 0015 调试构建（debug `7.3.10 #10` / daily `#16`），无需任何运行时参数，屏幕正常点亮并正常显示；日志显示 `dpu-dsc0/1: mode=0x3 bpp=0x100 lines=4 main_conf=0x205402ca enc_df=0x12bc1004 cfg=0x00023501`，无 frame done 超时/DPU 错误。结论：`FULL_ICH_PREC`（ENC_DF_CTRL bit12）与命令模式 `DSC_CFG BIT(17)` 两者都必须置位。随后移除临时调试参数/日志，重建最终干净镜像：daily `7.3.10 #17`（SHA256 `b653fdbb…`）/ debug `7.3.10 #11`（SHA256 `4ed15b5f…`），并整理文档、补丁与公开仓库。详见 `notes/ad296-display-features.md` 第 9 节。
 ### 2026-12-24
 
 - 完成设备只读调研、boot chain / 固件 / 持久分区备份并校验。

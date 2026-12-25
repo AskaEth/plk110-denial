@@ -1,0 +1,129 @@
+From 15f310feef579ef5e4d4879ac8ffa9a4d76102d0 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 00:50:22 +0800
+Subject: [PATCH] drm/panel: oneplus-infiniti: Use native 4:2:2 DSC for AD296
+
+The AD296 on-sequence was copied verbatim from the vendor DTBO and
+sends the vendor 0x81 native 4:2:2 PPS. A previous attempt replaced it
+with the AA601 RGB 0x80 PPS, but the panel still showed a garbled
+image: the DDIC is a native 4:2:2 decoder.
+
+Configure the AD296 DSC for native 4:2:2: bits_per_pixel = 16 << 4 and
+native_422 = 1, keeping AA601 at 8 << 4 RGB. In
+dsi_populate_dsc_params() clear convert_rgb for native 4:2:2, and look
+up the DSC 1.2 4:2:2 RC parameters with the effective 8 bpp rate while
+restoring the 16 bpp field in the PPS. The packed PPS bytes 0..93 then
+match the vendor 0x81 payload exactly.
+
+A warm DDIC left scanning by the bootloader deterministically ends in
+white static. Before the first reset on AD296, power the DDIC down in
+HS mode (display off, 20 ms; enter sleep, 120 ms) and ignore errors so
+the normal init sequence still runs.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c            | 15 ++++++++--
+ .../drm/panel/panel-oneplus-infiniti-aa601.c  | 30 +++++++++++++++++--
+ 2 files changed, 39 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index ef39a9a..8006a4b 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -2023,7 +2023,7 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
+ 	}
+ 
+ 	dsc->simple_422 = 0;
+-	dsc->convert_rgb = 1;
++	dsc->convert_rgb = !(dsc->native_422 || dsc->native_420);
+ 	dsc->vbr_enable = 0;
+ 
+ 	drm_dsc_set_const_params(dsc);
+@@ -2033,11 +2033,20 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
+ 	 * A DSC 1.2 panel gets the 1.2 parameter set, as the downstream driver
+ 	 * and the bootloader program it; with the pre-SCR set a 1.2 decoder
+ 	 * showed slice errors in busy pictures. A 1.1 panel is pre-SCR.
++	 * Native 4:2:2 keeps the 16 bpp field the panel expects in the PPS,
++	 * while the 1.2 4:2:2 RC table is indexed by the 8 bpp effective rate.
+ 	 */
+-	if (dsc->dsc_version_minor == 2)
++	if (dsc->dsc_version_minor == 2 && dsc->native_422) {
++		u16 bpp = dsc->bits_per_pixel;
++
++		dsc->bits_per_pixel = bpp >> 1;
++		ret = drm_dsc_setup_rc_params(dsc, DRM_DSC_1_2_422);
++		dsc->bits_per_pixel = bpp;
++	} else if (dsc->dsc_version_minor == 2) {
+ 		ret = drm_dsc_setup_rc_params(dsc, DRM_DSC_1_2_444);
+-	else
++	} else {
+ 		ret = drm_dsc_setup_rc_params(dsc, DRM_DSC_1_1_PRE_SCR);
++	}
+ 	if (ret) {
+ 		DRM_DEV_ERROR(&msm_host->pdev->dev, "could not find DSC RC parameters\n");
+ 		return ret;
+diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+index e48993d..d4e305f 100644
+--- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
++++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+@@ -3,9 +3,9 @@
+  * OnePlus AA601 P-7-A0020 AMOLED DSI command mode panel (OnePlus 15)
+  *
+  * Initialization sequence from the OnePlus 15 vendor device tree
+- * (timing@sdc_fhd_60). Sub-pixel rendering is left to the DDIC: the vendor
+- * "SPR in AP" commands and the native 4:2:2 PPS are not sent, the panel
+- * takes RGB DSC.
++ * (timing@sdc_fhd_60). On the AA601 sub-pixel rendering is left to the DDIC:
++ * the vendor "SPR in AP" commands and the native 4:2:2 PPS are not sent and
++ * the panel takes RGB DSC. The AD296 takes the vendor native 4:2:2 PPS.
+  *
+  * For an always-on display the compositor sets the ambient attribute while
+  * its lock screen shows the always-on picture. A blank then keeps the panel
+@@ -138,6 +138,7 @@ struct oneplus_aa601 {
+ 	bool low_power;		/* in the always-on mode */
+ 	bool retained;		/* kept powered through the last blank */
+ 	bool shutting_down;
++	bool first_prepare_done;
+ 	bool dim;		/* the low always-on level */
+ 	bool ulp;		/* the ultra low power always-on mode */
+ 	bool dim_sent, ulp_sent;	/* what the panel has now */
+@@ -1910,6 +1911,25 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+ 		return ret;
+ 	}
+ 
++	if (ctx->model == ONEPLUS_PANEL_AD296 && !ctx->first_prepare_done) {
++		struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++
++		/*
++		 * The bootloader may leave the DDIC scanning; a warm start
++		 * without a power-down ends in white static. Power it down in
++		 * HS mode before the first reset.
++		 */
++		ctx->first_prepare_done = true;
++		ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++		mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
++		mipi_dsi_msleep(&dsi_ctx, 20);
++		mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
++		mipi_dsi_msleep(&dsi_ctx, 120);
++		if (dsi_ctx.accum_err)
++			dev_warn(dev, "failed to power down the running panel: %d\n",
++				 dsi_ctx.accum_err);
++	}
++
+ 	oneplus_aa601_reset(ctx);
+ 
+ 	/* Initialization and PPS go in LP mode, later commands in HS. */
+@@ -2169,6 +2189,10 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+ 	ctx->dsc.slice_count = 2;
+ 	ctx->dsc.bits_per_component = 10;
+ 	ctx->dsc.bits_per_pixel = 8 << 4;
++	if (ctx->model == ONEPLUS_PANEL_AD296) {
++		ctx->dsc.bits_per_pixel = 16 << 4;
++		ctx->dsc.native_422 = true;
++	}
+ 	ctx->dsc.block_pred_enable = true;
+ 	dsi->dsc = &ctx->dsc;
+ 
+-- 
+2.34.1
+

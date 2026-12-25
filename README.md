@@ -5,7 +5,7 @@
 > **Before flashing, read [`docs/FLASHING.md`](docs/FLASHING.md) — OnePlus 15 (PLK110) Denial Mobile flashing guide**
 > (daily/debug images, official `init_boot` installer flow, Type-C serial console, log extraction on failed boot and recovery).
 >
-> Test boot images and checksums are under [Releases](https://github.com/AskaEth/plk110-denial/releases) (current testing tag: `v0.1.0-testing.2`).
+> Test boot images and checksums are under [Releases](https://github.com/AskaEth/plk110-denial/releases) (current testing tag: `v0.1.0-testing.3`).
 
 Working notes, patches and tooling for bringing **Denial Mobile** to the OnePlus 15
 (PLK110, Qualcomm SM8850 / *kaanapali*, device codename *infiniti*), following the
@@ -18,11 +18,12 @@ official `init_boot` installer path:
 
 ## Status
 
-Preliminary adaptation work is complete; a local `boot.img` has been built and
-statically verified, but **has not been flashed yet**. AD296 panel support is
-added to the panel driver and compiles, but display bring-up is still pending
-on real hardware. See [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) for the
-full per-module checklist and progress.
+Preliminary adaptation work is complete. Debug boot images have been booted on
+real hardware through the official `init_boot` rescue path: the PLK110 AD296
+panel now lights up and displays correctly (DSC 1.2 native 4:2:2).
+Installing a full Denial root filesystem to `userdata` has not been tested
+yet. See [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) for the full
+per-module checklist and progress.
 
 - Upstream `linux-perpetua` already contains `devices/infiniti` and
   `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`.
@@ -39,8 +40,9 @@ full per-module checklist and progress.
   built-in device tree is not selected. See the patch in `patches/`.
 - The PLK110 stock panel string is `AD296_P_3_A0020` (BOE, PanelID
   `0x00670400`). Upstream only matches `oneplus,infiniti-aa601`
-  (`AA601 P-7-A0020`) and does not check a panel ID. Display bring-up must be
-  verified on real hardware; AD296 support may be needed.
+  (`AA601 P-7-A0020`) and does not check a panel ID. AD296 support is added by
+  patches `0002`/`0004`/`0006` plus the native 4:2:2 DSC fixes `0013`–`0015`;
+  display was verified on real hardware (rescue shell, default refresh rate).
 - PLK110 `modem` partition firmware differs from the upstream
   CPH2747 baseline; the stock-firmware hash mismatch is a warning only, but a
   PLK110-specific `stock-firmware.sha256` should be used.
@@ -65,6 +67,8 @@ full per-module checklist and progress.
 - [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — 100% hardware/module adaptation workflow, status and checklist.
 - [`DT_DIFF_CHECKLIST.md`](DT_DIFF_CHECKLIST.md) — stock PLK110 DT/DTBO vs upstream device tree and firmware difference audit.
 - [`STATIC_CHECKS.md`](STATIC_CHECKS.md) — static validation results (dt-schema, checkpatch, build).
+- [`docs/PITFALLS.md`](docs/PITFALLS.md) — pitfalls log from real-device bring-up (AD296 white static, DSC 4:2:2, etc.).
+- [`docs/RESCUE_DSC_DEBUG.md`](docs/RESCUE_DSC_DEBUG.md) — rescue-shell DSC runtime debugging knobs and commands.
 - [`docs/FIRST_BOOT_CHECKLIST.md`](docs/FIRST_BOOT_CHECKLIST.md) — first-boot verification checklist.
 - [`docs/FLASHING.md`](docs/FLASHING.md) — flashing tutorial for daily and debug boot images (including Type-C serial console).
 - [`docs/BUILDING.md`](docs/BUILDING.md) — build prerequisites and boot-image workflow.

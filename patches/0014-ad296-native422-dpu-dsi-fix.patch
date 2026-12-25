@@ -1,0 +1,177 @@
+From 3183069e37d58a590d92f8c18d29f45572092138 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 01:31:02 +0800
+Subject: [PATCH] drm/msm: fix native 4:2:2 DSC programming and link rate for
+ AD296
+
+The AD296/AA601 panel is a DSC 1.2 native 4:2:2 decoder. The vendor
+driver stores the effective 8 bpp rate in drm_dsc_config and doubles it
+only when packing the PPS and programming DSC_MAIN_CONF. Mainline DRM
+packs the PPS directly, so the panel driver stores the 16 bpp PPS value
+(16 << 4) instead. The DPU and DSI paths still assumed the downstream
+layout, which broke the display pipeline:
+
+- dpu_hw_dsc_config_1_2() doubled bits_per_pixel again for native 422,
+  writing 32.0 bpp to DSC_MAIN_CONF where the vendor writes 16.0. Only
+  native 4:2:0 needs the doubling now; 4:2:2 already carries it.
+- dpu_encoder_dsc_merge_initial_line_calc() doubled bpp the same way,
+  and dpu_encoder_prep_dsc() only used the merge latency model when
+  num_phys_encs > 1. A 2:2:1 topology (two DSC blocks for one DSI
+  interface, as in the vendor DT) therefore programmed initial_lines = 2
+  instead of 4.
+- dsi_adjust_pclk_for_compression() and dsi_cmd_pixel_rate() used
+  16 bpp instead of the 8 bpp effective rate, doubling the computed DSI
+  link clock.
+- The panel rate table's vtotal values produced 1.39/1.70 Gbps per lane;
+  scale them to the vendor rates (1112.6 Mbps for 60/90/120 Hz, 1363.2
+  for 144/165 Hz).
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 22 ++++++++++---------
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c    |  9 +++++---
+ drivers/gpu/drm/msm/dsi/dsi_host.c            | 20 +++++++++++++----
+ .../drm/panel/panel-oneplus-infiniti-aa601.c  | 14 +++++++-----
+ 4 files changed, 43 insertions(+), 22 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 32ccf2213..a37e718a4 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -2136,8 +2136,6 @@ dpu_encoder_dsc_merge_initial_line_calc(struct drm_dsc_config *dsc)
+ 	/* four components (native 4:2:x) need two output words */
+ 	if (dsc->native_420 || dsc->native_422)
+ 		ob_data_width = 128;
+-	if (dsc->native_422)
+-		bpp *= 2;
+ 
+ 	/* 28 cycles pipeline latency, max_ssm_delay = 4 * 11 + 48 - 1 */
+ 	ssm_out_latency = 28 + 3 * (91 + 2);
+@@ -2218,17 +2216,21 @@ static void dpu_encoder_prep_dsc(struct dpu_encoder_virt *dpu_enc,
+ 	initial_lines = dpu_encoder_dsc_initial_line_calc(dsc, enc_ip_w);
+ 
+ 	/*
+-	 * In DSC merge mode each pair of encoders works in tandem on the part
+-	 * of the picture that goes to one interface, so with more than one
+-	 * interface the pair is programmed with that part's width, not with the
+-	 * width of the whole panel.
++	 * In DSC merge mode the encoders work in tandem on one interface's
++	 * stream, so the merge latency model applies whenever a pair of DSC
++	 * blocks drives an interface, including a 2:2:1 topology with a
++	 * single interface. With more than one interface the pair is
++	 * programmed with that part's width, not with the width of the whole
++	 * panel.
+ 	 */
+-	if ((dsc_common_mode & DSC_MODE_MULTIPLEX) && dpu_enc->num_phys_encs > 1) {
++	if (dsc_common_mode & DSC_MODE_MULTIPLEX) {
+ 		initial_lines = dpu_encoder_dsc_merge_initial_line_calc(dsc);
+ 
+-		pair_dsc = *dsc;
+-		pair_dsc.pic_width = pic_width / dpu_enc->num_phys_encs;
+-		dsc = &pair_dsc;
++		if (dpu_enc->num_phys_encs > 1) {
++			pair_dsc = *dsc;
++			pair_dsc.pic_width = pic_width / dpu_enc->num_phys_encs;
++			dsc = &pair_dsc;
++		}
+ 	}
+ 
+ 	for (i = 0; i < num_dsc; i++)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c
+index b3395e9c3..2b4abd642 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_dsc_1_2.c
+@@ -135,10 +135,13 @@ static void dpu_hw_dsc_config_1_2(struct dpu_hw_dsc *hw_dsc,
+ 	}
+ 
+ 	bpp = dsc->bits_per_pixel;
+-	/* as per hw requirement bpp should be programmed
+-	 * twice the actual value in case of 420 or 422 encoding
++	/*
++	 * The hardware bpp field holds twice the effective rate for native
++	 * 42x. DRM stores the effective rate for native 4:2:0, while a native
++	 * 4:2:2 configuration already carries the 16 bpp PPS value (twice the
++	 * 8 bpp effective rate), so only 4:2:0 needs the doubling here.
+ 	 */
+-	if (dsc->native_422 || dsc->native_420)
++	if (dsc->native_420)
+ 		bpp = 2 * bpp;
+ 
+ 	data |= bpp << 10;
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 8006a4b6f..1d346668b 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -630,6 +630,14 @@ dsi_adjust_pclk_for_compression(const struct drm_display_mode *mode,
+ 				bool is_bonded_dsi, unsigned int link_bpp)
+ {
+ 	int hdisplay, new_hdisplay, new_htotal;
++	unsigned int bpp = drm_dsc_get_bpp_int(dsc);
++
++	/*
++	 * Native 4:2:2 keeps the 16 bpp PPS value in bits_per_pixel while the
++	 * link carries the 8 bpp effective rate.
++	 */
++	if (dsc->native_422)
++		bpp /= 2;
+ 
+ 	/*
+ 	 * For bonded DSI, split hdisplay across two links and round up each
+@@ -641,8 +649,7 @@ dsi_adjust_pclk_for_compression(const struct drm_display_mode *mode,
+ 	if (is_bonded_dsi)
+ 		hdisplay /= 2;
+ 
+-	new_hdisplay = DIV_ROUND_UP(hdisplay * drm_dsc_get_bpp_int(dsc),
+-				    link_bpp);
++	new_hdisplay = DIV_ROUND_UP(hdisplay * bpp, link_bpp);
+ 
+ 	if (is_bonded_dsi)
+ 		new_hdisplay *= 2;
+@@ -718,10 +725,15 @@ unsigned long dsi_cmd_pixel_rate(struct mipi_dsi_host *host, bool is_bonded_dsi,
+ 		       (msm_host->cphy_mode ? 16 : 8);
+ 
+ 	if (msm_host->dsc) {
+-		if (!msm_host->dsc->bits_per_pixel)
++		u32 dsc_bpp = msm_host->dsc->bits_per_pixel;
++
++		if (!dsc_bpp)
+ 			return 0;
+ 
+-		return div_u64(bits_per_sec << 4, msm_host->dsc->bits_per_pixel);
++		if (msm_host->dsc->native_422)
++			dsc_bpp >>= 1;
++
++		return div_u64(bits_per_sec << 4, dsc_bpp);
+ 	}
+ 
+ 	bpp = mipi_dsi_pixel_format_to_bpp(msm_host->format);
+diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+index d4e305f56..c576dd24d 100644
+--- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
++++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+@@ -83,13 +83,17 @@ struct oneplus_aa601_rate {
+  * timings: without new frames the panel refreshes a static picture at 1 Hz,
+  * and goes back to the full rate with the next frame. 144 and 165 Hz have
+  * no refresh floor.
++ *
++ * The vtotal values keep the downstream DSI link rates: 1112.6 Mbps/lane
++ * for 60/90/120 Hz and 1363.2 Mbps/lane for 144/165 Hz, once the mode clock
++ * is scaled by the 8 bpp effective DSC ratio in dsi_host.
+  */
+ static const struct oneplus_aa601_rate oneplus_aa601_rates[] = {
+-	{ AA601_MODE(60, 7844), 0x00, 0x00, 0x83, 0x01, 0x77, true },
+-	{ AA601_MODE(90, 5229), 0x02, 0x00, 0x85, 0x00, 0x59, false },
+-	{ AA601_MODE(120, 3922), 0x00, 0x00, 0x83, 0x00, 0x77, true },
+-	{ AA601_MODE(144, 4005), 0x04, 0x01, 0x87, 0x00, 0x00, false },
+-	{ AA601_MODE(165, 3495), 0x06, 0x01, 0x89, 0x00, 0x00, false },
++	{ AA601_MODE(60, 6275), 0x00, 0x00, 0x83, 0x01, 0x77, true },
++	{ AA601_MODE(90, 4183), 0x02, 0x00, 0x85, 0x00, 0x59, false },
++	{ AA601_MODE(120, 3138), 0x00, 0x00, 0x83, 0x00, 0x77, true },
++	{ AA601_MODE(144, 3204), 0x04, 0x01, 0x87, 0x00, 0x00, false },
++	{ AA601_MODE(165, 2796), 0x06, 0x01, 0x89, 0x00, 0x00, false },
+ };
+ 
+ enum oneplus_panel_model {
+-- 
+2.34.1
+

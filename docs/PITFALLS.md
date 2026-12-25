@@ -1,0 +1,163 @@
+# 项目踩坑记录（PITFALLS）
+
+本文件记录 PLK110（OnePlus 15，SM8850）移植 Linux Perpetua 内核过程中踩过的坑。
+每条按日期记录当时的真机现象、走错的方向、定位到的关键原因与最终结论；
+只写已经发生过的事，未验证的结论会明确标注。
+
+---
+
+## 2026-12-25 AD296 面板白雪花屏
+
+### 现象
+
+2026-12-24 首次在真机上刷入 `boot-debug.img` + 官方 `init_boot.img`
+（PLK110，AD296 面板，PanelID `0x00670400`）：
+
+- 能进入 init_boot rescue shell，设备本身跑起来了；
+- bootloader 第一屏正常；
+- Linux 接管显示后，屏幕变成彩色条纹 / 黑白雪花噪点，隐约能看见 UI 轮廓。
+
+背景：原厂 AD296 DTBO `timing@sdc_fhd_60` 的 on-command 共 282 包，驱动初版原样照搬，
+其中 page07 `0x81` 的 100 字节长写是 DSC PPS。
+
+### 误判与修正
+
+**错误方向 A：以为是 RGB 4:4:4 与厂商 4:2:2 PPS 冲突。**
+
+主线路径走 RGB 4:4:4，初版怀疑 AD296 初始化里的厂商 4:2:2 PPS 与之冲突。
+补丁 0013 尝试把 AD296 初始化裁剪成 AA601 上游驱动的 RGB 方案：
+
+- 删 `8b 21 e0` / `91 03` / page14 `80 00 82 01`；
+- 把 `0x81` 的 4:2:2 PPS 换成 AA601 的 `0x80` RGB PPS。
+
+重编后真机仍然花屏。后来确认：AA601 上游驱动的 RGB 方案是服务 AA601 的；
+AD296 和 AA601 原厂 PPS 其实都是 DSC 1.2 native 4:2:2
+（bpp 字段 `16<<4`，`convert_rgb=0`，PPS4=`0x21`、PPS5=`0x00`、PPS88=`1`）。
+问题不在“4:4:4 vs 4:2:2 冲突”，而在主线和面板的 DSC 色度格式根本不一致。
+
+### 关键线索
+
+GitHub 搜索（通过 mb 容器 CDP Chrome + 代理）找到 Freak21227/kernel：
+
+- commit `dffa565b48ba202eadbbd09f2d5b8316ee78833d`（`panel-oneplus-ac180.c`）
+  写明 OnePlus 15 A0020 系列：AC180 是 DSC 1.2 4:4:4；AD296 和 AA601 是
+  DSC 1.2 NATIVE 4:2:2。
+- 配套 commit `6e774c5be57d65a376ab4941841cafe19b474077` 修改
+  `drivers/gpu/drm/msm/dsi/dsi_host.c`：`convert_rgb = !(native_422 | native_420)`，
+  DSC 1.2 时按 `native_422` 选择 `DRM_DSC_1_2_422` RC 参数表。
+
+### 关键坑
+
+**坑 1：native 4:2:2 的 PPS `bits_per_pixel` 与 RC 查表索引不一致。**
+
+linux-perpetua 的 `rc_parameters_1_2_422` 表按 effective bpp `8<<4`（`DSC_BPP(8)`）索引，
+但 native 4:2:2 的 PPS `bits_per_pixel` 字段必须是 `16<<4`（`0x100`）。
+调 `drm_dsc_setup_rc_params()` 查表时要临时把 `bits_per_pixel` 减半，查完恢复，
+再调 `drm_dsc_compute_rc_parameters()`。
+
+用这套参数离线计算的 94 字节 PPS 与原厂 `0x81` PPS 逐字节完全一致
+（已验证：`first_line_bpg_offset=13`、`initial_xmit_delay=341`、`initial_offset=2048`、
+`initial_scale_value=10`、`mux_word_size=48`、`rc_model_size=8192`）。
+DPU 的 `dpu_hw_dsc_1_2.c` 已支持 `native_422`（设置 native bits 并对硬件 bpp 加倍）。
+
+**坑 2：bootloader 暖屏 DDIC 的首次上电时序（独立于 PPS）。**
+
+Freak21227 实测备注（2026-07-21）：bootloader 留屏后 DDIC 处于暖屏 ON 状态，
+直接发初始化序列会确定性地得到白雪花屏。需要先把 display off `0x28`（20ms）+
+sleep in `0x10`（120ms）在 HS 模式发送，再做 RESX 复位，可恢复。
+冷屏时这两条命令落在 sleeping chip 上也无害，返回错误可忽略继续。
+本次修复在首次 prepare、复位前对 AD296 发送这组 DCS 下电命令。
+
+**其它参考：**
+
+- Sunshineix/pma120-uefi-build 的 `RawFiles/Panel_AD296_P_3_A0020_dsc_cmd.xml`
+  和 `Panel_AA601_P_7_A0020_dsc_cmd.xml` 确认了初始化/PPS；两份 sprconfig XML
+  只有 `FilterType` 不同（AD296=`2DAvgPhase1`，AA601=`2DAvgPhase0`）。
+  XML 在 display on 前多出 page2d `ed 55 00`，但原厂 dtbo 与 Freak21227 驱动均无此包，
+  暂未采用。
+- 本地交叉验证选项：`/vendor/lib/modules/msm_drm.ko` 是原厂显示驱动，
+  可用 `strings` / `objdump` 对照 DPU DSC native 4:2:2 寄存器；
+  WSL 的 kernel 源码树没有 OPlus 显示驱动源码。
+
+### 参考链接
+
+- Freak21227/kernel commit `dffa565b48ba202eadbbd09f2d5b8316ee78833d`
+  （`panel-oneplus-ac180.c`，OnePlus 15 A0020 DSC 色度格式说明）
+- Freak21227/kernel commit `6e774c5be57d65a376ab4941841cafe19b474077`
+  （`drivers/gpu/drm/msm/dsi/dsi_host.c`，`convert_rgb` / `DRM_DSC_1_2_422`）
+- Sunshineix/pma120-uefi-build：
+  `RawFiles/Panel_AD296_P_3_A0020_dsc_cmd.xml`、`RawFiles/Panel_AA601_P_7_A0020_dsc_cmd.xml`
+- 本地原厂驱动：`/vendor/lib/modules/msm_drm.ko`
+
+### 教训
+
+1. 不要只看 vendor DTBO 序列，也不要只换 PPS 试错；先确认 panel 的 DSC 色度格式
+   （native 4:2:2 还是 4:4:4），再核对主线的 `convert_rgb` 与 RC 参数表是否匹配。
+2. 白雪花屏不一定是 DSC 参数本身的问题，还要考虑 bootloader 暖屏后 DDIC 仍处于 ON 状态，
+   首次上电时序（display off + sleep in + RESX）同样关键。
+3. 查表用的 effective bpp（`DSC_BPP(8)`）与 PPS 里要求的 `bits_per_pixel`（`16<<4`）
+   是两回事，在线计算 PPS 时容易在这里出错。
+
+### 状态
+
+patch 0013 的 native 4:2:2 + 暖屏下电修复已生成，截至本记录待真机复测。
+
+---
+
+## 2026-12-25 第二轮真机：DPU/DSI 仍按下游 8 bpp 语义导致 PP done 超时
+
+**现象**：`0013` 镜像（kernel `#6`）仍花屏，且比上一版更严重（完全看不到 UI 轮廓，中上部偏紫）。
+串口日志出现 `[dpu error]enc35 frame done timeout` / `failed wait_for_idle: id:35 ret:-110`；
+`dpu devcoredump` 的 `dsi0_ctrl` 显示 `STATUS0=0x5`（CMD engine + MDP busy）、FIFO 全空、
+命令流参数（WC=1273、212×2772、slice 636、COMP_MODE_CTRL=0x3901）与厂商一致。
+
+**根因（对照一加 OSS `sm8850_b_16.0.0_oneplus_15` 的 vendor 显示驱动）**：
+下游 `sde_dsc_helper` 在 `drm_dsc_config.bits_per_pixel` 里存有效 8 bpp，在 PPS 和 `DSC_MAIN_CONF`
+里才乘 2；主线 DRM 的 `bits_per_pixel` 必须直接存 16<<4。但主线 DPU/DSI 仍保留下游的两处假设：
+
+1. `dpu_hw_dsc_1_2.c` 对 `native_422` 再乘 2 → 硬件 bpp 写成 32.0（厂商 16.0）。
+2. `dpu_encoder.c` 的 merge 公式同样再乘 2，且 `dpu_encoder_prep_dsc()` 只在 `num_phys_encs > 1`
+   时走 merge 公式；AD296 的 2:2:1 拓扑（2 DSC + 1 INTF）因此算成 `initial_lines=2`（厂商 4）。
+3. `dsi_host.c` 的 `dsi_adjust_pclk_for_compression()` / `dsi_cmd_pixel_rate()` 用 16 bpp 而非
+   有效 8 bpp，算出 2.587 Gbps/lane 的链路速率（厂商 1112.6 Mbps）。
+
+**修复**：见补丁 `0014-ad296-native422-dpu-dsi-fix.patch` 与 `notes/ad296-display-features.md` 第 7 节。
+
+**教训**：把 vendor 驱动移植到主线时，同一个 `bits_per_pixel` 字段在两条代码路径里语义可能不同
+（主线 DRM 已把 422 的 2 倍编码进字段，下游在 PPS/寄存器再乘）；移植时要逐处检查所有读取
+`bits_per_pixel` 的地方（DPU 寄存器、initial_lines、DSI pclk、perf），并用 vendor 寄存器预期值
+（如 AD296 的 `DSC_MAIN_CONF=0x205402CA`、链路速率 1112.6/1363.2 Mbps）做对账。
+
+---
+
+## 2026-12-25 第三轮：帧超时消除后仍花屏（0015）
+
+0014 后 DPU 取帧超时消失、DSI 空闲，但画面仍错乱。逐寄存器对比官方
+`OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850` 的
+`vendor/qcom/opensource/display-drivers/msm/sde/sde_hw_dsc_1_2.c` 后，剩下两处差异：
+
+1. 厂商在 DSC 支持 full ICH precision 且 `bits_per_component > 8` 时置
+   `ENC_DF_CTRL` **BIT(12)**；主线未实现，10bpc 下应补上（`0015` 新增
+   `DPU_DSC_FULL_ICH_PREC` feature 并只在 kaanapali 目录启用）。
+2. 主线在命令模式置 `DSC_CFG` **BIT(17)**，厂商命令模式不置（该位属于 4HS merge 配置）。
+
+**教训**：把 vendor 显示驱动移植到主线时，除了 PPS/时序，还要把 vendor 的所有
+DSC 控制位逐位对账；`dpu_hw_dsc_1_2.c` 在主线里比 vendor 少了 feature-gated 的位，
+多了自行添加的位。
+
+---
+
+## 2026-12-25 最终验证：AD296 正常点亮
+
+最终 0015 构建（`enc_df=0x12bc1004` 含 BIT(12)，`cfg=0x23501` 含 BIT(17)，
+`main_conf=0x205402ca`，`lines=4`，`bpp=0x100`）真机显示正常。完整有效组合：
+
+- DSIC 1.2 native 4:2:2：`bits_per_pixel=16<<4`、`native_422=1`、`convert_rgb=0`，
+  PPS 与厂商 0x81 逐字节一致；
+- DPU：`native_420` 才翻倍 bpp；2 DSC→1 INTF 走 merge `initial_lines=4`；
+  10bpc 置 `ENC_DF_CTRL BIT(12)` `FULL_ICH_PREC`；**命令模式 `DSC_CFG BIT(17)` 必须保留**；
+- DSI：422 用有效 8bpp 算链路速率；5 档 vtotal 对齐厂商 1112.6/1363.2 Mbps/lane；
+- 首次 prepare 前 HS 发 `0x28`+20ms、`0x10`+120ms 处理暖屏 DDIC。
+
+三个递进状态很有参考价值：0014（bit12=0, bit17=1）→ 帧通但花屏；0015 初版
+（bit12=1, bit17=0）→ 全黑；最终（bit12=1, bit17=1）→ 正常。
