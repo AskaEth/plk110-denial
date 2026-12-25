@@ -5,3 +5,5 @@ build-*/
 *.log
 __pycache__/
 .summary/
+
+!vbmeta/*.img
