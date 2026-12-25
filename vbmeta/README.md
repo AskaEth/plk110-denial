@@ -8,11 +8,10 @@
 
 | 文件 | 来源 | 大小 | SHA-256 | 说明 |
 | --- | --- | --- | --- | --- |
-| `vbmeta-a16.img` | 第三方 A16 ROM **SuperHybrid Infinity-X 3.8 (infiniti, 14.03.2026)** 的 `FASTBOOT_FILES_HERE/vbmeta.img`（末尾 padding 字节翻转一位，AVB 签名不变） | 12 KiB | `0bfbdad591c120ed2457e69dbe7d36b32aa55b790314eccef36b00483ab3852a` | Android 16 基线；`flags=3`，SHA256_RSA4096 |
-| `vbmeta-a17.img` | 当前真机使用的 crDroid 13.1（Android 17）`vbmeta.img`（末尾 padding 字节翻转一位，AVB 签名不变） | 64 KiB | `c8ecf14c5f1c7f786824508aee43f9fa7c294ea595886ed9a85cf8446708921a` | Android 17 基线；`flags=3`，真机已验证可引导 Denial |
+| `vbmeta-a16.img` | Android 16 基线 ROM 包中的 `vbmeta.img`（末尾 padding 字节翻转一位，AVB 签名不变） | 12 KiB | `0bfbdad591c120ed2457e69dbe7d36b32aa55b790314eccef36b00483ab3852a` | Android 16 基线；`flags=3`，SHA256_RSA4096 |
+| `vbmeta-a17.img` | Android 17 基线 ROM 包中的 `vbmeta.img`（末尾 padding 字节翻转一位，AVB 签名不变） | 64 KiB | `c8ecf14c5f1c7f786824508aee43f9fa7c294ea595886ed9a85cf8446708921a` | Android 17 基线；`flags=3`，真机已验证可引导 Denial |
 | `vbmeta-generic-disabled.img` | 本项目新生成的全新 RSA4096 密钥 + `avbtool` 生成（私钥未入库） | 8 KiB | `61960a729deecad1de454143865ad559f0a697cfc93e1c63e7747c5ca5d2dea1` | 全新 RSA4096 密钥自造版，公钥 SHA-1 `3fd5a94314556a818f6fd2bda6f23e9c9bb65dd9`，`flags=3`；**尚未真机刷写验证** |
 
-补充：A16 的 DerpFest v16.2 两个包（20260310 / 20260419）内 `payload.bin` 的 `vbmeta` 分区同样为 `flags=3`，SHA-256 分别为 `f364aea21ed7c3dc8d7dc825d6fdacfec96fd0b0cc3b68468ab74147d7902451` / `84d964983fde5fc6fc60083e7000863b88ce9fd395320a63fe2210663ea09d01`，可作 A16 的替代镜像。
 
 ## 共同特征
 
@@ -24,7 +23,7 @@
 
 ## generic 版自造说明（可复现）
 
-`vbmeta-generic-disabled.img` 由 AOSP `avbtool` + 新生成的 RSA4096 密钥制作，链式分区位置与 crDroid/A16 自定义 ROM 一致（`boot`/`dtbo`/`recovery`/`vbmeta_system`/`vbmeta_vendor`）：
+`vbmeta-generic-disabled.img` 由 AOSP `avbtool` + 新生成的 RSA4096 密钥制作，链式分区位置采用常见布局（`boot`/`dtbo`/`recovery`/`vbmeta_system`/`vbmeta_vendor`）：
 
 ```sh
 openssl genrsa -out newkey.pem 4096
