@@ -2,7 +2,7 @@
 
 日期：2026-12-25
 
-范围：纯离线验证，不推送、不改共享 phonewave 树、不接触真机。在 WSL `cyrene-wsl` 的
+范围：纯离线验证，不推送、不改共享 phonewave 树、不接触真机。在 WSL 的
 `$WORKSPACE/phonewave`（本地 `main` 分支）做临时副本，测试将以下补丁单独及组合应用，
 并运行语法检查、`--help`、`PHONE_CHARGE_ROOT` 伪造根测试与 `image/tests/*`：
 
