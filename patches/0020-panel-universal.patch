@@ -1,0 +1,680 @@
+From 81d5723147202a0992949a366c9dac7e8a19e663 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 09:28:39 +0800
+Subject: [PATCH] drm/panel: oneplus-infiniti: Add runtime panel detection and
+ AC180 support
+
+The OnePlus 15 ships with an AA601, AD296 or AC180 panel on the same board.
+The bootloader names the panel it found in the msm_drm.dsi_display0= word
+of its command line, but only as part of a word that also carries the panel
+ID and serial number.
+
+Teach fdt-handoff a *-string child: it copies the text that follows a given
+key in a bootloader property, up to an optional delimiter or the end of the
+word, whichever comes first, to a property of the built-in tree. The
+infiniti device tree uses it to carry the panel name up to the first colon
+into oneplus,panel-name on the panel node, leaving the panel ID and serial
+number in the bootloader's tree.
+
+The panel driver takes the model from oneplus,panel-name, falls back to
+compatible with a warning when the property is missing, and logs the
+selected model. The universal compatible list names all three panels, so a
+board needs panel-name to select AC180 or AA601 reliably. AD296 and AA601
+keep their modes, DSC settings and initialization sequences. AC180 gets its
+own 1264x2780 120 Hz mode, 632x20 slice RGB DSC configuration and the
+stock AC180 on-command sequence including the two-parameter B2-B5 short
+writes; the always-on controls are not available on it. The device tree
+compatible lists all three panels and the model becomes "OnePlus 15
+(infiniti)" instead of the CPH2747 model number.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../devicetree/bindings/arm/fdt-handoff.yaml  |  50 +++-
+ .../display/panel/oneplus,infiniti-aa601.yaml |  24 +-
+ .../dts/qcom/kaanapali-oneplus-infiniti.dts   |  21 +-
+ arch/arm64/kernel/fdt-handoff.c               |  70 +++++
+ .../drm/panel/panel-oneplus-infiniti-aa601.c  | 242 ++++++++++++++++--
+ 5 files changed, 385 insertions(+), 22 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/arm/fdt-handoff.yaml b/Documentation/devicetree/bindings/arm/fdt-handoff.yaml
+index 42a670c41..79841f840 100644
+--- a/Documentation/devicetree/bindings/arm/fdt-handoff.yaml
++++ b/Documentation/devicetree/bindings/arm/fdt-handoff.yaml
+@@ -27,7 +27,8 @@ description: |
+     memory reservation map, instead of importing its reserved-memory nodes,
+     which belong to vendor drivers;
+   - optionally, using the initramfs that the bootloader loaded;
+-  - carrying over the board addresses that the child nodes describe.
++  - carrying over the board addresses and the text that the child nodes
++    describe.
+ 
+   The boot arguments are those of the built-in tree's own /chosen, with the
+   bootloader's words that keep-bootargs names appended, and the kernel adds
+@@ -128,6 +129,53 @@ patternProperties:
+       - target
+       - target-property
+ 
++  "*-string$":
++    type: object
++    additionalProperties: false
++    description:
++      Text that the bootloader passes in a property, for example in its boot
++      arguments, to a property of this tree. When the text is missing the
++      target keeps its own. A value whose word carries further text that must
++      not be copied, such as a serial number, must give stock-delimiter.
++
++    properties:
++      stock-path:
++        $ref: /schemas/types.yaml#/definitions/string
++        description: The node of the bootloader's tree that has the text.
++
++      stock-property:
++        $ref: /schemas/types.yaml#/definitions/string
++        description: The property that has the text, for example bootargs.
++
++      stock-key:
++        $ref: /schemas/types.yaml#/definitions/string
++        description:
++          The text follows the first word that starts with this key. Words
++          are separated by spaces or newlines.
++
++      stock-delimiter:
++        $ref: /schemas/types.yaml#/definitions/string
++        description:
++          The text ends before the first character of this delimiter, or at
++          the end of the word, whichever comes first. Without it, it ends with
++          the word. Must be set when the word holds more text after the value
++          that must not be copied, such as a serial number.
++
++      target:
++        $ref: /schemas/types.yaml#/definitions/phandle
++        description: The node of this tree that receives the text.
++
++      target-property:
++        $ref: /schemas/types.yaml#/definitions/string
++        description: The property that receives the text.
++
++    required:
++      - stock-path
++      - stock-property
++      - stock-key
++      - target
++      - target-property
++
+ required:
+   - stock-compatible
+ 
+diff --git a/Documentation/devicetree/bindings/display/panel/oneplus,infiniti-aa601.yaml b/Documentation/devicetree/bindings/display/panel/oneplus,infiniti-aa601.yaml
+index cec1b49bd..931e90ab7 100644
+--- a/Documentation/devicetree/bindings/display/panel/oneplus,infiniti-aa601.yaml
++++ b/Documentation/devicetree/bindings/display/panel/oneplus,infiniti-aa601.yaml
+@@ -4,14 +4,16 @@
+ $id: http://devicetree.org/schemas/display/panel/oneplus,infiniti-aa601.yaml#
+ $schema: http://devicetree.org/meta-schemas/core.yaml#
+ 
+-title: OnePlus AA601 / AD296 AMOLED DSI panel
++title: OnePlus AA601 / AD296 / AC180 AMOLED DSI panel
+ 
+ maintainers:
+   - taygoth <taygoth@gmail.com>
+ 
+ description:
+-  1272x2772 DSI command mode AMOLED panel with Display Stream Compression,
+-  found in the OnePlus 15.
++  1272x2772 (AA601, AD296) or 1264x2780 (AC180) DSI command mode AMOLED
++  panel with Display Stream Compression, found in the OnePlus 15. The
++  variants share the board and are told apart at runtime from the panel name
++  the bootloader passes in msm_drm.dsi_display0=.
+ 
+ allOf:
+   - $ref: panel-common.yaml#
+@@ -21,9 +23,25 @@ properties:
+     oneOf:
+       - const: oneplus,infiniti-aa601
+       - const: oneplus,infiniti-ad296
++      - const: oneplus,infiniti-ac180
+       - items:
+           - const: oneplus,infiniti-ad296
+           - const: oneplus,infiniti-aa601
++      - items:
++          - const: oneplus,infiniti-ad296
++          - const: oneplus,infiniti-ac180
++          - const: oneplus,infiniti-aa601
++
++  oneplus,panel-name:
++    $ref: /schemas/types.yaml#/definitions/string
++    description:
++      Panel name the bootloader passed in msm_drm.dsi_display0=, for example
++      qcom,mdss_dsi_panel_AD296_P_3_A0020_dsc_cmd, carried over from
++      /chosen/bootargs by the fdt-handoff node. The driver takes the panel
++      model from it and warns before falling back to the compatible when it
++      is absent. The universal board lists all three compatibles, so the
++      property is required to select AC180 or AA601 reliably; a board whose
++      panel is fixed may instead name it alone in compatible.
+ 
+   reg:
+     maxItems: 1
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index f9a7e4d4f..9cc400144 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -34,7 +34,7 @@
+ 
+ /* Bootloader memory is supplied by the guarded FDT handoff. */
+ / {
+-	model = "OnePlus 15 (CPH2747)";
++	model = "OnePlus 15 (infiniti)";
+ 	compatible = "oneplus,infiniti", "qcom,kaanapali";
+ 	chassis-type = "handset";
+ 
+@@ -1463,6 +1463,22 @@
+ 			stock-bootargs = "oplusboot.prjname=24831",
+ 					 "oplusboot.prjname=24863";
+ 			keep-initrd;
++
++			/*
++			 * Panel model for the driver: the bootloader names the
++			 * panel it found in msm_drm.dsi_display0=, for example
++			 * qcom,mdss_dsi_panel_AD296_P_3_A0020_dsc_cmd:PanelID-...
++			 * Only the part before the first colon is kept, which
++			 * leaves out the panel ID and serial.
++			 */
++			panel-name-string {
++				stock-path = "/chosen";
++				stock-property = "bootargs";
++				stock-key = "msm_drm.dsi_display0=";
++				stock-delimiter = ":";
++				target = <&display_panel>;
++				target-property = "oneplus,panel-name";
++			};
+ 		};
+ 
+ 		/*
+@@ -1703,7 +1719,8 @@
+ 	status = "okay";
+ 
+ 	display_panel: panel@0 {
+-		compatible = "oneplus,infiniti-ad296", "oneplus,infiniti-aa601";
++		compatible = "oneplus,infiniti-ad296", "oneplus,infiniti-ac180",
++			     "oneplus,infiniti-aa601";
+ 		reg = <0>;
+ 
+ 		reset-gpios = <&tlmm 171 GPIO_ACTIVE_LOW>;
+diff --git a/arch/arm64/kernel/fdt-handoff.c b/arch/arm64/kernel/fdt-handoff.c
+index b95cd1e4e..6216c7bd9 100644
+--- a/arch/arm64/kernel/fdt-handoff.c
++++ b/arch/arm64/kernel/fdt-handoff.c
+@@ -325,6 +325,73 @@ static bool __init fdt_handoff_macaddr(const char *source, const char *key,
+ 	return true;
+ }
+ 
++static bool __init fdt_handoff_is_string_import(const void *fdt, int import)
++{
++	const char *name = fdt_get_name(fdt, import, NULL);
++	size_t length;
++
++	if (!name)
++		return false;
++	length = strlen(name);
++	return length > strlen("-string") &&
++	       !strcmp(name + length - strlen("-string"), "-string");
++}
++
++static char fdt_handoff_import_text[256] __initdata;
++
++/*
++ * Carries a string over from the bootloader's tree STOCK to OUTPUT, as the
++ * child IMPORT of the handoff description in the built-in tree MAINLINE
++ * says: the text after the first word that starts with stock-key, up to
++ * stock-delimiter or the end of the word, whichever comes first. What
++ * follows the delimiter stays in the bootloader's tree, such as a serial
++ * number at the end of a command line word; a value that carries further
++ * text not to be copied must name a delimiter. A long value is left out
++ * like a missing one.
++ */
++static int __init fdt_handoff_import_string(void *output, const void *stock,
++					    const void *mainline, int import)
++{
++	const char *path = fdt_handoff_string(mainline, import, "stock-path");
++	const char *name = fdt_handoff_string(mainline, import, "stock-property");
++	const char *key = fdt_handoff_string(mainline, import, "stock-key");
++	const char *delimiter = fdt_handoff_string(mainline, import, "stock-delimiter");
++	const char *property = fdt_handoff_string(mainline, import, "target-property");
++	const fdt32_t *target;
++	const char *source, *at;
++	size_t length;
++	int target_length, node;
++
++	target = fdt_getprop(mainline, import, "target", &target_length);
++	if (!path || !name || !key || !*key || !property || !target ||
++	    target_length != 4)
++		return -FDT_ERR_BADVALUE;
++	if (delimiter && !*delimiter)
++		return -FDT_ERR_BADVALUE;
++	node = fdt_node_offset_by_phandle(output, fdt32_ld(target));
++	if (node < 0)
++		return node;
++
++	source = fdt_handoff_string(stock, fdt_path_offset(stock, path), name);
++	at = source ? fdt_handoff_word(source, key) : NULL;
++	if (!at)
++		return 0;
++	at += strlen(key);
++	length = strcspn(at, "\n ");
++	if (delimiter) {
++		size_t delimiter_length = strcspn(at, delimiter);
++
++		if (delimiter_length < length)
++			length = delimiter_length;
++	}
++	if (!length || length >= sizeof(fdt_handoff_import_text))
++		return 0;
++	memcpy(fdt_handoff_import_text, at, length);
++	fdt_handoff_import_text[length] = '\0';
++	return fdt_setprop_string(output, node, property,
++				  fdt_handoff_import_text);
++}
++
+ /*
+  * Carries a board address over from the bootloader's tree STOCK to OUTPUT, as
+  * the child IMPORT of the handoff description in the built-in tree MAINLINE
+@@ -344,6 +411,9 @@ static int __init fdt_handoff_import(void *output, const void *stock,
+ 	int length, node;
+ 	u8 address[6];
+ 
++	if (fdt_handoff_is_string_import(mainline, import))
++		return fdt_handoff_import_string(output, stock, mainline, import);
++
+ 	target = fdt_getprop(mainline, import, "target", &length);
+ 	if (!path || !name || (key && !*key) || !property || !target ||
+ 	    length != 4)
+diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+index c576dd24d..05236e3cb 100644
+--- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
++++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+@@ -1,11 +1,17 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+- * OnePlus AA601 P-7-A0020 AMOLED DSI command mode panel (OnePlus 15)
++ * OnePlus 15 (infiniti) AMOLED DSI command mode panel: AA601, AD296, AC180
+  *
+- * Initialization sequence from the OnePlus 15 vendor device tree
+- * (timing@sdc_fhd_60). On the AA601 sub-pixel rendering is left to the DDIC:
+- * the vendor "SPR in AP" commands and the native 4:2:2 PPS are not sent and
+- * the panel takes RGB DSC. The AD296 takes the vendor native 4:2:2 PPS.
++ * The three panels share the A0020 DDIC family and the stock motherboard,
++ * and are told apart at runtime from the panel name the bootloader passes
++ * in its command line (msm_drm.dsi_display0=), which fdt-handoff carries to
++ * the oneplus,panel-name property of the panel node. Without it the
++ * compatible string selects the model.
++ *
++ * AA601 and AD296 are 1272x2772 with a 636x22 slice: AA601 leaves sub-pixel
++ * rendering to the DDIC and takes RGB DSC, while the AD296 takes the vendor
++ * native 4:2:2 PPS. AC180 is 1264x2780 with a 632x20 slice and RGB DSC, and
++ * has only a 120 Hz timing.
+  *
+  * For an always-on display the compositor sets the ambient attribute while
+  * its lock screen shows the always-on picture. A blank then keeps the panel
+@@ -23,6 +29,7 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/string.h>
+ #include <linux/sysfs.h>
+ 
+ #include <drm/display/drm_dsc.h>
+@@ -96,11 +103,82 @@ static const struct oneplus_aa601_rate oneplus_aa601_rates[] = {
+ 	{ AA601_MODE(165, 2796), 0x06, 0x01, 0x89, 0x00, 0x00, false },
+ };
+ 
++/*
++ * The AC180 only has the vendor timing@sdc_fhd_120 node: 1264x2780 at
++ * 120 Hz. The DSI link rate follows from the mode clock and the 8 bpp DSC
++ * ratio: with the 10 bpc RGB101010 DSI format this lands at 1016.8 Mbps/lane,
++ * 0.5% above the vendor's 1012 Mbps.
++ */
++static const struct oneplus_aa601_rate oneplus_ac180_rates[] = {
++	{
++		.mode = {
++			.clock = (1264 + 26 + 2 + 26) * 2882 * 120 / 1000,
++			.hdisplay = 1264,
++			.hsync_start = 1264 + 26,
++			.hsync_end = 1264 + 26 + 2,
++			.htotal = 1264 + 26 + 2 + 26,
++			.vdisplay = 2780,
++			.vsync_start = 2882 - 42 - 2,
++			.vsync_end = 2882 - 42,
++			.vtotal = 2882,
++			.width_mm = 71,
++			.height_mm = 157,
++			.type = DRM_MODE_TYPE_DRIVER,
++		},
++	},
++};
++
+ enum oneplus_panel_model {
+ 	ONEPLUS_PANEL_AA601,
+ 	ONEPLUS_PANEL_AD296,
++	ONEPLUS_PANEL_AC180,
++};
++
++static const char * const oneplus_panel_model_names[] = {
++	[ONEPLUS_PANEL_AA601] = "AA601",
++	[ONEPLUS_PANEL_AD296] = "AD296",
++	[ONEPLUS_PANEL_AC180] = "AC180",
+ };
+ 
++/*
++ * The panel name comes from the bootloader's msm_drm.dsi_display0= command
++ * line word, for example qcom,mdss_dsi_panel_AD296_P_3_A0020_dsc_cmd. The
++ * identity commands cannot tell AD296 and AA601 apart, and the bootloader
++ * name is what the vendor touch firmware matches on as well. Only the model
++ * token is used; the command line word also carries the panel serial.
++ *
++ * The universal device tree lists all three compatibles, so they cannot
++ * tell the models apart. A board without oneplus,panel-name gets a warning
++ * and the compatible fallback below; AC180 needs the property or a
++ * standalone oneplus,infiniti-ac180 compatible.
++ */
++static enum oneplus_panel_model oneplus_panel_detect(struct device *dev)
++{
++	const char *name;
++	int ret;
++
++	ret = of_property_read_string(dev->of_node, "oneplus,panel-name", &name);
++	if (!ret) {
++		if (strstr(name, "AC180"))
++			return ONEPLUS_PANEL_AC180;
++		if (strstr(name, "AD296"))
++			return ONEPLUS_PANEL_AD296;
++		if (strstr(name, "AA601"))
++			return ONEPLUS_PANEL_AA601;
++		dev_warn(dev, "unknown oneplus,panel-name, using the compatible string\n");
++	} else {
++		dev_warn(dev, "missing oneplus,panel-name, using the compatible string\n");
++	}
++
++	if (of_device_is_compatible(dev->of_node, "oneplus,infiniti-ad296"))
++		return ONEPLUS_PANEL_AD296;
++	if (of_device_is_compatible(dev->of_node, "oneplus,infiniti-ac180") &&
++	    !of_device_is_compatible(dev->of_node, "oneplus,infiniti-aa601"))
++		return ONEPLUS_PANEL_AC180;
++
++	return ONEPLUS_PANEL_AA601;
++}
++
+ enum oneplus_dynamic_float {
+ 	ONEPLUS_DYNAMIC_FLOAT_DEFAULT,
+ 	ONEPLUS_DYNAMIC_FLOAT_TE,
+@@ -1005,6 +1083,9 @@ oneplus_aa601_get_rate(struct oneplus_aa601 *ctx)
+ 	const struct drm_display_mode *mode;
+ 	unsigned int i;
+ 
++	if (ctx->model == ONEPLUS_PANEL_AC180)
++		return &oneplus_ac180_rates[0];
++
+ 	if (!ctx->connector)
+ 		return &oneplus_aa601_rates[0];
+ 
+@@ -1440,6 +1521,99 @@ static int oneplus_ad296_on(struct oneplus_aa601 *ctx,
+ 	return dsi_ctx.accum_err;
+ }
+ 
++static int oneplus_ac180_on(struct oneplus_aa601 *ctx)
++{
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbf, 0x06);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x94, 0x00, 0xd0, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x1f);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x82, 0x00, 0x20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x87, 0x09);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x88, 0x34);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x89, 0xc1, 0x80, 0xc0, 0x01);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8a, 0x8c, 0x14);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8c, 0x80, 0x07, 0x00, 0x40);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8e, 0x10);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x96, 0x15, 0x35, 0x55, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x97, 0x11, 0x33, 0x22, 0x01, 0x09);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x83, 0x00, 0x0b, 0x0a, 0x0c, 0x02, 0xff, 0xff,
++				     0xff, 0x0c, 0x02, 0xff, 0xff, 0x00, 0xff, 0x00, 0x0b,
++				     0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8f, 0x03, 0x2d, 0x8c, 0x19, 0x07, 0x00, 0x00,
++				     0x00, 0x19, 0x07, 0x00, 0x00, 0x00, 0x00, 0x02, 0x2d,
++				     0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x85, 0x00, 0x0b, 0x0a);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x91, 0x03, 0x2d, 0x72);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x29);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x82, 0x90, 0x90, 0x6c, 0x28, 0x14, 0x14, 0x14,
++				     0x14);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x83, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
++				     0x14);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x84, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
++				     0x14);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x85, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x08);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc8, 0x62);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x07);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8a, 0x01);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8b, 0x21, 0xe0);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x00,
++				     0x00, 0xab, 0x30, 0x80, 0x0a, 0xdc, 0x04, 0xf0, 0x00,
++				     0x14, 0x02, 0x78, 0x02, 0x78, 0x02, 0x00, 0x02, 0x57,
++				     0x00, 0x20, 0x01, 0xf8, 0x00, 0x08, 0x00, 0x0d, 0x05,
++				     0x7a, 0x04, 0x4f, 0x18, 0x00, 0x10, 0xe0, 0x07, 0x10,
++				     0x20, 0x00, 0x06, 0x0f, 0x0f, 0x33, 0x0e, 0x1c, 0x2a,
++				     0x38, 0x46, 0x54, 0x62, 0x69, 0x70, 0x77, 0x79, 0x7b,
++				     0x7d, 0x7e, 0x02, 0x02, 0x22, 0x00, 0x2a, 0x40, 0x2a,
++				     0xbe, 0x3a, 0xfc, 0x3a, 0xfa, 0x3a, 0xf8, 0x3b, 0x38,
++				     0x3b, 0x78, 0x3b, 0xb6, 0x4b, 0xb6, 0x4b, 0xf4, 0x4b,
++				     0xf4, 0x6c, 0x34, 0x84, 0x74, 0x74, 0x00, 0x00, 0x00,
++				     0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x21);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xa4, 0x18);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x5e, 0x01);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x60, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x61, 0x07);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x35, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, 0x20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x2d);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x97, 0x03);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb1, 0x03);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x98, 0x03, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x99, 0x05, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x9a, 0x0b, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x9b, 0x17, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xa0, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xa1, 0x01, 0x02);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb2, 0x02, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb3, 0x04, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb4, 0x08, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb5, 0x11, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xba, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, 0x01, 0x02);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x02);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x00, 0x80, 0x00, 0x10, 0x00, 0x00, 0x00,
++				     0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x60, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x2d);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x83, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf2, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
++	mipi_dsi_msleep(&dsi_ctx, 2);
++	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 120);
++	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 20);
++
++	return dsi_ctx.accum_err;
++}
++
+ static int oneplus_aa601_on(struct oneplus_aa601 *ctx,
+ 			    const struct oneplus_aa601_rate *rate)
+ {
+@@ -1447,6 +1621,8 @@ static int oneplus_aa601_on(struct oneplus_aa601 *ctx,
+ 
+ 	if (ctx->model == ONEPLUS_PANEL_AD296)
+ 		return oneplus_ad296_on(ctx, rate);
++	if (ctx->model == ONEPLUS_PANEL_AC180)
++		return oneplus_ac180_on(ctx);
+ 
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x07);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8a, 0x01);
+@@ -1884,7 +2060,8 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+ 	 * the panel runs fast until it is next powered up.
+ 	 */
+ 	mutex_lock(&ctx->lock);
+-	if (ctx->retained && rate != ctx->rate_sent) {
++	if (ctx->model != ONEPLUS_PANEL_AC180 && ctx->retained &&
++	    rate != ctx->rate_sent) {
+ 		struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+ 
+ 		ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+@@ -1915,7 +2092,7 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+ 		return ret;
+ 	}
+ 
+-	if (ctx->model == ONEPLUS_PANEL_AD296 && !ctx->first_prepare_done) {
++	if (ctx->model != ONEPLUS_PANEL_AA601 && !ctx->first_prepare_done) {
+ 		struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+ 
+ 		/*
+@@ -2057,13 +2234,22 @@ static int oneplus_aa601_get_modes(struct drm_panel *panel,
+ 				   struct drm_connector *connector)
+ {
+ 	struct oneplus_aa601 *ctx = to_oneplus_aa601(panel);
++	const struct oneplus_aa601_rate *rates;
++	unsigned int count, i;
+ 	struct drm_display_mode *mode;
+-	unsigned int i;
+ 
+ 	ctx->connector = connector;
+ 
+-	for (i = 0; i < ARRAY_SIZE(oneplus_aa601_rates); i++) {
+-		mode = drm_mode_duplicate(connector->dev, &oneplus_aa601_rates[i].mode);
++	if (ctx->model == ONEPLUS_PANEL_AC180) {
++		rates = oneplus_ac180_rates;
++		count = ARRAY_SIZE(oneplus_ac180_rates);
++	} else {
++		rates = oneplus_aa601_rates;
++		count = ARRAY_SIZE(oneplus_aa601_rates);
++	}
++
++	for (i = 0; i < count; i++) {
++		mode = drm_mode_duplicate(connector->dev, &rates[i].mode);
+ 		if (!mode)
+ 			return -ENOMEM;
+ 
+@@ -2077,7 +2263,7 @@ static int oneplus_aa601_get_modes(struct drm_panel *panel,
+ 	connector->display_info.width_mm = 71;
+ 	connector->display_info.height_mm = 157;
+ 
+-	return ARRAY_SIZE(oneplus_aa601_rates);
++	return count;
+ }
+ 
+ static const struct drm_panel_funcs oneplus_aa601_panel_funcs = {
+@@ -2158,9 +2344,9 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+ 		return dev_err_probe(dev, PTR_ERR(ctx->enable_gpio),
+ 				     "failed to get enable-gpios\n");
+ 
+-	ctx->model = ONEPLUS_PANEL_AA601;
+-	if (of_device_is_compatible(dev->of_node, "oneplus,infiniti-ad296"))
+-		ctx->model = ONEPLUS_PANEL_AD296;
++	ctx->model = oneplus_panel_detect(dev);
++	dev_info(dev, "panel model: %s\n",
++		 oneplus_panel_model_names[ctx->model]);
+ 	ctx->dsi = dsi;
+ 	mipi_dsi_set_drvdata(dsi, ctx);
+ 
+@@ -2193,9 +2379,17 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+ 	ctx->dsc.slice_count = 2;
+ 	ctx->dsc.bits_per_component = 10;
+ 	ctx->dsc.bits_per_pixel = 8 << 4;
+-	if (ctx->model == ONEPLUS_PANEL_AD296) {
++	switch (ctx->model) {
++	case ONEPLUS_PANEL_AD296:
+ 		ctx->dsc.bits_per_pixel = 16 << 4;
+ 		ctx->dsc.native_422 = true;
++		break;
++	case ONEPLUS_PANEL_AC180:
++		ctx->dsc.slice_height = 20;
++		ctx->dsc.slice_width = 632;
++		break;
++	default:
++		break;
+ 	}
+ 	ctx->dsc.block_pred_enable = true;
+ 	dsi->dsc = &ctx->dsc;
+@@ -2236,6 +2430,10 @@ static ssize_t ambient_store(struct device *dev, struct device_attribute *attr,
+ 		return ret;
+ 
+ 	mutex_lock(&ctx->lock);
++	if (ctx->model == ONEPLUS_PANEL_AC180) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
+ 	ctx->ambient = ambient;
+ 	/* On a lit panel leave the always-on mode now, else at the next enable. */
+ 	if (!ambient && ctx->low_power && ctx->lit) {
+@@ -2243,6 +2441,7 @@ static ssize_t ambient_store(struct device *dev, struct device_attribute *attr,
+ 		if (!ret)
+ 			ctx->low_power = false;
+ 	}
++out:
+ 	mutex_unlock(&ctx->lock);
+ 
+ 	return ret ?: count;
+@@ -2276,9 +2475,14 @@ static ssize_t ambient_brightness_store(struct device *dev,
+ 		return level;
+ 
+ 	mutex_lock(&ctx->lock);
++	if (ctx->model == ONEPLUS_PANEL_AC180) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
+ 	ctx->dim = level == 1;
+ 	if (ctx->low_power && ctx->lit)
+ 		ret = oneplus_aa601_low_power_update(ctx);
++out:
+ 	mutex_unlock(&ctx->lock);
+ 
+ 	return ret ?: count;
+@@ -2311,9 +2515,14 @@ static ssize_t ambient_low_power_store(struct device *dev,
+ 		return ret;
+ 
+ 	mutex_lock(&ctx->lock);
++	if (ctx->model == ONEPLUS_PANEL_AC180) {
++		ret = -EOPNOTSUPP;
++		goto out;
++	}
+ 	ctx->ulp = ulp;
+ 	if (ctx->low_power && ctx->lit)
+ 		ret = oneplus_aa601_low_power_update(ctx);
++out:
+ 	mutex_unlock(&ctx->lock);
+ 
+ 	return ret ?: count;
+@@ -2831,6 +3040,7 @@ static void oneplus_aa601_remove(struct mipi_dsi_device *dsi)
+ 
+ static const struct of_device_id oneplus_aa601_of_match[] = {
+ 	{ .compatible = "oneplus,infiniti-ad296" },
++	{ .compatible = "oneplus,infiniti-ac180" },
+ 	{ .compatible = "oneplus,infiniti-aa601" },
+ 	{ /* sentinel */ }
+ };
+@@ -2848,5 +3058,5 @@ static struct mipi_dsi_driver oneplus_aa601_driver = {
+ };
+ module_mipi_dsi_driver(oneplus_aa601_driver);
+ 
+-MODULE_DESCRIPTION("DRM driver for the OnePlus AA601/AD296 DSC panels");
++MODULE_DESCRIPTION("DRM driver for the OnePlus 15 AA601/AD296/AC180 DSC panels");
+ MODULE_LICENSE("GPL");
+-- 
+2.34.1
+

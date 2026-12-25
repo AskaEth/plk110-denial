@@ -1,0 +1,163 @@
+From d9bf7502d9d30d32d26a06832aa410d7a625a9b8 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 09:32:02 +0800
+Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: add headset and
+ DMIC audio paths
+
+The OnePlus 15 routes its USB-C headset through the WCD939x headphone
+amplifiers and the WCD939x USBSS switch, and its microphones through the
+WCD939x ADCs and the LPASS digital microphone pins. Describe the codec to
+USBSS graph and the stock MBHC detection thresholds, add the WCD Playback
+DAI link for the HPH outputs, add the VA Capture link for the four digital
+microphones on the LPASS LPI pins as on the Kaanapali MTP, and disable the
+unused WSA macros.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../dts/qcom/kaanapali-oneplus-infiniti.dts   | 81 ++++++++++++++++++-
+ 1 file changed, 79 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index f9a7e4d..d1ecdc9 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -57,6 +57,12 @@
+ 		pinctrl-0 = <&wcd_default>;
+ 		pinctrl-names = "default";
+ 
++		qcom,hphl-jack-type-normally-closed;
++		qcom,ground-jack-type-normally-closed;
++		qcom,mbhc-buttons-vthreshold-microvolt = <130000 131000 253000 425000
++							  426000 426000 426000 426000>;
++		qcom,mbhc-headset-vthreshold-microvolt = <2600000>;
++		qcom,mbhc-headphone-vthreshold-microvolt = <112000>;
+ 		qcom,micbias1-microvolt = <2700000>;
+ 		qcom,micbias2-microvolt = <2700000>;
+ 		qcom,micbias3-microvolt = <2700000>;
+@@ -73,6 +79,15 @@
+ 		vdd-px-supply = <&vreg_l1g_1p2>;
+ 
+ 		#sound-dai-cells = <1>;
++
++		mode-switch;
++		orientation-switch;
++
++		port {
++			wcd_codec_headset_in: endpoint {
++				remote-endpoint = <&wcd_usbss_headset_out>;
++			};
++		};
+ 	};
+ 
+ 	fingerprint {
+@@ -455,7 +470,9 @@
+ 		 * Stock biases every microphone at 2.7 V and feeds AMIC3 and
+ 		 * AMIC4 from MIC BIAS4 and MIC BIAS3, AMIC5 from MIC BIAS1.
+ 		 */
+-		audio-routing = "AMIC1", "MIC BIAS1",
++		audio-routing = "IN1_HPHL", "HPHL_OUT",
++				"IN2_HPHR", "HPHR_OUT",
++				"AMIC1", "MIC BIAS1",
+ 				"AMIC2", "MIC BIAS2",
+ 				"AMIC3", "MIC BIAS4",
+ 				"AMIC4", "MIC BIAS3",
+@@ -463,7 +480,11 @@
+ 				"TX SWR_INPUT0", "ADC1_OUTPUT",
+ 				"TX SWR_INPUT1", "ADC2_OUTPUT",
+ 				"TX SWR_INPUT2", "ADC3_OUTPUT",
+-				"TX SWR_INPUT3", "ADC4_OUTPUT";
++				"TX SWR_INPUT3", "ADC4_OUTPUT",
++				"VA DMIC0", "VA MIC BIAS1",
++				"VA DMIC1", "VA MIC BIAS1",
++				"VA DMIC2", "VA MIC BIAS3",
++				"VA DMIC3", "VA MIC BIAS3";
+ 
+ 		speaker-playback-dai-link {
+ 			link-name = "Speaker Playback";
+@@ -481,6 +502,22 @@
+ 			};
+ 		};
+ 
++		wcd-playback-dai-link {
++			link-name = "WCD Playback";
++
++			codec {
++				sound-dai = <&wcd939x 0>, <&swr1 0>, <&lpass_rxmacro 0>;
++			};
++
++			cpu {
++				sound-dai = <&q6apmbedai RX_CODEC_DMA_RX_0>;
++			};
++
++			platform {
++				sound-dai = <&q6apm>;
++			};
++		};
++
+ 		wcd-capture-dai-link {
+ 			link-name = "WCD Capture";
+ 
+@@ -497,6 +534,22 @@
+ 			};
+ 		};
+ 
++		va-dai-link {
++			link-name = "VA Capture";
++
++			codec {
++				sound-dai = <&lpass_vamacro 0>;
++			};
++
++			cpu {
++				sound-dai = <&q6apmbedai VA_CODEC_DMA_TX_0>;
++			};
++
++			platform {
++				sound-dai = <&q6apm>;
++			};
++		};
++
+ 		/*
+ 		 * DisplayPort audio over USB-C (mdss_dp0), on its own frontend
+ 		 * stream, matching the other Kaanapali and SM8750 OnePlus trees.
+@@ -1596,6 +1649,14 @@
+ 					remote-endpoint = <&pmic_glink_sbu>;
+ 				};
+ 			};
++
++			port@1 {
++				reg = <1>;
++
++				wcd_usbss_headset_out: endpoint {
++					remote-endpoint = <&wcd_codec_headset_in>;
++				};
++			};
+ 		};
+ 	};
+ };
+@@ -1685,6 +1746,22 @@
+ 	status = "okay";
+ };
+ 
++/* No WSA amplifiers on this board */
++&lpass_wsa2macro {
++	status = "disabled";
++};
++
++&lpass_wsamacro {
++	status = "disabled";
++};
++
++&lpass_vamacro {
++	pinctrl-0 = <&dmic01_default>, <&dmic23_default>;
++	pinctrl-names = "default";
++
++	qcom,dmic-sample-rate = <4800000>;
++};
++
+ &mdss {
+ 	status = "okay";
+ };
+-- 
+2.34.1
+

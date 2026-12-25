@@ -1,0 +1,107 @@
+From 956230ac816bd53c2d400e209e2e564a1b566dd8 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 09:48:35 +0800
+Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: try WCN7860
+ Bluetooth on SE20
+
+The stock dtbo_b overlays (all eight entries) enable the WCN7860
+Bluetooth UART on QUPv3 SE20 (0x1a84000, hsuart3) with TX and RX on
+GPIO 30 and 31 in the qup4_se1 function, and leave SE18 (0x1994000,
+GPIO 26 and 27) disabled; this tree attaches the Bluetooth node and the
+serial1 alias to uart18 (SE18) instead.
+
+However, upstream PR #100 (c147fba272, 2026-12-12) put Bluetooth on
+uart18 and reports the controller starting and scanning nearby devices
+on OnePlus 15 hardware, and FEATURES.md records it working on devices-1.
+Moving the UART therefore conflicts with an existing hardware test
+result.  This change is pending verification: check dmesg,
+/sys/class/tty and /proc/device-tree for the real HCI port before
+applying it.  It contains no PMU PDC changes.
+
+Add the uart20 node and its pinctrl state to kaanapali.dtsi and move
+the Bluetooth node and serial1 alias to it.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../dts/qcom/kaanapali-oneplus-infiniti.dts   |  6 ++--
+ arch/arm64/boot/dts/qcom/kaanapali.dtsi       | 33 +++++++++++++++++++
+ 2 files changed, 36 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index f9a7e4d..5169a12 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -39,7 +39,7 @@
+ 	chassis-type = "handset";
+ 
+ 	aliases {
+-		serial1 = &uart18;
++		serial1 = &uart20;
+ 	};
+ 
+ 	/* The values the stock kernel leaves in this cell. */
+@@ -1838,8 +1838,8 @@
+ 	};
+ };
+ 
+-/* The WCN7860's Bluetooth half, on SE18 */
+-&uart18 {
++/* The WCN7860's Bluetooth half, on stock's high-speed UART (SE20) */
++&uart20 {
+ 	status = "okay";
+ 
+ 	bluetooth {
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali.dtsi b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+index 15cf9f3..6c33233 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali.dtsi
++++ b/arch/arm64/boot/dts/qcom/kaanapali.dtsi
+@@ -2466,6 +2466,31 @@
+ 
+ 				status = "disabled";
+ 			};
++
++			uart20: serial@1a84000 {
++				compatible = "qcom,geni-uart";
++				reg = <0x0 0x01a84000 0x0 0x4000>;
++
++				interrupts = <GIC_SPI 857 IRQ_TYPE_LEVEL_HIGH>;
++
++				clocks = <&gcc GCC_QUPV3_WRAP4_S1_CLK>;
++				clock-names = "se";
++
++				interconnects = <&clk_virt MASTER_QUP_CORE_4 QCOM_ICC_TAG_ALWAYS
++						 &clk_virt SLAVE_QUP_CORE_4 QCOM_ICC_TAG_ALWAYS>,
++						<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++						 &config_noc SLAVE_QUP_4 QCOM_ICC_TAG_ACTIVE_ONLY>,
++						<&aggre_noc MASTER_QUP_4 QCOM_ICC_TAG_ALWAYS
++						 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
++				interconnect-names = "qup-core",
++						     "qup-config",
++						     "qup-memory";
++
++				pinctrl-0 = <&qup_uart20_default>;
++				pinctrl-names = "default";
++
++				status = "disabled";
++			};
+ 		};
+ 
+ 		pcie0: pcie@1c00000 {
+@@ -5987,6 +6012,14 @@
+ 				bias-pull-down;
+ 			};
+ 
++			qup_uart20_default: qup-uart20-default-state {
++				/* TX, RX */
++				pins = "gpio30", "gpio31";
++				function = "qup4_se1";
++				drive-strength = <2>;
++				bias-pull-up;
++			};
++
+ 			sdc2_default: sdc2-default-state {
+ 				clk-pins {
+ 					pins = "sdc2_clk";
+-- 
+2.34.1
+
