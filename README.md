@@ -18,18 +18,25 @@ official `init_boot` installer path:
 
 ## Status
 
-Preliminary adaptation work is complete. Debug boot images have been booted on
-real hardware through the official `init_boot` rescue path: the PLK110 AD296
-panel now lights up and displays correctly (DSC 1.2 native 4:2:2).
+Adaptation work is ongoing. A debug boot image has booted on real hardware
+through the official `init_boot` rescue path: the PLK110 AD296 panel lights up
+and displays correctly (DSC 1.2 native 4:2:2, default refresh rate). The
+2026-12-25 local kernel branch adds audio paths (patch `0018`), runtime panel
+detection for AA601/AD296/AC180 with DT model `OnePlus 15 (infiniti)`
+(`0020`), and the WCN7860 PMU PDC fix (`0017a`). New `boot-daily.img`
+(SHA-256 `c3715a73…`) and `boot-debug.img` (`4d050850…`) images were built and
+statically verified on 2026-12-25 and await real-device verification.
 Installing a full Denial root filesystem to `userdata` has not been tested
-yet. See [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) for the full
-per-module checklist and progress.
+yet. Only real-device evidence is treated as verified; see
+[`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) for the full per-module
+checklist and progress.
 
 - Upstream `linux-perpetua` already contains `devices/infiniti` and
-  `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`.
+  `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`; the device is
+  listed in the denialwm Perpetua device set (21 devices).
 - Kernel built: `7.3.10+` (clang 19.0.1, Rust 1.99.1).
-- Local `boot.img`: 96 MiB, AVB hash footer verified, built from the PLK110 stock
-  `boot` template with a 22 MiB module/firmware tail.
+- Boot images: built from the PLK110 stock `boot` template with AVB/unpack
+  static verification; the 2026-12-25 daily/debug images are not yet flashed.
 
 ## PLK110 findings
 
@@ -38,14 +45,32 @@ per-module checklist and progress.
 - The PLK110 bootloader passes `oplusboot.prjname=24831`, while upstream only
   accepts `24863` in the DT `fdt-handoff` node. Without adding `24831`, the
   built-in device tree is not selected. See the patch in `patches/`.
-- The PLK110 stock panel string is `AD296_P_3_A0020` (BOE, PanelID
-  `0x00670400`). Upstream only matches `oneplus,infiniti-aa601`
-  (`AA601 P-7-A0020`) and does not check a panel ID. AD296 support is added by
+- The OnePlus 15 ships with an AA601, AD296 or AC180 panel. The bootloader
+  passes the panel name in the `msm_drm.dsi_display0=` command-line word, and
+  patch `0020` carries that name into `oneplus,panel-name` to select the panel
+  at runtime; the DT model is `OnePlus 15 (infiniti)`. AD296 support comes from
   patches `0002`/`0004`/`0006` plus the native 4:2:2 DSC fixes `0013`–`0015`;
-  display was verified on real hardware (rescue shell, default refresh rate).
-- PLK110 `modem` partition firmware differs from the upstream
-  CPH2747 baseline; the stock-firmware hash mismatch is a warning only, but a
-  PLK110-specific `stock-firmware.sha256` should be used.
+  AD296 was verified on real hardware (rescue shell, default refresh rate).
+  AA601 and the new AC180 path (1264x2780@120 Hz, RGB DSC, no AOD/low-power)
+  are not yet verified on real hardware.
+- Bluetooth runs on UART18 (SE18, `1994000`): an Android runtime check
+  confirmed the Bluetooth HAL opens `/dev/ttyHS0` → `1994000.qcom,qup_uart`.
+  Patch `0017b` (moving Bluetooth to SE20/`uart20`) is not applied; patch
+  `0017a` adds the WCN7860 PMU PDC rail configuration included in the current
+  kernel branch.
+- PLK110 `modem` partition firmware differs from the upstream baseline; the
+  stock-firmware hash mismatch is a warning only, but a PLK110-specific
+  `stock-firmware.sha256` should be used. The Wi-Fi/BT tail currently uses the
+  generic slot-B `board.bin` (`bdwlan.elf`) and `brhbtnv20.bin`; board-ID
+  specific files may be needed after real-device checks.
+- Mainline covers USB PD fixed 9 V/2 A, NU1669 Qi BPP/EPP and reverse wireless,
+  bypass/charge limits, connector over-temperature limiting and OTG boost;
+  PD/QC 12 V, PPS, UFCS, SuperVOOC 120 W, AirVOOC 50 W and battery-temperature
+  derating need firmware handshake and real-device work. Patch `0021` adds the
+  read-only `phone-charge` diagnostic tool; see `notes/fastcharge.md`.
+- Audio patch `0018` adds WCD939x HPH/headset/MBHC/USBSS paths and AMIC/DMIC
+  (VA Capture) links. Topology/UCM drafts are not packaged yet and the voice
+  profile needs stock ACDB data; see `notes/audio.md`.
 - Stock OnePlus 15 has no `denial` partition, so the official installer writes
   the root filesystem to `userdata`, erasing Android user data.
 
@@ -77,10 +102,17 @@ per-module checklist and progress.
 - `scripts/infiniti-debug.config` — debug-variant kernel config fragment (pstore/ftrace + Type-C ACM serial console).
 - `notes/dp-audio.md` — USB-C DisplayPort audio adaptation notes and verification steps.
 - [`notes/baseband.md`](notes/baseband.md) — baseband/call adaptation notes, offline fixes and blockers.
+- [`notes/touch-input.md`](notes/touch-input.md) — touch, keys, haptics, IR and fingerprint audit (no kernel patch needed).
+- [`notes/wireless.md`](notes/wireless.md) — Wi-Fi/BT/NFC audit, PMU PDC fix, firmware risks and Bluetooth UART18 verification.
+- [`notes/audio.md`](notes/audio.md) — audio paths, topology/UCM gaps and voice profile requirements.
+- [`notes/peripherals.md`](notes/peripherals.md) — cameras, sensors, charging, fingerprint and USB-C audit.
+- [`notes/panel-universal.md`](notes/panel-universal.md) — runtime panel detection and AC180 support.
+- [`notes/fastcharge.md`](notes/fastcharge.md) — wired/wireless fast-charging audit and test plan.
+- [`notes/ad296-refresh-rate-capture.md`](notes/ad296-refresh-rate-capture.md) — AD296 refresh-rate capture reference from the vendor Android kernel (decoded commands in `notes/ad296-refresh-rate-commands.txt`).
 - `notes/ad296-display-features.md` — AD296 display feature porting notes.
 - `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR, ADFR, timing-switch compensation notes.
 - `notes/patch-hygiene.md` — checkpatch/applicability cleanup record.
-- `patches/` — patches against `linux-perpetua` for PLK110.
+- `patches/` — PLK110 patches for `linux-perpetua` and `phonewave` (including audio `0018`, camera profiles `0019`, panel universal `0020`, `phone-charge` `0021`; `0017b` is rejected by Bluetooth UART evidence and must not be applied).
 
 ## References
 

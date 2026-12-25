@@ -36,7 +36,7 @@ msm_drm.dsi_display0=qcom,mdss_dsi_panel_AD296_P_3_A0020_dsc_cmd:PanelID-0x00670
 - 写入 `target` phandle 指向节点（本树内）的 `target-property`，以 NUL 结尾的字符串属性；
 - bootloader 没有该词、值为空或超过 256 字节时直接跳过，目标节点保留自身属性，不影响启动。
 
-对应 binding `Documentation/devicetree/bindings/arm/fdt-handoff.yaml` 增加 `"*-string$"` pattern 与字段说明。
+对应 binding `Documentation/devicetree/bindings/arm/fdt-handoff.yaml` 增加 `".*-string$"` pattern 与字段说明（pattern 以 `.*` 开头，是合法正则；不能用 `"*-string$"`，否则 dtschema 的 `dt-mk-schema` 会报 `re.error: nothing to repeat`）。同时更新 `devices/check`：`/chosen/fdt-handoff` 子节点校验同时接受 `-address` 与 `-string`，`-address` 要求 `stock-path`/`stock-property`/`target`/`target-property`（`stock-key` 可选），`-string` 额外要求 `stock-key`，target phandle 校验保持不变。
 
 ### 2.3 infiniti 设备树节点
 
@@ -99,7 +99,8 @@ panel-name-string {
 - 设备树：使用 `build-infiniti` 同款 clang 预处理 + `scripts/dtc/dtc` 编译修改后的 `kaanapali-oneplus-infiniti.dts` 到 `/tmp/m25src/panel.dtb`：通过；目标 phandle `0x95` 确认解析到 `panel@0`，`model = "OnePlus 15 (infiniti)"`、三 compatible 与 `panel-name-string` 节点均在 DTB 中。
 - AC180 on-command 比对：临时脚本解析厂商 `dsi-panel-AC180-P-3-A0020-dsc-cmd.dtsi` 的 `qcom,mdss-dsi-on-command` 与驱动 `oneplus_ac180_on()`，结果 63/63 命令字节序列一致、延时 `[2, 120, 20]` 一致，`b2/b3/b4/b5` 均带末尾 `0x00`。
 - 两个 YAML binding 通过 Python `yaml.safe_load` 解析；当前 WSL 环境未安装 dtschema，未执行完整 dt-schema 校验。
-- `git apply --cached --check` 在基于 `e82798fd6` 的干净临时索引上通过。
+- binding 正则与 schema：`yaml.safe_load` + `re.compile` 通过（`fdt-handoff.yaml` 的 pattern `-address$`、`.*-string$`；`oneplus,infiniti-aa601.yaml`）；使用 `venv-dtschema` 的 `dt-doc-validate` 通过；用全部 bindings 列表替换本文件后执行 `dt-mk-schema -j` 通过并产出合法 processed-schema JSON（仅有仓库既有的 `novatek,nt36536` 重复 compatible 告警）。`devices/check` 通过 `python3 -m py_compile`。
+- 补丁可应用性：新补丁（commit `4e50baefa`，sha256 `dfe306809e3eaeb310e57a273826287155b1bd670dca252ef6d42da67ef5c883`）`git apply --cached --check` 在基于 `e82798fd6` 的干净临时索引上通过。当前 WSL HEAD `3b0553505` 已包含本补丁的旧版本 `e8b41e959`，因此直接对新补丁执行 `git apply --check` 会因文件已修改而失败（重复应用）；在临时副本中先 `git apply -R` 撤销旧 `e8b41e959` 改动（保留 `c9c2de066`/`3b0553505` 等其他提交）后，新补丁 `git apply --check` 通过，应用后 6 个文件与预期完全一致。
 - `scripts/checkpatch.pl --strict --no-tree patches/0020-panel-universal.patch`：**0 errors, 1 warning**。唯一 warning 为 “DT binding docs and includes should be a separate patch”，源于单个补丁同时包含 binding 与驱动/DTS 改动；其余 0 errors / 0 checks。
 
 ## 6. 安全与回归注意

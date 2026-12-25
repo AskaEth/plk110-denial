@@ -1,0 +1,116 @@
+From 0c53f89b85032e28e3fbc3d587a88eefd7d00b9c Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 10:31:57 +0800
+Subject: [PATCH] drm/panel: oneplus-infiniti: Follow vendor AD296 refresh-rate
+ switching
+
+An Android vendor capture of the AD296 shows how the panel switches
+between refresh rates. The 60, 90, 120 and 144 Hz timings each have a
+plain timing-switch command, while the 165 Hz timing only has a
+timing-switch compensation command. The vendor driver sends the target
+timing's plain timing-switch command when neither side of the switch is
+165 Hz, and the target timing's compensation command whenever either
+the current or the new rate is 165 Hz: entering 165 Hz sends the 165 Hz
+compensation sequence, and leaving it sends the compensation sequence
+of the target rate.
+
+The driver previously used the compensation sequences only after the
+timing_switch_compensation sysfs attribute was set, and switched to
+165 Hz with the AA601 rate command because the 165 Hz timing has no
+plain timing-switch command. Track the previous rate in the retained
+rate switch and apply the vendor rule. The sysfs attribute now forces
+compensation for every switch as a debug override, keeping its default
+off, where the switch follows the vendor rule. On a fresh power-up
+there is no previous rate, so the target timing's plain timing-switch
+command is used, and 165 Hz gets its compensation command instead of
+the AA601 fallback. The default 120 Hz boot path and the AA601 and
+AC180 paths are unchanged.
+
+The compensation arrays still carry the extra trailing page-reset
+packet and the switch still appends adfr-min-fps-5; both are left as
+they are and recorded in notes/ad296-refresh-rate-impl.md for a
+separate change.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../drm/panel/panel-oneplus-infiniti-aa601.c  | 32 ++++++++++++++++---
+ 1 file changed, 28 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+index 05236e3cb..2cd110c9e 100644
+--- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
++++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+@@ -1120,7 +1120,8 @@ static void oneplus_aa601_rate_multi(struct mipi_dsi_multi_context *dsi_ctx,
+  * The timing switch and compensation commands are the vendor
+  * qcom,mdss-dsi-timing-switch[-compensation]-command sequences of the
+  * corresponding timing node. The 165 Hz timing has no timing-switch command
+- * in the vendor DT, so it falls back to the AA601 rate command.
++ * in the vendor DT: switches into or out of it use the compensation command
++ * of the target timing, as the vendor driver does.
+  */
+ struct oneplus_ad296_rate {
+ 	const u8 *timing_switch;
+@@ -1185,18 +1186,41 @@ oneplus_ad296_rate_data(const struct oneplus_aa601_rate *rate)
+ 	return NULL;
+ }
+ 
++/*
++ * The 165 Hz timing has no timing-switch command, so a switch that enters or
++ * leaves it uses the compensation command of the target timing instead.
++ */
++static bool oneplus_ad296_timing_uses_compensation(
++					const struct oneplus_aa601_rate *rate)
++{
++	const struct oneplus_ad296_rate *adfr = oneplus_ad296_rate_data(rate);
++
++	return adfr && !adfr->timing_switch;
++}
++
+ static void oneplus_ad296_rate_multi(struct oneplus_aa601 *ctx,
+ 				     struct mipi_dsi_multi_context *dsi_ctx,
+ 				     const struct oneplus_aa601_rate *rate,
+-				     bool compensation)
++				     const struct oneplus_aa601_rate *prev)
+ {
+ 	const struct oneplus_ad296_rate *adfr = oneplus_ad296_rate_data(rate);
++	bool compensation;
+ 
+ 	if (!adfr) {
+ 		oneplus_aa601_rate_multi(dsi_ctx, rate);
+ 		return;
+ 	}
+ 
++	/*
++	 * The vendor driver sends the target timing's compensation command
++	 * whenever either side of the switch is 165 Hz, and its plain
++	 * timing-switch command otherwise. The sysfs override forces
++	 * compensation for every switch.
++	 */
++	compensation = ctx->timing_switch_compensation ||
++		       oneplus_ad296_timing_uses_compensation(prev) ||
++		       oneplus_ad296_timing_uses_compensation(rate);
++
+ 	if (compensation && adfr->compensation)
+ 		oneplus_ad296_seq_multi(dsi_ctx, adfr->compensation,
+ 					adfr->compensation_len);
+@@ -1369,7 +1393,7 @@ static int oneplus_ad296_on(struct oneplus_aa601 *ctx,
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x7d, 0x01);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
+-	oneplus_ad296_rate_multi(ctx, &dsi_ctx, rate, false);
++	oneplus_ad296_rate_multi(ctx, &dsi_ctx, rate, NULL);
+ 	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
+ 	mipi_dsi_msleep(&dsi_ctx, 120);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x49);
+@@ -2067,7 +2091,7 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+ 		ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+ 		if (ctx->model == ONEPLUS_PANEL_AD296)
+ 			oneplus_ad296_rate_multi(ctx, &dsi_ctx, rate,
+-						 ctx->timing_switch_compensation);
++						 ctx->rate_sent);
+ 		else
+ 			oneplus_aa601_rate_multi(&dsi_ctx, rate);
+ 		ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+-- 
+2.34.1
+

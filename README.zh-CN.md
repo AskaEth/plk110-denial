@@ -16,19 +16,22 @@
 
 ## 当前状态
 
-前期适配工作已完成。debug 启动镜像已通过官方 `init_boot` rescue 路径在真机启动：PLK110 的 AD296 面板已能正常点亮并显示（DSC 1.2 native 4:2:2）。完整 Denial 根文件系统写入 `userdata` 的安装流程尚未测试。完整的全模块适配清单与进度见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)。
+适配工作仍在进行中。debug 启动镜像已通过官方 `init_boot` rescue 路径在真机启动：PLK110 的 AD296 面板已能正常点亮并显示（DSC 1.2 native 4:2:2，默认刷新率）。2026-12-25 的本地内核分支新增音频路径（补丁 `0018`）、AA601/AD296/AC180 运行时面板识别与 DT model `OnePlus 15 (infiniti)`（`0020`）以及 WCN7860 PMU PDC 修复（`0017a`）。2026-12-25 构建并静态校验了新的 `boot-daily.img`（SHA-256 `c3715a73…`）与 `boot-debug.img`（`4d050850…`），尚待真机验证。完整 Denial 根文件系统写入 `userdata` 的安装流程尚未测试。只有真机证据才算已验证；完整的全模块适配清单与进度见 [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md)。
 
 - 上游 `linux-perpetua` 已包含 `devices/infiniti` 和
-  `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`。
+  `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`；设备已列入 denialwm Perpetua 设备列表（21 devices）。
 - 内核版本：`7.3.10+`（clang 19.0.1，Rust 1.99.1）。
-- 本地 `boot.img`：96 MiB，AVB hash footer 验证通过，基于 PLK110 原厂 `boot` 模板构建，附带 22 MiB 的模块/固件 tail。
+- 启动镜像：基于 PLK110 原厂 `boot` 模板构建并通过 AVB/解包静态校验；2026-12-25 的 daily/debug 镜像尚未刷入真机。
 
 ## PLK110 调研发现
 
 - 一加 15 各区域版本的硬件相同，仅型号/代号与固件基线不同。
 - PLK110 的 bootloader 传入 `oplusboot.prjname=24831`，而上游 DT 的 `fdt-handoff` 节点只接受 `24863`。如果不加入 `24831`，内核不会切换到内置设备树。对应补丁见 `patches/`。
-- PLK110 原厂面板字符串为 `AD296_P_3_A0020`（BOE，PanelID `0x00670400`）。上游 Perpetua 只匹配 `oneplus,infiniti-aa601`（`AA601 P-7-A0020`），且不校验面板 ID。AD296 支持由补丁 `0002`/`0004`/`0006` 以及 native 4:2:2 DSC 修复 `0013`–`0015` 提供；已在真机 rescue 环境验证正常显示（默认刷新率）。
-- PLK110 的 `modem` 分区固件与上游 CPH2747 基线不同；`stock-firmware` 的哈希不匹配只会打印警告，不会阻止启动，但应使用 PLK110 自己的 `stock-firmware.sha256`。
+- 一加 15 同主板可能装配 AA601、AD296 或 AC180 面板。bootloader 在命令行 `msm_drm.dsi_display0=` 中传入面板名，补丁 `0020` 通过 fdt-handoff `*-string` 将该名字传到 `oneplus,panel-name` 以在运行时选择面板，并把 DT model 改为 `OnePlus 15 (infiniti)`。AD296 支持由补丁 `0002`/`0004`/`0006` 以及 native 4:2:2 DSC 修复 `0013`–`0015` 提供；AD296 已在真机 rescue 环境验证正常显示（默认刷新率）。AA601 与新增的 AC180 路径（1264x2780@120 Hz，RGB DSC，无 AOD/低功耗）尚未真机验证。
+- 蓝牙使用 UART18（SE18，`1994000`）：Android 运行时核实 Bluetooth HAL 打开 `/dev/ttyHS0` → `1994000.qcom,qup_uart`。补丁 `0017b`（迁移到 SE20/`uart20`）不应用；补丁 `0017a` 补充 WCN7860 PMU PDC 配置，已包含在当前内核分支中。
+- PLK110 的 `modem` 分区固件与上游基线不同；`stock-firmware` 的哈希不匹配只会打印警告，不会阻止启动，但应使用 PLK110 自己的 `stock-firmware.sha256`。Wi-Fi/BT tail 目前使用来自 slot B 的通用 `board.bin`（`bdwlan.elf`）与 `brhbtnv20.bin`，真机确认 board id 后可能需要替换为对应文件。
+- 主线已覆盖 USB PD 固定 9 V/2 A、NU1669 Qi BPP/EPP 与反向无线、旁路/限充、连接器过温限流与 OTG boost；PD/QC 12 V、PPS、UFCS、SuperVOOC 120 W、AirVOOC 50 W 与电池温度降流需要固件握手和真机工作。补丁 `0021` 增加只读诊断工具 `phone-charge`，详见 `notes/fastcharge.md`。
+- 音频补丁 `0018` 增加 WCD939x HPH/耳机/MBHC/USBSS 与 AMIC/DMIC（VA Capture）链路。topology/UCM 草稿尚未打包，voice profile 依赖原厂 ACDB 数据，详见 `notes/audio.md`。
 - 原厂一加 15 没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`，这会清空 Android 用户数据。
 
 ## 安全事项
@@ -56,10 +59,17 @@
 - `scripts/infiniti-debug.config` — debug 版内核配置片段（pstore/ftrace + Type-C ACM 串口控制台）。
 - `notes/dp-audio.md` — USB-C DisplayPort 音频适配说明与验证步骤。
 - [`notes/baseband.md`](notes/baseband.md) — 基带与通话适配说明、离线补全项和阻塞清单。
+- [`notes/touch-input.md`](notes/touch-input.md) — 触摸、按键、振动、红外与指纹审查（无需内核补丁）。
+- [`notes/wireless.md`](notes/wireless.md) — Wi-Fi/蓝牙/NFC 审计、PMU PDC 修复、固件风险与蓝牙 UART18 核实。
+- [`notes/audio.md`](notes/audio.md) — 音频路径、topology/UCM 缺口与 voice profile 需求。
+- [`notes/peripherals.md`](notes/peripherals.md) — 摄像头、传感器、充电、指纹与 USB-C 审查。
+- [`notes/panel-universal.md`](notes/panel-universal.md) — 运行时面板识别与 AC180 支持。
+- [`notes/fastcharge.md`](notes/fastcharge.md) — 有线/无线快充审计与测试计划。
+- [`notes/ad296-refresh-rate-capture.md`](notes/ad296-refresh-rate-capture.md) — 原厂 Android 内核 AD296 刷新率抓取参考（解码命令见 `notes/ad296-refresh-rate-commands.txt`）。
 - `notes/ad296-display-features.md` — AD296 显示特性移植说明。
 - `notes/ad296-remaining-display.md` — AD296 loading-effect/UIR、ADFR、timing-switch compensation 说明。
 - `notes/patch-hygiene.md` — checkpatch 与补丁可应用性清理记录。
-- `patches/` — 面向 `linux-perpetua` 的 PLK110 补丁。
+- `patches/` — 面向 `linux-perpetua` 与 `phonewave` 的 PLK110 补丁（含音频 `0018`、相机 profile `0019`、面板通用 `0020`、`phone-charge` `0021`；`0017b` 已被蓝牙 UART 证据否决，不得应用）。
 
 ## 参考资料
 

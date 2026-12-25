@@ -1,6 +1,6 @@
-From 81d5723147202a0992949a366c9dac7e8a19e663 Mon Sep 17 00:00:00 2001
+From 4e50baefa320ee165ee9e0ae9f718d76c459623a Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
-Date: Fri, 25 Dec 2026 09:28:39 +0800
+Date: Fri, 25 Dec 2026 10:43:26 +0800
 Subject: [PATCH] drm/panel: oneplus-infiniti: Add runtime panel detection and
  AC180 support
 
@@ -14,7 +14,8 @@ key in a bootloader property, up to an optional delimiter or the end of the
 word, whichever comes first, to a property of the built-in tree. The
 infiniti device tree uses it to carry the panel name up to the first colon
 into oneplus,panel-name on the panel node, leaving the panel ID and serial
-number in the bootloader's tree.
+number in the bootloader's tree. The device check script accepts -string
+handoff children alongside the address ones, with stock-key required.
 
 The panel driver takes the model from oneplus,panel-name, falls back to
 compatible with a warning when the property is missing, and logs the
@@ -33,11 +34,12 @@ Signed-off-by: AskaEth <i@yeij.top>
  .../display/panel/oneplus,infiniti-aa601.yaml |  24 +-
  .../dts/qcom/kaanapali-oneplus-infiniti.dts   |  21 +-
  arch/arm64/kernel/fdt-handoff.c               |  70 +++++
+ devices/check                                 |  15 +-
  .../drm/panel/panel-oneplus-infiniti-aa601.c  | 242 ++++++++++++++++--
- 5 files changed, 385 insertions(+), 22 deletions(-)
+ 6 files changed, 396 insertions(+), 26 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/arm/fdt-handoff.yaml b/Documentation/devicetree/bindings/arm/fdt-handoff.yaml
-index 42a670c41..79841f840 100644
+index 42a670c41..f72f5901f 100644
 --- a/Documentation/devicetree/bindings/arm/fdt-handoff.yaml
 +++ b/Documentation/devicetree/bindings/arm/fdt-handoff.yaml
 @@ -27,7 +27,8 @@ description: |
@@ -54,7 +56,7 @@ index 42a670c41..79841f840 100644
        - target
        - target-property
  
-+  "*-string$":
++  ".*-string$":
 +    type: object
 +    additionalProperties: false
 +    description:
@@ -288,6 +290,33 @@ index b95cd1e4e..6216c7bd9 100644
  	target = fdt_getprop(mainline, import, "target", &length);
  	if (!path || !name || (key && !*key) || !property || !target ||
  	    length != 4)
+diff --git a/devices/check b/devices/check
+index 7a2eaadfa..a9c2627bb 100755
+--- a/devices/check
++++ b/devices/check
+@@ -303,11 +303,18 @@ def main():
+               'a root compatible names a SoC that many devices share; name the device too')
+         known = phandles(tree, set())
+         for name, node in handoff.get('/nodes', {}).items():
+-            # stock-key is optional: without it the property is the address.
+-            missing = [p for p in ['stock-path', 'stock-property', 'target',
+-                                   'target-property'] if p not in node]
++            # stock-key is optional for an address, required for text.
++            if name.endswith('-string'):
++                required = ['stock-path', 'stock-property', 'stock-key',
++                            'target', 'target-property']
++            elif name.endswith('-address'):
++                required = ['stock-path', 'stock-property', 'target',
++                            'target-property']
++            else:
++                required = None
++            missing = [p for p in required if p not in node] if required else []
+             target = node.get('target', '').strip('<>')
+-            check(name.endswith('-address') and not missing and target and
++            check(required is not None and not missing and target and
+                   int(target, 0) in known, f'fdt-handoff: {name}',
+                   f'missing {" ".join(missing)}' if missing else 'bad name or target')
+         for other in sorted(Path('devices').glob('*/kernel.config')):
 diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 index c576dd24d..05236e3cb 100644
 --- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c

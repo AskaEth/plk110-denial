@@ -1,0 +1,918 @@
+From 89d7856deb712d1fd8b2596ddd6855ad6267b5af Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 10:47:56 +0800
+Subject: [PATCH] usb-gadget: add gadget presets, off by default
+
+Add phonewave-system's usb-gadget helper, its presets and usb-gadget.service
+to bring up a USB gadget composition through configfs: default (CDC ACM
+serial + CDC ECM network, the same functions the shared init_boot brings up),
+serial, rndis and storage (ACM + ECM + one read-only mass-storage LUN, with
+STORAGE_FILE set by the administrator). The composition reuses the init_boot
+gadget name and MAC addresses, leaves an already matching gadget alone, and
+flips the usb_f_ecm_auto_enable debugfs switch when CONFIG_USB_F_ECM_DEFER
+needs it. Nothing runs at boot by default: 50-phonewave.preset disables the
+unit, and the early userspace's ACM + ECM gadget stays as it is, debug
+kernel console included. Start it explicitly with systemctl start
+usb-gadget, choose PRESET in /etc/phonewave-system/usb-gadget.conf, and
+enable the unit to apply at every boot. Stopping unbinds and removes the
+gadget; changing composition re-enumerates USB.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ image/README.md                               |  13 +
+ .../etc/phonewave-system/usb-gadget.conf      |  17 +
+ .../usr/lib/phonewave-system/usb-gadget       | 597 ++++++++++++++++++
+ .../usb-gadget.d/default.conf                 |   6 +
+ .../phonewave-system/usb-gadget.d/rndis.conf  |   5 +
+ .../phonewave-system/usb-gadget.d/serial.conf |   4 +
+ .../usb-gadget.d/storage.conf                 |   8 +
+ .../systemd/system-preset/50-phonewave.preset |   3 +
+ .../usr/lib/systemd/system/usb-gadget.service |  22 +
+ image/tests/phonewave-usb-gadget              | 132 ++++
+ 10 files changed, 807 insertions(+)
+ create mode 100644 image/rootfs/etc/phonewave-system/usb-gadget.conf
+ create mode 100755 image/rootfs/usr/lib/phonewave-system/usb-gadget
+ create mode 100644 image/rootfs/usr/lib/phonewave-system/usb-gadget.d/default.conf
+ create mode 100644 image/rootfs/usr/lib/phonewave-system/usb-gadget.d/rndis.conf
+ create mode 100644 image/rootfs/usr/lib/phonewave-system/usb-gadget.d/serial.conf
+ create mode 100644 image/rootfs/usr/lib/phonewave-system/usb-gadget.d/storage.conf
+ create mode 100644 image/rootfs/usr/lib/systemd/system/usb-gadget.service
+ create mode 100755 image/tests/phonewave-usb-gadget
+
+diff --git a/image/README.md b/image/README.md
+index 1b9ebfb..224872c 100644
+--- a/image/README.md
++++ b/image/README.md
+@@ -318,6 +318,19 @@ Tools that write to a phone without checking its host key, such as
+ `install-userdata`, first read its device tree's model and stop on another
+ phone.
+ 
++The gadget the early userspace brings up is ACM serial and ECM network
++(`phone` in configfs). Other compositions are presets in
++`/usr/lib/phonewave-system/usb-gadget.d/` (`default`, `serial`, `rndis`,
++`storage`), listed by `/usr/lib/phonewave-system/usb-gadget list` and started
++only on request: `systemctl start usb-gadget` starts the `PRESET` named in
++`/etc/phonewave-system/usb-gadget.conf` (default `default`), `systemctl stop
++usb-gadget` leaves USB unbound, and `systemctl enable usb-gadget` starts it
++at boot. `50-phonewave.preset` explicitly disables `usb-gadget.service`;
++changing the composition re-enumerates USB, and the `storage` preset needs
++`STORAGE_FILE` set to a file or block device and exports it read-only unless
++`STORAGE_RO=0`; `systemctl restart usb-gadget` rebuilds the gadget after
++editing its settings.
++
+ The phone routes through the computer when the computer shares its
+ connection (NetworkManager's "shared" mode, say), below Wi-Fi and mobile
+ data. Names resolve through systemd-resolved: NetworkManager gives it Wi-Fi's
+diff --git a/image/rootfs/etc/phonewave-system/usb-gadget.conf b/image/rootfs/etc/phonewave-system/usb-gadget.conf
+new file mode 100644
+index 0000000..f4b8c6a
+--- /dev/null
++++ b/image/rootfs/etc/phonewave-system/usb-gadget.conf
+@@ -0,0 +1,17 @@
++# USB gadget presets for phonewave-system's usb-gadget and its unit
++# usb-gadget.service. Presets live in
++# /usr/lib/phonewave-system/usb-gadget.d/NAME.conf and can be overridden here
++# or in /etc/phonewave-system/usb-gadget.d/NAME.conf. The unit is not enabled
++# by default: the boot image already brings up ACM + ECM, the default preset.
++# Start it explicitly with "systemctl start usb-gadget" after choosing a
++# preset, or enable it to apply at every boot.
++PRESET=default
++
++# The storage preset's backing file or block device. Export any file or device
++# explicitly; read-only is the default (STORAGE_RO=1) until the host must write.
++# STORAGE_FILE=/var/lib/usb-gadget/storage.img
++
++# 1 registers acm.usb0 as the kernel console (ttyGS0). Unset leaves the
++# kernel's own behavior for acm.usb0: a debug kernel (CONFIG_USB_F_ACM_CONSOLE)
++# registers it automatically.
++# ACM_CONSOLE=1
+diff --git a/image/rootfs/usr/lib/phonewave-system/usb-gadget b/image/rootfs/usr/lib/phonewave-system/usb-gadget
+new file mode 100755
+index 0000000..fa75e5f
+--- /dev/null
++++ b/image/rootfs/usr/lib/phonewave-system/usb-gadget
+@@ -0,0 +1,597 @@
++#!/bin/sh
++# Starts, stops and inspects USB gadget compositions on the phone's device
++# controller through configfs. A composition is a preset file, NAME.conf, in
++# /usr/lib/phonewave-system/usb-gadget.d/ or /etc/phonewave-system/usb-gadget.d/;
++# the administrator's /etc/phonewave-system/usb-gadget.conf overrides their
++# keys and names the preset usb-gadget.service starts (PRESET, default
++# "default"). read_conf below lists the keys.
++#
++# The boot image's early userspace already brings up the "phone" gadget with
++# ACM serial and ECM network, which is the "default" preset. Nothing here
++# runs at boot unless an administrator enables usb-gadget.service; starting a
++# composition that differs even unbinds the current gadget, so the USB link
++# (and SSH over usb0) drops for a moment, and stopping leaves the gadget
++# unbound until it is started again or the phone reboots.
++#
++# Usage: usb-gadget [--root DIR] list|status|start [PRESET]|stop
++# With --root DIR the filesystem paths are looked up under DIR (tests).
++set -u
++
++usage() {
++	cat >&2 <<'EOF'
++usage: usb-gadget [--root DIR] list
++       usb-gadget [--root DIR] status
++       usb-gadget [--root DIR] start [PRESET]
++       usb-gadget [--root DIR] stop
++EOF
++	exit 2
++}
++
++die() {
++	echo "usb-gadget: $*" >&2
++	exit 1
++}
++
++root=
++case ${1-} in
++-h|--help) usage ;;
++--root)
++	[ $# -ge 2 ] || usage
++	root=$2
++	shift 2
++	;;
++esac
++action=${1-}
++[ $# -gt 0 ] && shift
++[ -n "$action" ] || usage
++
++libdir=$root/usr/lib/phonewave-system/usb-gadget.d
++etcdir=$root/etc/phonewave-system
++etcpresets=$etcdir/usb-gadget.d
++configfs=$root/sys/kernel/config
++gadgets=$configfs/usb_gadget
++udcdir=$root/sys/class/udc
++statedir=$root/run/usb-gadget
++statefile=$statedir/active
++devtree=$root/proc/device-tree
++
++if [ -z "$root" ] && [ "$(id -u)" -ne 0 ]; then
++	die "must be run as root to configure the USB gadget"
++fi
++
++trim() { printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
++
++reset_defaults() {
++	DESCRIPTION=
++	FUNCTIONS=
++	GADGET_NAME=phone
++	ID_VENDOR=0x1d6b
++	ID_PRODUCT=0x0104
++	BCD_USB=0x0200
++	BCD_DEVICE=0x0200
++	MAX_POWER=100
++	MANUFACTURER=Linux
++	PRODUCT=
++	SERIAL=
++	NET_HOST_ADDR=
++	NET_DEV_ADDR=
++	NET_IFNAME=usb0
++	NET_QMULT=
++	ACM_CONSOLE=
++	STORAGE_FILE=
++	STORAGE_RO=1
++	STORAGE_REMOVABLE=1
++	STORAGE_CDROM=
++	STORAGE_NOFUA=
++	STORAGE_INQUIRY=
++	PRESET=default
++	UDC=
++	UDC_WAIT=5
++}
++
++conf_set() {
++	case $1 in
++	DESCRIPTION) DESCRIPTION=$2 ;;
++	FUNCTIONS) FUNCTIONS=$2 ;;
++	GADGET_NAME) GADGET_NAME=$2 ;;
++	ID_VENDOR) ID_VENDOR=$2 ;;
++	ID_PRODUCT) ID_PRODUCT=$2 ;;
++	BCD_USB) BCD_USB=$2 ;;
++	BCD_DEVICE) BCD_DEVICE=$2 ;;
++	MAX_POWER) MAX_POWER=$2 ;;
++	MANUFACTURER) MANUFACTURER=$2 ;;
++	PRODUCT) PRODUCT=$2 ;;
++	SERIAL) SERIAL=$2 ;;
++	NET_HOST_ADDR) NET_HOST_ADDR=$2 ;;
++	NET_DEV_ADDR) NET_DEV_ADDR=$2 ;;
++	NET_IFNAME) NET_IFNAME=$2 ;;
++	NET_QMULT) NET_QMULT=$2 ;;
++	ACM_CONSOLE) ACM_CONSOLE=$2 ;;
++	STORAGE_FILE) STORAGE_FILE=$2 ;;
++	STORAGE_RO) STORAGE_RO=$2 ;;
++	STORAGE_REMOVABLE) STORAGE_REMOVABLE=$2 ;;
++	STORAGE_CDROM) STORAGE_CDROM=$2 ;;
++	STORAGE_NOFUA) STORAGE_NOFUA=$2 ;;
++	STORAGE_INQUIRY) STORAGE_INQUIRY=$2 ;;
++	PRESET) PRESET=$2 ;;
++	UDC) UDC=$2 ;;
++	UDC_WAIT) UDC_WAIT=$2 ;;
++	*) return 1 ;;
++	esac
++}
++
++read_conf() { # FILE
++	[ -f "$1" ] || return 0
++	n=0
++	while IFS= read -r line || [ -n "$line" ]; do
++		n=$((n + 1))
++		line=$(trim "$(printf '%s' "$line" | tr -d '\r')")
++		case $line in ''|\#*) continue ;; esac
++		case $line in *=*) ;; *) echo "usb-gadget: $1:$n: not KEY=VALUE" >&2; return 1 ;; esac
++		key=$(trim "${line%%=*}")
++		value=$(trim "${line#*=}")
++		case $value in
++		\"*\") value=${value#\"}; value=${value%\"} ;;
++		\'*\') value=${value#\'}; value=${value%\'} ;;
++		esac
++		conf_set "$key" "$value" ||
++			{ echo "usb-gadget: $1:$n: unknown key '$key'" >&2; return 1; }
++	done < "$1"
++}
++
++func_inst() {
++	case $1 in
++	acm) echo acm.usb0 ;;
++	ecm) echo ecm.usb0 ;;
++	rndis) echo rndis.usb0 ;;
++	ncm) echo ncm.usb0 ;;
++	mass_storage) echo mass_storage.usb0 ;;
++	*) return 1 ;;
++	esac
++}
++
++preset_names() {
++	{
++		for f in "$libdir"/*.conf "$etcpresets"/*.conf; do
++			[ -f "$f" ] || continue
++			b=${f##*/}
++			printf '%s\n' "${b%.conf}"
++		done
++	} | sort -u
++}
++
++validate_name() {
++	case $1 in
++	''|.*|*..*|*[!A-Za-z0-9._-]*) die "invalid preset name: '$1'" ;;
++	esac
++}
++
++load_preset() {
++	reset_defaults
++	read_conf "$etcdir/usb-gadget.conf" >/dev/null 2>&1 || true
++	read_conf "$libdir/$1.conf" || return 1
++	read_conf "$etcpresets/$1.conf" || return 1
++	read_conf "$etcdir/usb-gadget.conf" || return 1
++}
++
++validate_preset() {
++	name=$1
++	case $FUNCTIONS in
++	*[!A-Za-z0-9_[:space:]]*) die "preset $name: bad FUNCTIONS '$FUNCTIONS'" ;;
++	esac
++	set -- $FUNCTIONS
++	[ $# -gt 0 ] || die "preset $name: FUNCTIONS is empty"
++	expected_insts=
++	seen_funcs=
++	net_funcs=0
++	has_storage=0
++	has_ecm=0
++	for fn; do
++		inst=$(func_inst "$fn") || die "preset $name: unknown function '$fn'"
++		case " $seen_funcs " in *" $fn "*) die "preset $name: function $fn twice" ;; esac
++		seen_funcs="$seen_funcs $fn"
++		expected_insts="$expected_insts $inst"
++		case $fn in
++		ecm) has_ecm=1; net_funcs=$((net_funcs + 1)) ;;
++		rndis|ncm) net_funcs=$((net_funcs + 1)) ;;
++		mass_storage) has_storage=1 ;;
++		esac
++	done
++	[ "$net_funcs" -le 1 ] || die "preset $name: at most one network function (ecm, rndis or ncm)"
++
++	case $GADGET_NAME in
++	''|.*|*..*|*[!A-Za-z0-9._-]*) die "preset $name: bad GADGET_NAME '$GADGET_NAME'" ;;
++	esac
++	case $ID_VENDOR in
++	0x[0-9a-fA-F]*|[0-9]*) ;;
++	*) die "preset $name: bad ID_VENDOR '$ID_VENDOR'" ;;
++	esac
++	case $ID_PRODUCT in
++	0x[0-9a-fA-F]*|[0-9]*) ;;
++	*) die "preset $name: bad ID_PRODUCT '$ID_PRODUCT'" ;;
++	esac
++	case $BCD_USB in
++	0x[0-9a-fA-F]*|[0-9]*) ;;
++	*) die "preset $name: bad BCD_USB '$BCD_USB'" ;;
++	esac
++	case $BCD_DEVICE in
++	0x[0-9a-fA-F]*|[0-9]*) ;;
++	*) die "preset $name: bad BCD_DEVICE '$BCD_DEVICE'" ;;
++	esac
++	case $MAX_POWER in ''|*[!0-9]*) die "preset $name: bad MAX_POWER '$MAX_POWER'" ;; esac
++	case $UDC_WAIT in ''|*[!0-9]*) die "preset $name: bad UDC_WAIT '$UDC_WAIT'" ;; esac
++	case $UDC in .*|*..*|*[!A-Za-z0-9._-]*) die "preset $name: bad UDC '$UDC'" ;; esac
++
++	mac_re='^([0-9a-fA-F][0-9a-fA-F]:){5}[0-9a-fA-F][0-9a-fA-F]$'
++	if [ -n "$NET_HOST_ADDR" ]; then
++		printf '%s\n' "$NET_HOST_ADDR" | grep -Eq "$mac_re" ||
++			die "preset $name: bad NET_HOST_ADDR '$NET_HOST_ADDR'"
++	fi
++	if [ -n "$NET_DEV_ADDR" ]; then
++		printf '%s\n' "$NET_DEV_ADDR" | grep -Eq "$mac_re" ||
++			die "preset $name: bad NET_DEV_ADDR '$NET_DEV_ADDR'"
++	fi
++	if [ -n "$NET_QMULT" ]; then
++		case $NET_QMULT in *[!0-9]*) die "preset $name: bad NET_QMULT '$NET_QMULT'" ;; esac
++	fi
++	if [ -n "$ACM_CONSOLE" ]; then
++		case $ACM_CONSOLE in 0|1) ;; *) die "preset $name: ACM_CONSOLE must be 0 or 1" ;; esac
++	fi
++	if [ "$has_storage" = 1 ]; then
++		[ -n "$STORAGE_FILE" ] ||
++			die "preset $name: STORAGE_FILE is unset; set it in $etcdir/usb-gadget.conf"
++		case $STORAGE_FILE in /*) ;; *)
++			die "preset $name: STORAGE_FILE must be an absolute path: '$STORAGE_FILE'" ;;
++		esac
++		[ -f "$STORAGE_FILE" ] || [ -b "$STORAGE_FILE" ] ||
++			die "STORAGE_FILE $STORAGE_FILE: no such file or block device"
++		if [ -z "$root" ] && [ -b "$STORAGE_FILE" ]; then
++			dev=$(readlink -f "$STORAGE_FILE" 2>/dev/null || printf '%s' "$STORAGE_FILE")
++			esc=$(printf '%s' "$dev" | sed 's/[.[*^$]/\\&/g')
++			if grep -qE "^$esc[[:space:]]" "$root/proc/mounts" 2>/dev/null; then
++				die "STORAGE_FILE $STORAGE_FILE is mounted; export an unmounted file or device"
++			fi
++		fi
++		case $STORAGE_RO in 0|1) ;; *) die "preset $name: STORAGE_RO must be 0 or 1" ;; esac
++		case $STORAGE_REMOVABLE in 0|1) ;; *) die "preset $name: STORAGE_REMOVABLE must be 0 or 1" ;; esac
++		if [ -n "$STORAGE_CDROM" ]; then
++			case $STORAGE_CDROM in 0|1) ;; *) die "preset $name: STORAGE_CDROM must be 0 or 1" ;; esac
++		fi
++		if [ -n "$STORAGE_NOFUA" ]; then
++			case $STORAGE_NOFUA in 0|1) ;; *) die "preset $name: STORAGE_NOFUA must be 0 or 1" ;; esac
++		fi
++	fi
++}
++
++compute_defaults() {
++	if [ -z "$PRODUCT" ]; then
++		if [ -r "$devtree/model" ]; then
++			PRODUCT=$(tr -d '\0' < "$devtree/model")
++		fi
++		[ -n "$PRODUCT" ] || PRODUCT=Phonewave
++	fi
++	if [ -z "$SERIAL" ]; then
++		SERIAL=$(uname -r)
++	fi
++	SERIAL=$(printf '%s' "$SERIAL" | cut -c1-31)
++	if [ -z "$NET_HOST_ADDR" ] || [ -z "$NET_DEV_ADDR" ]; then
++		codename=
++		if [ -r "$devtree/compatible" ]; then
++			codename=$(tr '\0' '\n' < "$devtree/compatible" | head -n 1)
++		fi
++		case $codename in *,*) codename=${codename#*,} ;; esac
++		[ -n "$codename" ] || codename=phone
++		mac=$(printf '%s' "$codename" | md5sum |
++			sed 's/^\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4/')
++		[ -n "$NET_HOST_ADDR" ] || NET_HOST_ADDR=$mac:01
++		[ -n "$NET_DEV_ADDR" ] || NET_DEV_ADDR=$mac:02
++	fi
++	[ -n "$NET_IFNAME" ] || NET_IFNAME=usb0
++	[ -n "$DESCRIPTION" ] || DESCRIPTION=$name
++}
++
++ensure_configfs() {
++	if [ -z "$root" ]; then
++		if ! grep -q '[[:space:]]/sys/kernel/config[[:space:]]configfs[[:space:]]' \
++			/proc/mounts 2>/dev/null; then
++			mkdir -p /sys/kernel/config || die "cannot create /sys/kernel/config"
++			mount -t configfs configfs /sys/kernel/config ||
++				die "cannot mount configfs at /sys/kernel/config"
++		fi
++	fi
++	mkdir -p "$gadgets" 2>/dev/null || true
++}
++
++gadget_has_functions() { # GADGET EXPECTED_INSTS
++	g=$1
++	expected=$2
++	for inst in $expected; do
++		[ -L "$g/configs/c.1/$inst" ] || return 1
++	done
++	for l in "$g"/configs/c.1/*; do
++		[ -L "$l" ] || continue
++		b=${l##*/}
++		case " $expected " in *" $b "*) ;; *) return 1 ;; esac
++	done
++	return 0
++}
++
++is_active() {
++	g=$gadgets/$GADGET_NAME
++	[ -d "$g" ] || return 1
++	[ -e "$g/UDC" ] || return 1
++	[ -n "$(cat "$g/UDC" 2>/dev/null)" ] || return 1
++	gadget_has_functions "$g" "$expected_insts" || return 1
++	if [ "$has_storage" = 1 ]; then
++		[ "$(cat "$g/functions/mass_storage.usb0/lun.0/file" 2>/dev/null)" = "$STORAGE_FILE" ] || return 1
++		[ "$(cat "$g/functions/mass_storage.usb0/lun.0/ro" 2>/dev/null)" = "$STORAGE_RO" ] || return 1
++	fi
++	return 0
++}
++
++record_active() {
++	mkdir -p "$statedir" || die "cannot create $statedir"
++	{
++		printf 'preset=%s\n' "$1"
++		printf 'gadget=%s\n' "$GADGET_NAME"
++	} > "$statefile.tmp" || die "cannot write $statefile"
++	mv -f "$statefile.tmp" "$statefile" || die "cannot write $statefile"
++}
++
++clear_active() {
++	rm -f "$statefile" "$statefile.tmp"
++}
++
++find_udc() {
++	if [ -n "$UDC" ]; then
++		[ -d "$udcdir/$UDC" ] || die "no USB device controller $UDC in $udcdir"
++		return 0
++	fi
++	left=$((UDC_WAIT * 10))
++	while :; do
++		for u in "$udcdir"/*; do
++			[ -d "$u" ] || continue
++			UDC=${u##*/}
++			return 0
++		done
++		[ "$left" -gt 0 ] || break
++		left=$((left - 1))
++		sleep 0.1
++	done
++	die "no USB device controller in $udcdir"
++}
++
++enable_ecm_debugfs() {
++	f=$root/sys/kernel/debug/usb_f_ecm_auto_enable
++	if [ ! -e "$f" ] && [ -z "$root" ] && [ -d /sys/kernel/debug ]; then
++		grep -q '[[:space:]]/sys/kernel/debug[[:space:]]debugfs[[:space:]]' /proc/mounts 2>/dev/null ||
++			mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
++	fi
++	[ -r "$f" ] || return 0
++	if [ "$(cat "$f" 2>/dev/null)" = 0 ]; then
++		echo 1 > "$f" 2>/dev/null && echo "usb-gadget: enabled usb_f_ecm_auto_enable" >&2 || true
++	fi
++}
++
++unbind_udc() {
++	for g in "$gadgets"/*; do
++		[ -d "$g" ] || continue
++		[ -e "$g/UDC" ] || continue
++		cur=$(cat "$g/UDC" 2>/dev/null)
++		[ -n "$cur" ] || continue
++		[ "$cur" = "$UDC" ] || continue
++		echo "" > "$g/UDC" || die "cannot unbind ${g##*/} from $cur"
++	done
++}
++
++remove_gadget() {
++	g=$gadgets/$GADGET_NAME
++	[ -d "$g" ] || return 0
++	if [ -e "$g/UDC" ] && [ -n "$(cat "$g/UDC" 2>/dev/null)" ]; then
++		echo "" > "$g/UDC" || die "cannot unbind $GADGET_NAME"
++	fi
++	if [ -n "$root" ]; then
++		rm -rf "$g" || die "cannot remove $g"
++		return 0
++	fi
++	for l in "$g"/os_desc/*; do
++		[ -L "$l" ] && rm -f "$l"
++	done
++	for l in "$g"/configs/*/*; do
++		[ -L "$l" ] && rm -f "$l"
++	done
++	for c in "$g"/configs/*; do
++		[ -d "$c" ] || continue
++		for s in "$c"/strings/*; do
++			[ -d "$s" ] && rmdir "$s" || true
++		done
++		[ -d "$c/strings" ] && rmdir "$c/strings" || true
++		rmdir "$c" || die "cannot remove $c"
++	done
++	for f in "$g"/functions/*; do
++		[ -d "$f" ] || continue
++		rmdir "$f" || die "cannot remove $f"
++	done
++	for s in "$g"/strings/*; do
++		[ -d "$s" ] && rmdir "$s" || true
++	done
++	rmdir "$g" || die "cannot remove gadget $GADGET_NAME"
++}
++
++set_attr() { # PATH VALUE
++	if [ -n "$root" ]; then
++		mkdir -p "${1%/*}" 2>/dev/null || true
++	fi
++	printf '%s\n' "$2" > "$1" || die "cannot write $1"
++}
++
++build_gadget() {
++	g=$gadgets/$GADGET_NAME
++	mkdir "$g" || die "cannot create gadget $GADGET_NAME in $gadgets"
++	set_attr "$g/idVendor" "$ID_VENDOR"
++	set_attr "$g/idProduct" "$ID_PRODUCT"
++	set_attr "$g/bcdUSB" "$BCD_USB"
++	set_attr "$g/bcdDevice" "$BCD_DEVICE"
++	mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409" "$g/functions" ||
++		die "cannot create gadget directories under $g"
++	set_attr "$g/strings/0x409/serialnumber" "$SERIAL"
++	set_attr "$g/strings/0x409/manufacturer" "$MANUFACTURER"
++	set_attr "$g/strings/0x409/product" "$PRODUCT"
++	set_attr "$g/configs/c.1/strings/0x409/configuration" "$DESCRIPTION"
++	set_attr "$g/configs/c.1/MaxPower" "$MAX_POWER"
++	for fn in $FUNCTIONS; do
++		inst=$(func_inst "$fn")
++		f=$g/functions/$inst
++		mkdir "$f" || die "cannot create function $inst"
++		case $fn in
++		acm)
++			[ -z "$ACM_CONSOLE" ] || set_attr "$f/console" "$ACM_CONSOLE"
++			;;
++		ecm|rndis|ncm)
++			set_attr "$f/host_addr" "$NET_HOST_ADDR"
++			set_attr "$f/dev_addr" "$NET_DEV_ADDR"
++			[ -z "$NET_IFNAME" ] || set_attr "$f/ifname" "$NET_IFNAME"
++			[ -z "$NET_QMULT" ] || set_attr "$f/qmult" "$NET_QMULT"
++			;;
++		mass_storage)
++			set_attr "$f/lun.0/ro" "$STORAGE_RO"
++			[ -z "$STORAGE_REMOVABLE" ] || set_attr "$f/lun.0/removable" "$STORAGE_REMOVABLE"
++			[ -z "$STORAGE_CDROM" ] || set_attr "$f/lun.0/cdrom" "$STORAGE_CDROM"
++			[ -z "$STORAGE_NOFUA" ] || set_attr "$f/lun.0/nofua" "$STORAGE_NOFUA"
++			[ -z "$STORAGE_INQUIRY" ] || set_attr "$f/lun.0/inquiry_string" "$STORAGE_INQUIRY"
++			set_attr "$f/lun.0/file" "$STORAGE_FILE"
++			;;
++		esac
++		ln -s "$f" "$g/configs/c.1/$inst" || die "cannot link $inst into c.1"
++	done
++	set_attr "$g/UDC" "$UDC"
++}
++
++list_presets() {
++	names=$(preset_names)
++	[ -n "$names" ] || die "no presets in $libdir"
++	for pn in $names; do
++		reset_defaults
++		read_conf "$libdir/$pn.conf" >/dev/null 2>&1 || true
++		read_conf "$etcpresets/$pn.conf" >/dev/null 2>&1 || true
++		printf '%-10s %s\n' "$pn" "${DESCRIPTION:-}"
++	done
++}
++
++status_action() {
++	any=0
++	for g in "$gadgets"/*; do
++		[ -d "$g" ] || continue
++		any=1
++		gn=${g##*/}
++		udc=$(cat "$g/UDC" 2>/dev/null)
++		st=-
++		if [ -n "$udc" ] && [ -r "$root/sys/class/udc/$udc/state" ]; then
++			st=$(cat "$root/sys/class/udc/$udc/state" 2>/dev/null)
++		fi
++		funcs=
++		for l in "$g"/configs/c.1/*; do
++			[ -L "$l" ] && funcs="$funcs ${l##*/}"
++		done
++		printf 'gadget %s: UDC %s, state %s\n' "$gn" "${udc:-unbound}" "$st"
++		printf '  functions:%s\n' "${funcs:- none}"
++		matches=
++		for pn in $(preset_names); do
++			reset_defaults
++			read_conf "$libdir/$pn.conf" >/dev/null 2>&1 || true
++			read_conf "$etcpresets/$pn.conf" >/dev/null 2>&1 || true
++			read_conf "$etcdir/usb-gadget.conf" >/dev/null 2>&1 || true
++			insts=
++			ok=1
++			for fn in $FUNCTIONS; do
++				inst=$(func_inst "$fn" 2>/dev/null) || { ok=0; break; }
++				insts="$insts $inst"
++			done
++			[ "$ok" = 1 ] && [ -n "$insts" ] || continue
++			if gadget_has_functions "$g" "$insts"; then
++				matches="$matches $pn"
++			fi
++		done
++		[ -z "$matches" ] || printf '  preset:%s\n' "$matches"
++	done
++	[ "$any" = 1 ] || echo 'gadget: none'
++	if [ -r "$statefile" ]; then
++		pv=$(sed -n 's/^preset=//p' "$statefile")
++		[ -z "$pv" ] || echo "active preset: $pv"
++	fi
++}
++
++start_action() {
++	name=${1-}
++	if [ -z "$name" ]; then
++		reset_defaults
++		read_conf "$etcdir/usb-gadget.conf" >/dev/null 2>&1 || true
++		name=$PRESET
++	fi
++	[ -n "$name" ] || name=default
++	validate_name "$name"
++	[ -f "$libdir/$name.conf" ] || [ -f "$etcpresets/$name.conf" ] ||
++		die "no such preset: $name"
++	load_preset "$name" || exit 1
++	validate_preset "$name"
++	compute_defaults
++	ensure_configfs
++	if is_active; then
++		record_active "$name"
++		echo "usb-gadget: $name already active on $(cat "$gadgets/$GADGET_NAME/UDC")"
++		return 0
++	fi
++	find_udc
++	if [ "$has_ecm" = 1 ]; then
++		enable_ecm_debugfs
++	fi
++	unbind_udc
++	remove_gadget
++	clear_active
++	build_gadget
++	record_active "$name"
++	echo "usb-gadget: started $name on $UDC"
++}
++
++stop_action() {
++	reset_defaults
++	read_conf "$etcdir/usb-gadget.conf" >/dev/null 2>&1 || true
++	name=$PRESET
++	case $name in ''|.*|*..*|*[!A-Za-z0-9._-]*) name= ;; esac
++	if [ -n "$name" ]; then
++		read_conf "$libdir/$name.conf" >/dev/null 2>&1 || true
++		read_conf "$etcpresets/$name.conf" >/dev/null 2>&1 || true
++		read_conf "$etcdir/usb-gadget.conf" >/dev/null 2>&1 || true
++	fi
++	if [ -r "$statefile" ]; then
++		pv=$(sed -n 's/^gadget=//p' "$statefile")
++		[ -z "$pv" ] || GADGET_NAME=$pv
++	fi
++	case $GADGET_NAME in ''|*[!A-Za-z0-9._-]*) GADGET_NAME=phone ;; esac
++	ensure_configfs
++	remove_gadget
++	clear_active
++	echo "usb-gadget: stopped"
++}
++
++case $action in
++list)
++	[ $# -eq 0 ] || usage
++	list_presets
++	;;
++status)
++	[ $# -eq 0 ] || usage
++	status_action
++	;;
++start)
++	[ $# -le 1 ] || usage
++	start_action "${1-}"
++	;;
++stop)
++	[ $# -eq 0 ] || usage
++	stop_action
++	;;
++*)
++	usage
++	;;
++esac
+diff --git a/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/default.conf b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/default.conf
+new file mode 100644
+index 0000000..aa2aa14
+--- /dev/null
++++ b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/default.conf
+@@ -0,0 +1,6 @@
++# The safe default composition: CDC ACM serial and CDC ECM network, the same
++# functions the shared init_boot brings up in its "phone" gadget. usb0 keeps
++# the phone's 10.77.71.2 address and SSH over the cable, and the kernel's ACM
++# console behavior (debug builds) is unchanged.
++DESCRIPTION=ACM serial and ECM network
++FUNCTIONS=acm ecm
+diff --git a/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/rndis.conf b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/rndis.conf
+new file mode 100644
+index 0000000..19bc7ac
+--- /dev/null
++++ b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/rndis.conf
+@@ -0,0 +1,5 @@
++# ACM serial and an RNDIS network interface, for hosts without a CDC ECM
++# driver (Windows before 11). The interface is still usb0, so
++# 10-phone-usb.network gives it the phone's 10.77.71.2 address.
++DESCRIPTION=ACM serial and RNDIS network (Windows hosts)
++FUNCTIONS=acm rndis
+diff --git a/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/serial.conf b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/serial.conf
+new file mode 100644
+index 0000000..f0f6997
+--- /dev/null
++++ b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/serial.conf
+@@ -0,0 +1,4 @@
++# Only a CDC ACM serial port (ttyGS0); no network, so SSH over usb0 stops
++# while this preset is bound.
++DESCRIPTION=ACM serial only
++FUNCTIONS=acm
+diff --git a/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/storage.conf b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/storage.conf
+new file mode 100644
+index 0000000..0a6ec4e
+--- /dev/null
++++ b/image/rootfs/usr/lib/phonewave-system/usb-gadget.d/storage.conf
+@@ -0,0 +1,8 @@
++# ACM serial, ECM network and one mass-storage LUN. Set STORAGE_FILE to an
++# existing file or block device in /etc/phonewave-system/usb-gadget.conf (or
++# in an override of this preset) before starting; STORAGE_RO=1 is the safe
++# default, set STORAGE_RO=0 only for a scratch image the host may write.
++DESCRIPTION=ACM serial, ECM network and mass storage (needs STORAGE_FILE)
++FUNCTIONS=acm ecm mass_storage
++STORAGE_RO=1
++STORAGE_REMOVABLE=1
+diff --git a/image/rootfs/usr/lib/systemd/system-preset/50-phonewave.preset b/image/rootfs/usr/lib/systemd/system-preset/50-phonewave.preset
+index bb90fce..3e4b6b5 100644
+--- a/image/rootfs/usr/lib/systemd/system-preset/50-phonewave.preset
++++ b/image/rootfs/usr/lib/systemd/system-preset/50-phonewave.preset
+@@ -25,3 +25,6 @@ enable phonewave-flashed-packages.service
+ enable phonewave-tail-packages.service
+ enable phonewave-droidloom.service
+ enable radio-addr-bluetooth.service
++# Explicit only: the boot image already brings up ACM + ECM, and another
++# USB gadget composition re-enumerates the cable link.
++disable usb-gadget.service
+diff --git a/image/rootfs/usr/lib/systemd/system/usb-gadget.service b/image/rootfs/usr/lib/systemd/system/usb-gadget.service
+new file mode 100644
+index 0000000..42718c9
+--- /dev/null
++++ b/image/rootfs/usr/lib/systemd/system/usb-gadget.service
+@@ -0,0 +1,22 @@
++# USB gadget composition from /usr/lib/phonewave-system/usb-gadget.d, chosen by
++# PRESET in /etc/phonewave-system/usb-gadget.conf (default: default). Not
++# enabled by default: 50-phonewave.preset explicitly disables this unit, and
++# the boot image's early userspace already brings up the "default" ACM + ECM
++# gadget. Start it explicitly (systemctl start usb-gadget) to switch
++# composition, enable it to do so at boot, and restart it after editing the
++# configuration while it runs. Changing the composition re-enumerates USB, so
++# an SSH session over usb0 drops and comes back; stopping leaves USB off.
++[Unit]
++Description=USB gadget preset
++After=systemd-udevd.service systemd-udev-trigger.service local-fs.target
++
++[Service]
++Type=oneshot
++RemainAfterExit=yes
++Environment=PRESET=default
++EnvironmentFile=-/etc/phonewave-system/usb-gadget.conf
++ExecStart=/usr/lib/phonewave-system/usb-gadget start ${PRESET}
++ExecStop=/usr/lib/phonewave-system/usb-gadget stop
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/image/tests/phonewave-usb-gadget b/image/tests/phonewave-usb-gadget
+new file mode 100755
+index 0000000..cf5bce1
+--- /dev/null
++++ b/image/tests/phonewave-usb-gadget
+@@ -0,0 +1,132 @@
++#!/bin/sh
++# Checks phonewave-system's usb-gadget and usb-gadget.service on a fake root:
++# the default preset builds ACM + ECM on a configfs gadget and binds the UDC,
++# a matching gadget is left alone, storage needs STORAGE_FILE and then adds a
++# read-only mass-storage LUN, ECM's CONFIG_USB_F_ECM_DEFER switch is flipped on,
++# stop unbinds and removes the gadget, and the unit stays off by default.
++set -u
++here=$(cd -- "$(dirname -- "$0")" && pwd)
++repo=$(cd -- "$here/../.." && pwd)
++system=$repo/image/rootfs/usr/lib/phonewave-system
++unit=$repo/image/rootfs/usr/lib/systemd/system/usb-gadget.service
++preset=$repo/image/rootfs/usr/lib/systemd/system-preset/50-phonewave.preset
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++fail=0
++bad() { echo "FAIL: $*"; fail=1; }
++check() { [ "$2" = "$3" ] || bad "$1: got '$2', want '$3'"; }
++
++root=$work/root
++mkdir -p "$root/sys/kernel/config/usb_gadget" "$root/sys/class/udc/a600000.usb" \
++	"$root/sys/kernel/debug" "$root/proc/device-tree" \
++	"$root/usr/lib/phonewave-system" "$root/etc/phonewave-system"
++cp -R "$system/usb-gadget.d" "$root/usr/lib/phonewave-system/"
++cp "$repo/image/rootfs/etc/phonewave-system/usb-gadget.conf" "$root/etc/phonewave-system/"
++printf 'OnePlus 15\0' > "$root/proc/device-tree/model"
++printf 'qcom,kaanapali-oneplus-infiniti\0' > "$root/proc/device-tree/compatible"
++ug=$system/usb-gadget
++g=$root/sys/kernel/config/usb_gadget/phone
++mac=$(printf '%s' kaanapali-oneplus-infiniti | md5sum |
++	sed 's/^\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4/')
++
++[ -x "$ug" ] || bad "usb-gadget is not executable"
++[ -f "$unit" ] || bad "no usb-gadget.service"
++[ -f "$system/usb-gadget.d/default.conf" ] || bad "no default preset"
++grep -q '^disable usb-gadget.service$' "$preset" ||
++	bad "usb-gadget.service is not disabled in 50-phonewave.preset"
++grep -q '^enable usb-gadget' "$preset" &&
++	bad "usb-gadget.service is enabled in 50-phonewave.preset"
++grep -q '^ExecStart=/usr/lib/phonewave-system/usb-gadget start ' "$unit" ||
++	bad "usb-gadget.service runs the script"
++
++"$ug" --root "$root" list > "$work/list" || bad "list exit status"
++for p in default rndis serial storage; do
++	grep -q "^$p " "$work/list" || bad "list does not name $p"
++done
++
++"$ug" --root "$root" start default > "$work/out" 2>&1 || bad "start default: $(cat "$work/out")"
++check "default UDC" "$(cat "$g/UDC" 2>/dev/null)" "a600000.usb"
++[ -L "$g/configs/c.1/acm.usb0" ] || bad "default: no acm.usb0"
++[ -L "$g/configs/c.1/ecm.usb0" ] || bad "default: no ecm.usb0"
++[ -L "$g/configs/c.1/mass_storage.usb0" ] && bad "default: mass_storage linked"
++check "default idVendor" "$(cat "$g/idVendor")" "0x1d6b"
++check "default product" "$(cat "$g/strings/0x409/product")" "OnePlus 15"
++check "default serial" "$(cat "$g/strings/0x409/serialnumber")" "$(uname -r | cut -c1-31)"
++check "default configuration" \
++	"$(cat "$g/configs/c.1/strings/0x409/configuration")" "ACM serial and ECM network"
++check "default MaxPower" "$(cat "$g/configs/c.1/MaxPower")" "100"
++check "default ifname" "$(cat "$g/functions/ecm.usb0/ifname")" "usb0"
++check "default host_addr" "$(cat "$g/functions/ecm.usb0/host_addr")" "$mac:01"
++check "default dev_addr" "$(cat "$g/functions/ecm.usb0/dev_addr")" "$mac:02"
++console=$(cat "$g/functions/acm.usb0/console" 2>/dev/null || true)
++check "default console untouched" "$console" ""
++
++"$ug" --root "$root" status > "$work/status" || bad "status exit status"
++grep -q '^gadget phone: UDC a600000.usb, state -$' "$work/status" || bad "status gadget line"
++grep -q '^  functions: acm.usb0 ecm.usb0$' "$work/status" || bad "status functions line"
++grep -q '^  preset: default$' "$work/status" || bad "status preset line"
++grep -q '^active preset: default$' "$work/status" || bad "status active line"
++
++"$ug" --root "$root" start default > "$work/out" 2>&1 || bad "second start default"
++grep -q 'already active' "$work/out" || bad "second start default does not report active"
++check "active UDC kept" "$(cat "$g/UDC")" "a600000.usb"
++
++"$ug" --root "$root" start storage > "$work/out" 2>&1 && bad "storage without STORAGE_FILE started"
++grep -q 'STORAGE_FILE' "$work/out" || bad "storage error does not name STORAGE_FILE"
++[ -L "$g/configs/c.1/acm.usb0" ] || bad "failed storage start lost default gadget"
++[ -L "$g/configs/c.1/ecm.usb0" ] || bad "failed storage start lost default gadget"
++check "failed storage kept UDC" "$(cat "$g/UDC")" "a600000.usb"
++
++dd if=/dev/zero of="$work/storage.img" bs=1048576 count=1 2>/dev/null
++cat > "$root/etc/phonewave-system/usb-gadget.conf" <<EOF
++PRESET=storage
++STORAGE_FILE=$work/storage.img
++STORAGE_RO=1
++EOF
++printf '0\n' > "$root/sys/kernel/debug/usb_f_ecm_auto_enable"
++"$ug" --root "$root" start > "$work/out" 2>&1 || bad "start from PRESET=storage: $(cat "$work/out")"
++[ -L "$g/configs/c.1/acm.usb0" ] || bad "storage: no acm.usb0"
++[ -L "$g/configs/c.1/ecm.usb0" ] || bad "storage: no ecm.usb0"
++[ -L "$g/configs/c.1/mass_storage.usb0" ] || bad "storage: no mass_storage.usb0"
++check "storage ro" "$(cat "$g/functions/mass_storage.usb0/lun.0/ro")" "1"
++check "storage removable" "$(cat "$g/functions/mass_storage.usb0/lun.0/removable")" "1"
++check "storage file" "$(cat "$g/functions/mass_storage.usb0/lun.0/file")" "$work/storage.img"
++check "ecm defer enabled" "$(cat "$root/sys/kernel/debug/usb_f_ecm_auto_enable")" "1"
++
++"$ug" --root "$root" status > "$work/status" || bad "storage status exit status"
++grep -q '^  functions: acm.usb0 ecm.usb0 mass_storage.usb0$' "$work/status" ||
++	bad "storage status functions"
++grep -q '^  preset: storage$' "$work/status" || bad "storage status preset"
++
++dd if=/dev/zero of="$work/storage2.img" bs=1048576 count=1 2>/dev/null
++cat > "$root/etc/phonewave-system/usb-gadget.conf" <<EOF
++PRESET=storage
++STORAGE_FILE=$work/storage2.img
++STORAGE_RO=0
++EOF
++"$ug" --root "$root" start > "$work/out" 2>&1 || bad "storage rebuild: $(cat "$work/out")"
++check "storage rebuilt file" "$(cat "$g/functions/mass_storage.usb0/lun.0/file")" "$work/storage2.img"
++check "storage rebuilt ro" "$(cat "$g/functions/mass_storage.usb0/lun.0/ro")" "0"
++
++"$ug" --root "$root" stop > "$work/out" 2>&1 || bad "stop: $(cat "$work/out")"
++[ -e "$g" ] && bad "stop left the gadget"
++[ -e "$root/run/usb-gadget/active" ] && bad "stop left the state file"
++"$ug" --root "$root" stop > /dev/null 2>&1 || bad "second stop exit status"
++"$ug" --root "$root" status > "$work/status" || bad "status after stop"
++grep -q '^gadget: none$' "$work/status" || bad "status after stop does not say none"
++
++"$ug" --root "$root" start rndis > "$work/out" 2>&1 || bad "start rndis: $(cat "$work/out")"
++[ -L "$g/configs/c.1/rndis.usb0" ] || bad "rndis: no rndis.usb0"
++[ -L "$g/configs/c.1/ecm.usb0" ] && bad "rndis: ecm.usb0 linked"
++check "rndis ifname" "$(cat "$g/functions/rndis.usb0/ifname")" "usb0"
++check "rndis host_addr" "$(cat "$g/functions/rndis.usb0/host_addr")" "$mac:01"
++
++"$ug" --root "$root" start serial > "$work/out" 2>&1 || bad "start serial: $(cat "$work/out")"
++[ -L "$g/configs/c.1/acm.usb0" ] || bad "serial: no acm.usb0"
++[ -L "$g/configs/c.1/ecm.usb0" ] && bad "serial: ecm.usb0 linked"
++
++"$ug" --root "$root" start ../default > /dev/null 2>&1 && bad "path traversal preset accepted"
++"$ug" --root "$root" start nosuch > /dev/null 2>&1 && bad "unknown preset accepted"
++
++[ "$fail" = 0 ] && echo "phonewave usb-gadget: all checks pass"
++exit "$fail"
+-- 
+2.34.1
+

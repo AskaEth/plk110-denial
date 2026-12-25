@@ -1,0 +1,318 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Fri, 25 Dec 2026 10:56:18 +0800
+Subject: [PATCH] tools: add phone-display-color
+
+Read a phone's stock QDCM display colour calibration and print its modes
+and post-blend tables: gamma correction, inverse gamma and the 17-cube
+gamut LUT. The calibration is a model-wide vendor file under
+/odm/etc/display on the OnePlus 15 (AD296), not a per-device secret, but
+it is kept out of this repository rather than copied in.
+
+Select the QDCM file by the panel ID read from
+/sys/kernel/oplus_display/panel_id (67 04 00 is AD296); a phone can carry
+both AA601 and AD296 files, so taking the first match would risk applying
+the other panel's tables. When several files remain and the panel is not
+known, stop and ask for --panel NAME. --local with DISPLAY_COLOR_ROOT
+reads an extracted root for testing.
+
+With --gamma-lut, take the first 1024 entries of the common post-blend GC
+table (red, green and blue, 10-bit values shifted into 16-bit DRM entries)
+and write them as a struct drm_color_lut array. The mainline DPU already
+exposes a 1024-entry GAMMA_LUT on the CRTC through its GC block, so that
+file can be loaded to reproduce the stock gamma curve; the gamut 3D LUT
+and inverse gamma have no mainline DSPP block yet and are only reported.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ tools/phone-display-color | 278 ++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 278 insertions(+)
+ create mode 100755 tools/phone-display-color
+
+diff --git a/tools/phone-display-color b/tools/phone-display-color
+new file mode 100755
+index 0000000..52efa8b
+--- /dev/null
++++ b/tools/phone-display-color
+@@ -0,0 +1,278 @@
++#!/bin/sh
++# Decode a phone's stock QDCM display colour calibration and print its
++# tables. With --gamma-lut it writes the 1024-entry post-blend gamma table
++# as a DRM colour LUT blob for the mainline DPU's GC block.
++#   phone-display-color HOST [--panel NAME] [--mode MODE] [--gamma-lut FILE]
++#   phone-display-color --file QDCM_JSON [--mode MODE] [--gamma-lut FILE]
++#   phone-display-color --local [--panel NAME] [--mode MODE] [--gamma-lut FILE]
++#       The same on this machine (DISPLAY_COLOR_ROOT overrides /).
++set -eu
++
++usage() {
++	sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
++	exit 2
++}
++
++file=
++host=
++local_mode=0
++panel=
++mode=
++lut=
++[ $# -gt 0 ] || usage
++while [ $# -gt 0 ]; do
++	case $1 in
++	-h|--help) usage ;;
++	--file) [ $# -ge 2 ] || usage; file=$2; shift 2 ;;
++	--local) local_mode=1; shift ;;
++	--panel) [ $# -ge 2 ] || usage; panel=$2; shift 2 ;;
++	--mode) [ $# -ge 2 ] || usage; mode=$2; shift 2 ;;
++	--gamma-lut) [ $# -ge 2 ] || usage; lut=$2; shift 2 ;;
++	-*) usage ;;
++	*)
++		[ -z "$host" ] || usage
++		host=$1
++		shift
++		;;
++	esac
++done
++if [ -n "$file" ]; then
++	[ "$local_mode" = 0 ] && [ -z "$host" ] || usage
++elif [ "$local_mode" = 1 ]; then
++	[ -z "$host" ] || usage
++else
++	[ -n "$host" ] || usage
++fi
++
++choose() {
++	pid=$1
++	override=$2
++	candidates=$3
++	token=$override
++	if [ -z "$token" ]; then
++		case $pid in
++		670400|0x00670400|0X00670400) token=AD296 ;;
++		esac
++	fi
++	if [ -z "$token" ]; then
++		count=$(printf '%s\n' "$candidates" | grep -c . || true)
++		if [ "$count" -eq 1 ]; then
++			printf '%s\n' "$candidates" | sed -n '1p'
++			return 0
++		fi
++		echo "phone-display-color: several QDCM files and panel ID '$pid' is not mapped; pass --panel NAME (candidate panels: $(printf '%s\n' "$candidates" | sed 's#.*/qdcm_calib_data_##; s/_.*//' | tr '\n' ' '))" >&2
++		return 1
++	fi
++	matches=$(printf '%s\n' "$candidates" | grep -F "_${token}_" || true)
++	count=$(printf '%s\n' "$matches" | grep -c . || true)
++	if [ "$count" -eq 0 ]; then
++		echo "phone-display-color: no QDCM file for panel $token (candidate panels: $(printf '%s\n' "$candidates" | sed 's#.*/qdcm_calib_data_##; s/_.*//' | tr '\n' ' '))" >&2
++		return 1
++	fi
++	if [ "$count" -gt 1 ]; then
++		echo "phone-display-color: several QDCM files match panel $token: $(printf '%s\n' "$matches" | sed 's#.*/##' | tr '\n' ' ')" >&2
++		return 1
++	fi
++	printf '%s\n' "$matches" | sed -n '1p'
++}
++
++tmp=
++cleanup() {
++	[ -z "$tmp" ] || rm -f "$tmp"
++}
++trap cleanup EXIT
++
++if [ -z "$file" ]; then
++	if [ "$local_mode" = 1 ]; then
++		root=${DISPLAY_COLOR_ROOT:-}
++		pid=$(cat "$root/sys/kernel/oplus_display/panel_id" 2>/dev/null |
++			sed 's/[[:space:]]//g' || true)
++		candidates=
++		for f in "$root"/odm/etc/display/qdcm_calib_data_*_mode_panel.json; do
++			[ -r "$f" ] || continue
++			candidates="${candidates:+$candidates
++}$f"
++		done
++	else
++		info=$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" '
++			if [ -r /sys/kernel/oplus_display/panel_id ]; then
++				printf "panel_id="
++				sed "s/[[:space:]]//g" < /sys/kernel/oplus_display/panel_id
++				printf "\n"
++			fi
++			for f in /odm/etc/display/qdcm_calib_data_*_mode_panel.json; do
++				[ -r "$f" ] && printf "candidate=%s\n" "$f"
++			done
++			exit 0
++		') || {
++			echo "phone-display-color: cannot read $host" >&2
++			exit 1
++		}
++		pid=
++		candidates=
++		while IFS= read -r line; do
++			case $line in
++			panel_id=*) pid=${line#panel_id=} ;;
++			candidate=*) candidates="${candidates:+$candidates
++}${line#candidate=}" ;;
++			esac
++		done <<EOF
++$info
++EOF
++	fi
++	[ -n "$candidates" ] || {
++		echo "phone-display-color: no QDCM calibration found" >&2
++		exit 1
++	}
++	selected=$(choose "$pid" "$panel" "$candidates") || exit 1
++	if [ "$local_mode" = 1 ]; then
++		file=$selected
++	else
++		tmp=$(mktemp) || exit 1
++		ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" "cat '$selected'" >"$tmp" || {
++			echo "phone-display-color: cannot read $selected on $host" >&2
++			exit 1
++		}
++		file=$tmp
++	fi
++fi
++
++command -v python3 >/dev/null 2>&1 || { echo "phone-display-color: python3 required" >&2; exit 1; }
++python3 - "$file" "$mode" "$lut" <<'PY'
++import json
++import struct
++import sys
++
++path, wanted, lut_out = sys.argv[1:4]
++
++with open(path, encoding="utf-8") as handle:
++    doc = json.load(handle)
++
++panel = next(k for k in doc if k not in ("COPYRIGHT", "Common", "Version"))
++modes = doc[panel]
++common = doc.get("Common", {})
++
++def decode(value):
++    if not isinstance(value, str) or len(value) < 4 or len(value) % 2:
++        return None
++    try:
++        raw = bytes.fromhex(value)
++    except ValueError:
++        return None
++    candidates = [
++        b"".join(raw[i:i + 2][::-1] for i in range(0, len(raw) - 1, 2))
++        + (raw[-1:] if len(raw) % 2 else b""),
++        raw[:1] + b"".join(raw[i:i + 2][::-1] for i in range(1, len(raw) - 1, 2))
++        + (raw[-1:] if (len(raw) - 1) % 2 else b""),
++        raw,
++    ]
++    for candidate in candidates:
++        try:
++            return json.loads(candidate.decode("utf-8"))
++        except (UnicodeDecodeError, ValueError):
++            continue
++    return None
++
++def describe(stage, value):
++    obj = decode(value)
++    if obj is None:
++        raw = bytes.fromhex(value) if isinstance(value, str) else b""
++        return f"{stage}=binary({len(raw)} bytes)"
++    if not isinstance(obj, dict):
++        return f"{stage}={type(obj).__name__}"
++    bits = []
++    if "enable" in obj:
++        bits.append(f"enable={obj['enable']}")
++    if "Predefined" in obj:
++        pre = obj["Predefined"]
++        if isinstance(pre, dict):
++            for name, table in pre.items():
++                bits.append(f"predefined[{name}]={len(str(table).split(','))} entries")
++        else:
++            bits.append(f"predefined={pre}")
++    if "Custom" in obj:
++        bits.append(f"custom={obj['Custom']}")
++    if "numEntries" in obj:
++        bits.append(f"entries={obj['numEntries']}")
++    if "blob" in obj:
++        bits.append(f"blob={len(str(obj['blob']))} chars")
++    return f"{stage}=" + ",".join(bits or list(obj)[:4])
++
++print(f"panel: {panel}")
++print(f"modes: {len(modes)}")
++
++def mode_name(name):
++    return name.split("_", 1)[1] if "_" in name else name
++
++if wanted:
++    matches = [k for k in modes if k == wanted or mode_name(k) == wanted or k.endswith(wanted)]
++    if not matches:
++        print("phone-display-color: mode not found; choose one of: " +
++              ", ".join(mode_name(k) for k in modes), file=sys.stderr)
++        raise SystemExit(1)
++    selected = matches[0]
++else:
++    selected = next((k for k in modes if k.endswith("qdcm_sRGB")), None)
++    if selected is None:
++        selected = next((k for k in modes if k.endswith("StandardSRGB")), None)
++    if selected is None:
++        selected = next(iter(modes))
++
++for key, value in modes.items():
++    app = value.get("Applicability", {})
++    mark = "*" if key == selected else " "
++    print(f"{mark} {mode_name(key)}: {value.get('DynamicRange', '?')} "
++          f"{app.get('ColorPrimaries', '?')}/{app.get('GammaTransfer', '?')} "
++          f"intent={app.get('RenderIntentName', '?')}/{app.get('RenderIntent', '?')}")
++
++print(f"selected: {selected} ({modes[selected].get('Applicability', {})})")
++for key, value in modes[selected].items():
++    if isinstance(value, str) and len(value) > 16:
++        print("  " + describe(key.replace("PostBlend", ""), value))
++
++print("common tables:")
++for key in ("PostBlendGC", "PostBlendIGC", "PostBlendGamut"):
++    if key not in common:
++        continue
++    obj = decode(common[key])
++    if obj is None:
++        print(f"  {key.replace('PostBlend', '')}: undecodable")
++        continue
++    name = key.replace("PostBlend", "")
++    if name == "GC":
++        custom = obj.get("Custom", {})
++        for index, tables in custom.items():
++            counts = {ch: len([x for x in str(v).split(",") if x.strip()])
++                      for ch, v in tables.items() if isinstance(v, str)}
++            print(f"  GC custom[{index}]: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
++    elif name == "IGC":
++        for pre, table in obj.get("Predefined", {}).items():
++            count = len([x for x in str(table).split(",") if x.strip()])
++            print(f"  IGC predefined[{pre}]: {count} entries")
++    elif name == "Gamut":
++        custom = obj.get("Custom", {})
++        for index, table in custom.items():
++            count = len([x for x in str(table).split(",") if x.strip()])
++            print(f"  Gamut custom[{index}]: {count} values ({count // 3} 12-bit RGB triples)")
++
++if lut_out:
++    gc = decode(common.get("PostBlendGC", ""))
++    tables = gc.get("Custom", {}).get("0") if isinstance(gc, dict) else None
++    if not isinstance(tables, dict):
++        print("phone-display-color: QDCM has no Custom[0] GC table", file=sys.stderr)
++        raise SystemExit(1)
++    channels = {}
++    for ch in ("lutR", "lutG", "lutB"):
++        values = [int(x) for x in tables[ch].split(",") if x.strip()]
++        if len(values) < 1024:
++            print(f"phone-display-color: {ch} has {len(values)} entries, need 1024", file=sys.stderr)
++            raise SystemExit(1)
++        channels[ch] = values[:1024]
++    with open(lut_out, "wb") as handle:
++        for entry in range(1024):
++            r = channels["lutR"][entry]
++            g = channels["lutG"][entry]
++            b = channels["lutB"][entry]
++            handle.write(struct.pack("<4H", r << 6, g << 6, b << 6, 0))
++    print(f"wrote {lut_out}: 1024 DRM colour LUT entries ({1024 * 8} bytes, 10-bit values << 6)")
++PY
+-- 
+2.56.1
+
