@@ -211,7 +211,7 @@ Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次
    ```
 
 4. 你会看到内核启动/运行时日志。主机上同时出现 USB 串口和 USB 网卡接口（ECM）；只调试串口时可在主机侧禁用/忽略该网卡接口，避免自动 DHCP。
-5. 如果启动进入 rescue（例如没有系统/要求救援），`init_boot` 会在 `ttyGS0` 上提供交互 shell，可以通过同一个串口设备操作。debug 下 rescue 的 `10.77.71.2` USB SSH 网络不可用，请使用串口 shell 或 fastboot。
+5. 如果启动进入 rescue（例如没有系统/要求救援），`init_boot` 会在 `ttyGS0` 上提供交互 shell，并同样通过 ECM 网卡提供 `10.77.71.2` USB SSH（daily/debug 均可用）。debug 版额外把 `ttyGS0` 注册为内核 console，串口输出中可能混有内核日志；需要时也可使用串口 shell 或 fastboot。
 6. 日志输出从 `init_boot` 成功创建 ACM gadget 后开始；CPU 第一条指令之前的日志保存在内核 ring buffer / pstore 中，之后可通过 `dmesg` 或持久化 pstore 读取（ramoops 保留内存节点已通过补丁加入，持久化效果仍需真机验证）。
 
 ## 6. 开机失败时的日志获取与导出
