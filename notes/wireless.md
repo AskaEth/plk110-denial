@@ -11,7 +11,7 @@
 | 能力 | 当前状态 | 说明 |
 | --- | --- | --- |
 | Wi-Fi（WCN7860 / ath12k） | 🟡 配置基本齐全，缺 1 项 DTS 电源配置 | PCIe0、PMU 供电、固件/board/regdb、模块与 udev 别名齐备；`wcn7860-pmu` 缺 stock 的 `qcom,pdc_init_table`（S2J1），已在 `patches/0017a-wcn7860-pmu-pdc.patch` 补上（可先应用）；`board-2.bin` 缺失但会回退 `board.bin` |
-| 蓝牙（WCN7860 / hci_qca） | 🔴 DTS 与 stock 冲突，待真机核实后再决定是否应用 | mainline 使用 `&uart18`（SE18/`0x1994000`/GPIO 26、27）；stock `dtbo_b` 的 8 个条目均启用 SE20/`0x1a84000`（hsuart3，GPIO 30、31，`qup4_se1`）且 SE18 disabled。上游 commit `c147fba272`（PR #100，2026-12-12）把 Bluetooth 放在 `&uart18`，其提交信息称已在 OnePlus 15 真机测试控制器可启动并扫描到周边设备，`FEATURES.md:655` 也记录工作。`patches/0017b-wireless-bt-uart.patch` 按 stock 切到 `uart20`，与该真机记录冲突，需真机核实后再决定是否应用（PDC 修复已拆为独立的 `0017a`，可先行应用） |
+| 蓝牙（WCN7860 / hci_qca） | 🟡 已核实 mainline `&uart18` 正确；`0017b` 不应应用 | 2026-12-25 在运行中的 stock Android 只读核实：Bluetooth HAL（`android.hardware.bluetooth@aidl-service-qti`）打开 fd → `/dev/ttyHS0` → `1994000.qcom,qup_uart`（SE18 / `uart18`）；`/dev/ttyHS3`（`1a84000`）为 root-only 且未被蓝牙进程持有。因此 stock Android 实际 HCI 端口是 SE18，与上游 `c147fba272` 及 FEATURES.md 的真机工作记录一致；`patches/0017b` 的 UART 迁移不应应用（PDC 修复 `0017a` 可独立应用） |
 | NFC（NXP SN220T） | 🟡 内核/用户态就绪，未在当前 mainline 镜像真机复核 | stock 为 SN220T（`qcom,sn-nci`，i2c21 `0x28`）；mainline 用 `nxp,nxp-nci-i2c`，GPIO 34/35/75 与 i2c21 400 kHz 对齐；`NFC_NXP_NCI_I2C=m`、neard 包与 udev 规则都在镜像里 |
 | 固件打包 | 🟡 可用但有来源/校准风险 | tail 的 Wi-Fi/BT 文件来自 slot B；`board.bin` 为通用 `bdwlan.elf`，非按 board id 的 `bdwlan.eXX`；BT NVM 用通用 `brhbtnv20.bin`，非 `brhbtnv20.b<id>` |
 
@@ -193,3 +193,13 @@ nfctool -l   # 或 nfctool -p 开始轮询后贴卡
 6. **NFC**：stock 的 `nxp,sn-vbat`(GPIO174) 与 `nfc_bob1_cell` 未引入；当前依据 `FEATURES.md:665` 认为 SN220T + `nxp-nci` 可工作，但需当前镜像复核；若 `nfc0` probe 但 tag 无响应，检查 VBAT（BOB1）与 GPIO174 电源使能。`neard` 未做 NDEF/MIFARE 完整验证（见 FEATURES 行 665）。
 7. **slot A/B 固件跨槽**：见 §3.1；`stock-firmware` 目前只告警不阻断，但会造成 modem/ADSP（slot A）与 WLAN/BT（slot B）版本混配；建议对齐。
 8. **PCIe DRV / Suspend**：stock 的 pcie 节点有 `qcom,drv-name = "cesta"`（PCIe DRV 链路保持）；mainline 需要 `qcom,drv-supported` 才启用 DRV（infiniti 未设置），`suspend_drops_link=true` 导致 ath12k WoWLAN 被关闭、Wi-Fi 休眠走 D3cold。`FEATURES.md:672` 记录当前 `s2idle` 挂起/CX/DDR 不收敛（独立问题）；无线侧需在 D3cold 下验证恢复。
+
+
+## 7. 2026-12-25 安卓运行时蓝牙 UART 核实（只读）
+
+在运行中的 stock Android（crDroid 13.1）上用 su 只读检查：
+
+- `/sys/firmware/devicetree/base/aliases`：`hsuart0` → `qup3_3_geni_se@19c0000/qup_uart@1994000`；`hsuart3` → `qup4_geni_se@1ac0000/qup_uart@1a84000`。
+- `/sys/class/tty/ttyHS0` → `1994000.qcom,qup_uart`（SE18）；`ttyHS3` → `1a84000.qcom,qup_uart`（SE20）；`/dev/ttyHS3` 权限 root-only。
+- 蓝牙 HAL 进程 `android.hardware.bluetooth@aidl-service-qti`（uid bluetooth）的 `/proc/<pid>/fd/17` → `/dev/ttyHS0`；BluetoothManager 状态 `ON` 且已连接设备。
+- 结论：本机实际蓝牙 HCI 端口是 SE18（`uart18`），不是 stock dtbo_b 中启用的 SE20。mainline 现有的 `&uart18` 正确，**`0017b-wireless-bt-uart.patch` 不应应用**；`0017a-wcn7860-pmu-pdc.patch` 与 UART 无关，已应用。
