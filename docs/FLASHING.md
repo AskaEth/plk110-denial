@@ -92,12 +92,12 @@ cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 
 ### 2.5 关闭 vbmeta 校验（必须步骤）
 
-Denial 的 `boot`/`init_boot` 是未签名/自定义镜像，且根文件系统会覆盖 `userdata`。OnePlus 15 原厂 A16 固件（如 COS16 CN `16.0.9.400`、OOS EU `16.0.5.700`）的 `vbmeta.img` 默认 `flags=0`（verity + verification 开启），因此**安装 Denial 前必须关闭 vbmeta 校验**（使用 `flags=3`，即 disable-verity + disable-verification 的 vbmeta），否则设备可能因 verified boot 校验拒绝启动。真机测试样本的 crDroid 13.1 `vbmeta.img` 即为 `flags=3`。
+Denial 的 `boot`/`init_boot` 是未签名/自定义镜像，且根文件系统会覆盖 `userdata`。OnePlus 15 原厂固件的 `vbmeta.img` 默认 `flags=0`（verity + verification 开启），因此**安装 Denial 前必须关闭 vbmeta 校验**（使用 `flags=3`，即 disable-verity + disable-verification 的 vbmeta），否则设备可能因 verified boot 校验拒绝启动。
 
 1. 先备份当前活动槽及另一槽的 `vbmeta`、`vbmeta_system`、`vbmeta_vendor` 原厂镜像并校验 SHA-256，明确回退路径。
 2. 准备与机型、固件版本、槽位匹配的 vbmeta：
-   - **本项目配套镜像**（见 [`../vbmeta/README.md`](../vbmeta/README.md)）：`vbmeta/vbmeta-a16.img`（A16 Infinity-X，flags=3，SHA256 `0bfbdad5…`）、`vbmeta/vbmeta-a17.img`（A17 crDroid，flags=3，真机验证可用）、`vbmeta/vbmeta-generic-disabled.img`（全新 RSA4096 密钥自造版，尚未真机验证）。优先使用与当前 Android 大版本一致的镜像。
-   - 设备已刷 crDroid 等自带 `flags=3` vbmeta 的自定义 ROM：也可直接沿用该 ROM 配套的 `vbmeta.img`（可用 `avbtool info_image --image vbmeta.img` 检查 `flags=3`）。
+   - **本项目配套镜像**（见 [`../vbmeta/README.md`](../vbmeta/README.md)）：`vbmeta/vbmeta-a16.img`（Android 16 基线，flags=3，SHA256 `0bfbdad5…`）、`vbmeta/vbmeta-a17.img`（Android 17 基线，flags=3）、`vbmeta/vbmeta-generic-disabled.img`（全新 RSA4096 密钥自造版，尚未真机验证）。优先使用与当前 Android 大版本一致的镜像。
+   - 设备上已有其他来源的 `flags=3` vbmeta 时也可沿用，可用 `avbtool info_image --image vbmeta.img` 检查 `flags=3`。
    - 设备仍为原厂固件：使用原厂配套 vbmeta 配合 fastboot 关闭校验，例如 `fastboot --disable-verity --disable-verification flash vbmeta vbmeta.img`（按设备/固件要求处理；若系统链使用 `vbmeta_system`/`vbmeta_vendor`，按同样原则检查和处理）。
    - 也可自行用 `avbtool make_vbmeta_image --flags 3 ...` 生成（步骤见 `vbmeta/README.md`）；自造镜像未在其他机器验证，首次使用请准备好恢复路径。
 3. 在 bootloader fastboot 中刷入当前槽：
