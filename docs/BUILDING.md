@@ -435,7 +435,7 @@ tail that does not fit the template partition.
 - In the official flow only the active slot's `boot` and `init_boot` are
   written when installing. Keep the other A/B slot intact as the Android
   recovery path. The community dual-boot layout uses both slots and switches
-  via `set_active` — see `FLASHING.md` Appendix B (untested on PLK110).
+  via `set_active` — see `DUALBOOT.md` (untested on PLK110).
 - Before flashing, back up `boot`, `init_boot`, `vendor_boot`, `dtbo`, `vbmeta`,
   `vbmeta_system` and `vbmeta_vendor` for both slots and verify their SHA-256. Record partition, image, slot, reason
   and recovery method for every write.
@@ -444,7 +444,7 @@ tail that does not fit the template partition.
   table; the official installer does not create or resize partitions. Community
   dual-boot repartitioning (shrinking `userdata` and adding a `denial` GPT
   partition) is outside the official flow, is high risk, and is untested on
-  PLK110 — see `FLASHING.md` Appendix B. Flash a
+  PLK110 — see `DUALBOOT.md`. Flash a
   firmware-matching `flags=3` vbmeta only after backing up the stock vbmeta to
   disable verification (see `FLASHING.md` §2.5). Extract
   firmware from `modem`, `bluetooth` and `super` read-only.
@@ -458,8 +458,8 @@ tail that does not fit the template partition.
   `denial` exists it writes the root filesystem there (leaving Android
   `userdata`), otherwise it writes `userdata` and erases Android data. Upstream
   `devices/infiniti/README` assumes a `denial` partition beside Android
-  `userdata`; the community layout that creates one is in `FLASHING.md`
-  Appendix B (untested on PLK110). The install screen never writes the
+  `userdata`; the community layout that creates one is in `DUALBOOT.md`
+  (untested on PLK110). The install screen never writes the
   partition table or the other slot. Back up user data and confirm before
   flashing.
 - Prefer a RAM boot (`fastboot boot`) to validate the kernel before writing

@@ -2,8 +2,9 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-> **Before flashing, read [`docs/FLASHING.md`](docs/FLASHING.md) — OnePlus 15 (PLK110) Denial Mobile flashing guide**
+> **Before flashing, read [`docs/FLASHING.md`](docs/FLASHING.md) — OnePlus 15 (PLK110) Denial Mobile single-system flashing guide**
 > (daily/debug images, official `init_boot` installer flow, Type-C serial console, log extraction on failed boot and recovery).
+> For the advanced community dual-boot layout, see [`docs/DUALBOOT.md`](docs/DUALBOOT.md) (untested on PLK110).
 >
 > Test boot images and checksums are under [Releases](https://github.com/AskaEth/plk110-denial/releases) (current release: `v0.1.1`).
 
@@ -90,7 +91,7 @@ gaps.
   otherwise. Upstream `devices/infiniti/README` assumes a `denial` partition
   beside Android `userdata`. A community dual-boot layout (shrink `userdata` +
   create a GPT partition named exactly `denial`, Android on one slot and Denial
-  on the other) is documented in [`docs/FLASHING.md`](docs/FLASHING.md) Appendix B
+  on the other) is documented separately in [`docs/DUALBOOT.md`](docs/DUALBOOT.md)
   and is **untested on PLK110**.
 
 ## Safety
@@ -108,9 +109,9 @@ gaps.
   create or adjust the partition table. Community dual-boot repartitioning
   (shrinking `userdata` and adding a `denial` partition) is outside the official
   flow, involves high-risk GPT/FBE changes, and is **untested on PLK110** — see
-  `docs/FLASHING.md` Appendix B. Before flashing, disable vbmeta verification
-  with a firmware-matching `flags=3` vbmeta after backing up the stock images
-  (see `docs/FLASHING.md` §2.5).
+  [`docs/DUALBOOT.md`](docs/DUALBOOT.md). Before flashing, disable vbmeta
+  verification with a firmware-matching `flags=3` vbmeta after backing up the
+  stock images (see `docs/FLASHING.md` §2.5).
 - Stock `boot.img`, firmware, partition backups, device-specific serial data and
   tokens are private and must stay outside this repository.
 
@@ -120,7 +121,8 @@ gaps.
 - [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — compact status header, 100% hardware/module adaptation workflow, progress log and capability gaps (§5).
 - [`DT_DIFF_CHECKLIST.md`](docs/archive/DT_DIFF_CHECKLIST.md) — stock PLK110 DT/DTBO vs upstream device tree and firmware difference audit.
 - [`STATIC_CHECKS.md`](docs/archive/STATIC_CHECKS.md) — static validation results (dt-schema, checkpatch, build).
-- [`docs/FLASHING.md`](docs/FLASHING.md) — flashing tutorial for daily and debug boot images (Type-C serial console, log extraction, recovery), Appendix A first-boot verification checklist, and Appendix B community dual-boot layout (community/untested on PLK110).
+- [`docs/FLASHING.md`](docs/FLASHING.md) — single-system flashing tutorial for daily and debug boot images (Type-C serial console, log extraction, recovery) and Appendix A first-boot verification checklist.
+- [`docs/DUALBOOT.md`](docs/DUALBOOT.md) — advanced community dual-boot layout (shrink `userdata`, add `denial` partition, A/B slot switching; community/untested on PLK110).
 - [`docs/PITFALLS.md`](docs/PITFALLS.md) — real-device bring-up pitfalls (AD296 white static, DSC 4:2:2, etc.) plus Appendix rescue-shell DSC debug commands.
 - [`docs/BUILDING.md`](docs/BUILDING.md) — build prerequisites and boot-image workflow.
 - `scripts/bringup-check.sh` — read-only post-flash diagnostic script.
