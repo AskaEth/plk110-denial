@@ -83,17 +83,33 @@ gaps.
   (VA Capture) links. Topology/UCM drafts are not packaged yet and the voice
   profile needs stock ACDB data; see `notes/audio.md`.
 - Stock OnePlus 15 has no `denial` partition, so the official installer writes
-  the root filesystem to `userdata`, erasing Android user data.
+  the root filesystem to `userdata`, erasing Android user data. The official
+  installer and `flash.sh` do not create or resize partitions; early init tries
+  `denial` then `userdata`, and `flash.sh` checks `partition-size:denial` and
+  auto-selects `denial` when present (leaving Android `userdata`) or `userdata`
+  otherwise. Upstream `devices/infiniti/README` assumes a `denial` partition
+  beside Android `userdata`. A community dual-boot layout (shrink `userdata` +
+  create a GPT partition named exactly `denial`, Android on one slot and Denial
+  on the other) is documented in [`docs/FLASHING.md`](docs/FLASHING.md) Appendix B
+  and is **untested on PLK110**.
 
 ## Safety
 
 - Flashing Denial through the official installer replaces the active slot's
-  `boot` and `init_boot` and writes the root filesystem to `userdata` or `denial`.
+  `boot` and `init_boot` and writes the root filesystem to `denial` if a
+  partition named exactly `denial` exists, otherwise to `userdata` (erasing
+  Android data). The official installer/`flash.sh` does not create or resize
+  partitions; the install screen never writes the partition table or the other
+  slot.
 - Back up boot-chain partitions (`boot`, `init_boot`, `vendor_boot`, `dtbo`,
   `vbmeta`, `vbmeta_system`, `vbmeta_vendor`) and user data before flashing. The other A/B slot keeps its Android boot chain, but `userdata` may be erased and TrustZone changes may make its encrypted data unreadable.
-- Never flash bootloader, GPT, `modem`, `bluetooth`, `persist` or other
-  firmware partitions. Before flashing, disable vbmeta verification with a
-  firmware-matching `flags=3` vbmeta after backing up the stock images
+- In the official flow, never flash bootloader, GPT, `modem`, `bluetooth`,
+  `persist` or other firmware partitions; the official installer does not
+  create or adjust the partition table. Community dual-boot repartitioning
+  (shrinking `userdata` and adding a `denial` partition) is outside the official
+  flow, involves high-risk GPT/FBE changes, and is **untested on PLK110** — see
+  `docs/FLASHING.md` Appendix B. Before flashing, disable vbmeta verification
+  with a firmware-matching `flags=3` vbmeta after backing up the stock images
   (see `docs/FLASHING.md` §2.5).
 - Stock `boot.img`, firmware, partition backups, device-specific serial data and
   tokens are private and must stay outside this repository.
@@ -104,7 +120,7 @@ gaps.
 - [`HARDWARE_ADAPTATION.md`](HARDWARE_ADAPTATION.md) — compact status header, 100% hardware/module adaptation workflow, progress log and capability gaps (§5).
 - [`DT_DIFF_CHECKLIST.md`](docs/archive/DT_DIFF_CHECKLIST.md) — stock PLK110 DT/DTBO vs upstream device tree and firmware difference audit.
 - [`STATIC_CHECKS.md`](docs/archive/STATIC_CHECKS.md) — static validation results (dt-schema, checkpatch, build).
-- [`docs/FLASHING.md`](docs/FLASHING.md) — flashing tutorial for daily and debug boot images (Type-C serial console, log extraction, recovery) plus Appendix A first-boot verification checklist.
+- [`docs/FLASHING.md`](docs/FLASHING.md) — flashing tutorial for daily and debug boot images (Type-C serial console, log extraction, recovery), Appendix A first-boot verification checklist, and Appendix B community dual-boot layout (community/untested on PLK110).
 - [`docs/PITFALLS.md`](docs/PITFALLS.md) — real-device bring-up pitfalls (AD296 white static, DSC 4:2:2, etc.) plus Appendix rescue-shell DSC debug commands.
 - [`docs/BUILDING.md`](docs/BUILDING.md) — build prerequisites and boot-image workflow.
 - `scripts/bringup-check.sh` — read-only post-flash diagnostic script.

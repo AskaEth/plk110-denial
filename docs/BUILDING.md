@@ -96,7 +96,8 @@ phone is only for testing and flashing.
   firmware path. The helper uses `image/boot-tail`.
 
 A clean kernel build and module install need several GB of free disk space;
-leave room for the 2.4 GB+ official `userdata.img` as well.
+leave room for the official `userdata.img` (about 4.88 GB; check the actual
+image size) as well.
 
 ### Toolchain
 
@@ -431,13 +432,19 @@ tail that does not fit the template partition.
 
 - This workflow only builds images and never flashes, writes or reboots the
   device.
-- Only the active slot's `boot` and `init_boot` are written when installing.
-  Keep the other A/B slot intact as the Android recovery path.
+- In the official flow only the active slot's `boot` and `init_boot` are
+  written when installing. Keep the other A/B slot intact as the Android
+  recovery path. The community dual-boot layout uses both slots and switches
+  via `set_active` — see `FLASHING.md` Appendix B (untested on PLK110).
 - Before flashing, back up `boot`, `init_boot`, `vendor_boot`, `dtbo`, `vbmeta`,
   `vbmeta_system` and `vbmeta_vendor` for both slots and verify their SHA-256. Record partition, image, slot, reason
   and recovery method for every write.
-- Never flash or write `abl`, `xbl`, `aop`, `tz`, `hyp`, `keymaster`,
-  `modem`, `bluetooth`, `persist`, `modemst` or the partition table. Flash a
+- In the official flow never flash or write `abl`, `xbl`, `aop`, `tz`, `hyp`,
+  `keymaster`, `modem`, `bluetooth`, `persist`, `modemst` or the partition
+  table; the official installer does not create or resize partitions. Community
+  dual-boot repartitioning (shrinking `userdata` and adding a `denial` GPT
+  partition) is outside the official flow, is high risk, and is untested on
+  PLK110 — see `FLASHING.md` Appendix B. Flash a
   firmware-matching `flags=3` vbmeta only after backing up the stock vbmeta to
   disable verification (see `FLASHING.md` §2.5). Extract
   firmware from `modem`, `bluetooth` and `super` read-only.
@@ -445,9 +452,16 @@ tail that does not fit the template partition.
   footer is unsigned (`Algorithm: NONE`), which an unlocked bootloader accepts.
 - Stock firmware hash mismatches only warn at runtime, but generate a
   PLK110-specific `stock-firmware.sha256` from the phone's `modem` partition.
-- The phone has no `denial` partition, so the official installer writes the
-  root filesystem to `userdata` and erases Android data. Back up user data and
-  confirm before flashing.
+- Stock PLK110 has no `denial` partition; the official installer and `flash.sh`
+  do not create or resize partitions. Early init tries `denial` then `userdata`,
+  and `flash.sh` checks `partition-size:denial`: if a partition named exactly
+  `denial` exists it writes the root filesystem there (leaving Android
+  `userdata`), otherwise it writes `userdata` and erases Android data. Upstream
+  `devices/infiniti/README` assumes a `denial` partition beside Android
+  `userdata`; the community layout that creates one is in `FLASHING.md`
+  Appendix B (untested on PLK110). The install screen never writes the
+  partition table or the other slot. Back up user data and confirm before
+  flashing.
 - Prefer a RAM boot (`fastboot boot`) to validate the kernel before writing
   partitions, if the bootloader supports it.
 - Stock `boot.img`, firmware, partition backups, serial numbers and tokens are

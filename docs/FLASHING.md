@@ -1,20 +1,20 @@
 # OnePlus 15 (PLK110) Denial Mobile 刷机教程（daily / debug 双版本）
 
-最后更新：2026-12-25
+最后更新：2026-12-26
 
 适用范围：OnePlus 15（PLK110，SM8850 / *kaanapali*，codename *infiniti*），使用 Denial 官方手册 [Install on a phone](https://manual.denialwm.org/docs/install-on-a-phone/) 的 **官方 `init_boot` 安装器路线**。
 
 > **官方发布状态**：OnePlus 15 目前尚未出现在官方手册的已发布设备表中；本项目的 `boot-*.img` 是自行构建的镜像。上游设备配置最初以 **CPH2747 / 项目号 `24863` / 槽位 A / 独立 `denial` 分区** 为基线；本项目补丁已加入 `24831`，并把 DT model 与面板兼容改为 `OnePlus 15 (infiniti)` / AD296·AA601·AC180。不同区域型号、槽位与分区布局可能不同，请以目标设备的实际型号、`current-slot` 与分区表为准，不要直接照抄上游的槽位后缀或 `denial` 命令。
 >
-> **数据风险**：刷机会替换当前活动槽上的 Android，并把 Denial 根文件系统写入 `denial` 或 `userdata`；没有 `denial` 分区时会清空 Android 用户数据。Denial 使用 TrustZone 保存锁定 PIN/密钥后，另一槽的 Android 加密数据也可能无法解锁。刷机前必须备份。
+> **数据风险**：刷机会替换当前活动槽上的 Android，并把 Denial 根文件系统写入 `denial` 或 `userdata`；没有 `denial` 分区时会清空 Android 用户数据。**官方安装器与 `flash.sh` 不会创建或调整分区表**；原厂 PLK110 没有名为 `denial` 的分区，因此默认写入 `userdata` 并清空 Android 数据（早期 init 先尝试 `denial`，再尝试 `userdata`；`flash.sh` 通过检查 `partition-size:denial` 自动选择）。Denial 使用 TrustZone 保存锁定 PIN/密钥后，另一槽的 Android 加密数据也可能无法解锁。刷机前必须备份。社区双系统布局（自行缩小 `userdata` 并新建名为 `denial` 的 GPT 分区）见[附录 B](#附录-b社区双系统布局缩小-userdata--新建独立-denial-分区实验性)，**未在 PLK110 验证**。
 
 ## 0. 刷机前快速检查
 
 | 项目 | 通用要求 |
 | --- | --- |
-| 活动槽位 | OnePlus 15 使用 A/B 双槽，可能是 `a` 或 `b`。先用 `fastboot getvar current-slot` 确认；建议写入**当前活动槽**（`fastboot flash boot` 不带后缀即写当前槽，也可显式写当前槽对应的 `boot_<slot>` / `init_boot_<slot>`）。刷到其他槽位或切换槽位未经验证，不建议这样做 |
+| 活动槽位 | OnePlus 15 使用 A/B 双槽，可能是 `a` 或 `b`。先用 `fastboot getvar current-slot` 确认；官方流程建议写入**当前活动槽**（`fastboot flash boot` 不带后缀即写当前槽，也可显式写当前槽对应的 `boot_<slot>` / `init_boot_<slot>`）。官方流程中写入其他槽位或切换槽位未经验证，不建议这样做；社区双系统布局需要切换槽位，见附录 B（未在 PLK110 验证） |
 | Boot 模板 | `boot-*.img` 必须使用与目标设备/目标槽匹配的原厂 `boot` 分区模板（分区大小、header 与 AVB 属性一致）；不要跨型号或跨槽套用模板 |
-| `denial` 分区 | 以实际分区表为准。存在 `denial` 时根文件系统写入 `denial`；不存在时写入 `userdata`，会清空 Android 数据。不要自行创建或重分分区 |
+| `denial` 分区 | 以实际分区表为准。原厂 PLK110 没有名为 `denial` 的分区，且**官方安装器与 `flash.sh` 不会创建或调整分区表**。存在名称完全为 `denial` 的分区时（即社区双系统布局）根文件系统写入 `denial`，保留 Android `userdata`；不存在时写入 `userdata`，会清空 Android 数据。社区自行缩小 `userdata` + 新建 `denial` 分区的做法见[附录 B](#附录-b社区双系统布局缩小-userdata--新建独立-denial-分区实验性)（未在 PLK110 验证） |
 | Bootloader | 必须保持解锁。本项目镜像使用无签名 AVB hash footer（算法 NONE）；不要重新上锁（可能拒绝启动并清数据） |
 | 原厂固件 | 保留原厂固件分区；内核从启动槽的 `modem` 分区只读加载 ADSP/CDSP/modem/IPA 固件。tail 中的 `stock-firmware.conf` / `stock-firmware.sha256` 定义预期 release 与哈希：哈希不匹配只告警继续，缺少 required 文件会停在安装屏。不要写入或替换 `modem`、`super`、`persist` 等分区 |
 | 备份 | 刷机前备份两个槽的 `boot`、`init_boot`、`vendor_boot`、`dtbo`，以及 `modem`、`bluetooth`、`persist`、`modemst1/2` 等分区，并另行备份 Android 用户数据；分区级备份不包含用户数据 |
@@ -87,13 +87,13 @@ cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 
 ### 2.4 安全边界
 
-- 建议只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial` 或 `userdata`；刷到其他槽位或切换槽位未验证，存在风险，不建议这样做。另一槽保留原来的 Android 引导链，但由于 `userdata` 可能被覆盖且 TrustZone 密钥可能变化，不能把它当作完整的 Android 数据退路。
-- 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`modemst` 或分区表；`vbmeta` 只允许按 §2.5 使用与本机固件匹配的镜像关闭校验，且必须先备份原厂镜像。
-- 切换 slot 未经真机验证，存在风险，不建议手动切换；不要擦除整个 UFS 或重新分区。
+- 官方流程建议只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial`（若存在）或 `userdata`；刷到其他槽位或切换槽位未验证，存在风险，不建议这样做。另一槽保留原来的 Android 引导链，但由于 `userdata` 可能被覆盖且 TrustZone 密钥可能变化，不能把它当作完整的 Android 数据退路。社区双系统布局需要把两个槽位分别用于 Android 与 Denial 并通过 `set_active` 切换，见附录 B（未在 PLK110 验证）。
+- 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`modemst`；官方流程不会创建或调整分区表，因此不要在官方流程中刷写或修改分区表。`vbmeta` 只允许按 §2.5 使用与本机固件匹配的镜像关闭校验，且必须先备份原厂镜像。社区双系统布局需要自行修改 GPT 分区表，见附录 B（高风险、未在 PLK110 验证）。
+- 官方流程中切换 slot 未经真机验证，存在风险，不建议手动切换；不要擦除整个 UFS。社区双系统布局的槽位切换与恢复见附录 B。
 
 ### 2.5 关闭 vbmeta 校验（必须步骤）
 
-Denial 的 `boot`/`init_boot` 是未签名/自定义镜像，且根文件系统会覆盖 `userdata`。OnePlus 15 原厂 COS / OOS 固件（如 A16 的 COS16 / OOS EU 包）的 `vbmeta.img` 默认 `flags=0`（verity + verification 开启），因此**安装 Denial 前必须关闭 vbmeta 校验**（使用 `flags=3`，即 disable-verity + disable-verification 的 vbmeta），否则设备可能因 verified boot 校验拒绝启动。
+Denial 的 `boot`/`init_boot` 是未签名/自定义镜像，且根文件系统会写入 `denial` 或覆盖 `userdata`。OnePlus 15 原厂 COS / OOS 固件（如 A16 的 COS16 / OOS EU 包）的 `vbmeta.img` 默认 `flags=0`（verity + verification 开启），因此**安装 Denial 前必须关闭 vbmeta 校验**（使用 `flags=3`，即 disable-verity + disable-verification 的 vbmeta），否则设备可能因 verified boot 校验拒绝启动。
 
 1. 先备份当前活动槽及另一槽的 `vbmeta`、`vbmeta_system`、`vbmeta_vendor` 原厂镜像并校验 SHA-256，明确回退路径。
 2. 准备与机型、固件版本、槽位匹配的 vbmeta：
@@ -140,7 +140,7 @@ fastboot reboot
 
 说明：
 
-- 不带槽位后缀时，fastboot 写入当前活动槽；也可以显式写成当前槽对应的 `boot_a`/`boot_b`、`init_boot_a`/`init_boot_b`（按 `current-slot` 的结果）。**建议写入当前活动槽；写入另一槽或切换槽位未经过验证，不建议这样做**。
+- 不带槽位后缀时，fastboot 写入当前活动槽；也可以显式写成当前槽对应的 `boot_a`/`boot_b`、`init_boot_a`/`init_boot_b`（按 `current-slot` 的结果）。**官方流程建议写入当前活动槽；写入另一槽或切换槽位未经过验证，不建议这样做**（社区双系统布局见附录 B，未在 PLK110 验证）。
 - OnePlus 15 的 bootloader fastboot 通常可写 `boot`/`init_boot`；如果 fastboot 拒绝写入，按官方说明需要用厂商自己的刷写方式完成这一次写入（此后内核更新可走安装屏 fastboot）。
 - 写入的 `boot-*.img` 大小与目标槽原厂 boot 分区模板一致，AVB hash footer 与模板一致，只是内核配置不同。
 
@@ -154,21 +154,21 @@ fastboot reboot
    # 预期输出：denial-install: yes
    ```
 
-3. 安装屏只接受这些命令：`flash userdata`（有 `denial` 分区时写 `denial`）、`flash package`、`flash ssh-key`、`flash boot`、`flash init_boot`、`oem restore boot` / `oem restore init_boot`、`reboot`。它不会写分区表，也不会写另一槽。
+3. 安装屏只接受这些命令：`flash userdata`（分区表存在名称完全为 `denial` 的分区时实际写入 `denial`，否则写入 `userdata`）、`flash package`、`flash ssh-key`、`flash boot`、`flash init_boot`、`oem restore boot` / `oem restore init_boot`、`reboot`。安装屏不会创建或调整分区表，也不会写另一槽；命令边界中没有 `flash denial`。
 
-4. 写入根文件系统（没有 `denial` 分区时写入 `userdata`；会清空 Android 数据）：
+4. 写入根文件系统。镜像的早期 init 使用 `part()` 按分区名精确匹配 `PARTNAME=denial`，先尝试 `denial`，找不到再尝试 `userdata`；官方 `flash.sh` 会等待安装屏出现、检查 `partition-size:denial`，存在则把根文件系统写入 `denial`（保留 Android `userdata`），不存在则写入 `userdata`（会清空 Android 数据），还可安装额外 pacman 包后重启。上游 `devices/infiniti/README` 也按“Android `userdata` 旁存在独立 `denial` 分区”的布局描述；原厂 PLK110 分区表没有该分区，因此默认走 `userdata` 分支：
 
    ```sh
    fastboot flash userdata userdata.img
    ```
 
-   也可以使用官方 `flash.sh`（会等待安装屏出现、检测是否存在 `denial` 分区并自动选择 `userdata`/`denial`，还可安装额外 pacman 包后重启）：
+   或者使用官方 `flash.sh`：
 
    ```sh
    sh flash.sh
    ```
 
-5. 如果设备没有 `denial` 分区，不要执行 `fastboot flash denial`。
+5. 如果设备没有 `denial` 分区，不要执行 `fastboot flash denial`；安装屏通过 `flash userdata` 或官方 `flash.sh` 自动选择目标分区。不要为了创建 `denial` 分区而自行修改分区表，除非按附录 B 的社区双系统布局操作（未在 PLK110 验证）。
 
 ### 3.3 SSH 公钥与重启
 
@@ -327,7 +327,7 @@ sudo pacman -Syu
 ### 7.5 恢复 Android 或重装
 
 - **切回日用版/调试版**：按 §7.3 只刷另一个 `boot-*.img` 即可；`init_boot` 与 `userdata` 不变。
-- **恢复原来的 Android 引导链**：用刷机前备份的当前槽 `boot_<slot>.img` 与 `init_boot_<slot>.img` 写回当前槽。如果 `userdata` 已被 Denial 根文件系统覆盖，Android 数据需要此前的完整用户数据备份或重新刷机；另一槽的 Android 引导链虽仍在，但其加密数据可能因 TrustZone 密钥变化无法解锁。
+- **恢复原来的 Android 引导链**：用刷机前备份的当前槽 `boot_<slot>.img` 与 `init_boot_<slot>.img` 写回当前槽。如果 `userdata` 已被 Denial 根文件系统覆盖，Android 数据需要此前的完整用户数据备份或重新刷机；另一槽的 Android 引导链虽仍在，但其加密数据可能因 TrustZone 密钥变化无法解锁。若使用附录 B 的社区双系统布局，还需切换回 Android 槽位并确认分区表与 `userdata` 备份已恢复（见附录 B）。
 - **重新安装/Starting over**：启动时按住音量键进入安装屏，再按 §3.2 安装；这会擦除已安装的 Denial 系统及其数据，重新执行 `fastboot flash userdata userdata.img` 即可清空并重装。
 
 ## 8. 刷后验证清单
@@ -352,7 +352,7 @@ sudo pacman -Syu
 ## 9. 已知限制
 
 - OnePlus 15 尚未进入 Denial 官方已发布设备表；本项目为本地适配构建，`boot-*.img` 为无签名 AVB hash footer，必须保持 bootloader 解锁。
-- 没有 `denial` 分区时，`userdata` 会被写入 Denial 根文件系统，Android 数据会被清空；另一槽 Android 加密数据也可能受 TrustZone 变化影响。
+- 原厂 PLK110 没有 `denial` 分区，官方安装器与 `flash.sh` 不会创建或调整分区表，因此默认把 Denial 根文件系统写入 `userdata` 并清空 Android 数据；另一槽 Android 加密数据也可能受 TrustZone 变化影响。若分区表存在名称完全为 `denial` 的分区（社区双系统布局，见附录 B，**未在 PLK110 验证**），`flash.sh` 会自动写入 `denial` 并保留 Android `userdata`。
 - AD296 面板的部分序列（PWM mode2、big-DC、真实 gamma 校准数据）尚未移植；gamma 当前为占位，不建议开启。
 - pstore/ramoops 已通过补丁 `0009`–`0011` 加入动态保留内存节点（区域布局与 stock 区域一致）；持久日志功能仍需真机验证。
 - Type-C 串口控制台在内核启动早期（`init_boot` 建立 ACM gadget 后）开始输出，不是 CPU 第一条指令；最早日志需 pstore/earlycon。
@@ -407,7 +407,7 @@ sudo pacman -Syu
 
 - [ ] 已记录设备型号、当前 active slot、bootloader 解锁状态；boot chain（`boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`）备份存在且 SHA-256 校验通过。
 - [ ] 建议只操作 active slot 的 `boot` 与 `init_boot`（其他 slot 未验证，不建议写入）；另一个 slot 保留完整 Android 作为退路。
-- [ ] 明确已知：PLK110 没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`，**会清空 Android 数据**；操作前已备份并取得确认。
+- [ ] 明确已知：原厂 PLK110 没有 `denial` 分区，官方安装器不会创建或调整分区表，会把根文件系统写入 `userdata`，**会清空 Android 数据**（若按附录 B 社区双系统布局自行创建了名为 `denial` 的分区，`flash.sh` 会写入 `denial`；该布局未在 PLK110 验证）；操作前已备份并取得确认。
 - [ ] 已备份原厂 `vbmeta`/`vbmeta_system`/`vbmeta_vendor`，并按 §2.5 刷入匹配的 `flags=3` vbmeta 关闭校验；未刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等底层分区（`modem`/`bluetooth` 只读提取固件）。
 - [ ] 安装介质（`boot.img`、`init_boot.img`、`userdata.img`）与官方 `flash.sh` 的 SHA-256 已校验；本机 `boot.img` 由 PLK110 原厂 `boot` 模板生成并完成 AVB/解包静态验证。
 - [ ] 已确认进入 fastboot/救援屏/安装屏的方式，以及官方恢复命令（见第 13 节）。
@@ -883,7 +883,7 @@ sudo pacman -Syu
 
 #### 13.1 通用原则
 
-- 建议只操作 active slot 的 `boot` / `init_boot`；保留另一 slot 的 Android。刷到非活动槽或同时覆盖 `_a`/`_b` 两个槽位未经验证，不建议这样做。
+- 官方流程建议只操作 active slot 的 `boot` / `init_boot`；保留另一 slot 的 Android。刷到非活动槽或同时覆盖 `_a`/`_b` 两个槽位未经验证，不建议这样做。社区双系统布局会分别使用两个槽位并通过 `set_active` 切换，见附录 B（未在 PLK110 验证）。
 - 任何写分区前先写清：分区名、镜像路径、目标 slot、原因、恢复方法；先备份并校验 SHA-256。
 - 绝不为了“修好某个模块”而刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等分区；`vbmeta` 仅按 §2.5 在备份后使用匹配固件的 `flags=3` 镜像；不重新锁定 bootloader。
 - 私有材料（原厂 `boot.img`、固件、分区备份、序列号/令牌）留在私有位置，不提交到本仓库。
@@ -897,7 +897,7 @@ sudo pacman -Syu
 3. **从已验证备份恢复 active slot**（仅在确认分区名与槽位后）：
    - 核对备份 SHA-256 与记录一致，建议写入当前 active slot 的 `boot` / `init_boot`（例如 `boot_b` / `init_boot_b`，以 `current-slot` 实际结果为准；刷到其他槽位未验证）。
    - 不建议写另一 slot；不写 `vendor_boot` / `dtbo` / 分区表等未改动分区。
-4. **回到 Android 退路**：若另一槽仍是完整 Android 且 bootloader 允许，可通过标准 fastboot/bootloader 方式切到另一槽启动（仅在确认另一槽完整且已备份的前提下）。
+4. **回到 Android 退路**：若另一槽仍是完整 Android 且 bootloader 允许，可通过标准 fastboot/bootloader 方式切到另一槽启动（仅在确认另一槽完整且已备份的前提下）。社区双系统布局使用 `fastboot --set-active=<slot>` 或 TWRP 切换槽位，恢复时还需还原分区表与备份（见附录 B）。
 5. **更新/回滚机制**：`phonewave-boot` 的 trial/自动回滚与保留镜像可用于内核更新失败场景；每次更新前保留当前可启动镜像与恢复说明。
 
 #### 13.3 日志与问题定位（按失败阶段）
@@ -948,3 +948,35 @@ sudo pacman -Syu
 | 11. Suspend / s2idle | 第 12 节 | 2.5 深睡/s2idle、runtime PM |
 
 > 脚本检查的是“静态可观测的启动状态与日志证据”，不能替代各模块的真实功能测试；二者都通过后才满足 `HARDWARE_ADAPTATION.md` 第 0 节的完成定义。
+
+## 附录 B：社区双系统布局（缩小 `userdata` + 新建独立 `denial` 分区，实验性）
+
+> **状态：社区方案，未在 PLK110 验证。** 官方 Denial 安装器与 `flash.sh` 不会创建、调整或修复分区表；下面描述的是社区自行修改 GPT 的实验性双系统布局，不属于官方安装流程。在 PLK110 上执行可能导致变砖、无法启动、Android/Denial 数据全部丢失或无法恢复。仅在完成完整备份、确认恢复路径并接受数据清空风险时考虑。
+
+### B.1 布局概念
+
+- **分区表**：保留原厂分区结构，缩小共享的 `userdata` 分区，并在同一 GPT 中新建一个分区，名称必须精确为 `denial`（全小写、无槽位后缀，不是 `denial_a`/`denial_b`）。大小至少不小于实际 `userdata.img`（当前官方示例约 4.88 GB；按实际镜像大小计算并建议留出余量，例如再多留 10–20% 空间，同时满足 GPT 对齐要求）。
+- **Android 槽位**（例如 slot A）：保留原 Android 的 `boot_a`、`init_boot_a`、`vendor_boot_a`、`dtbo_a`、缩小后的 `userdata`（A/B 共用）以及匹配 Android 的 vbmeta/固件。
+- **Denial 槽位**（例如 slot B）：`boot_b` 刷入本项目 `boot-*.img`，`init_boot_b` 刷入官方 `init_boot.img`，根文件系统写入独立 `denial` 分区；按 §2.5 使用匹配该槽固件的 `flags=3` vbmeta 关闭校验。
+- **切换系统**：通过 TWRP 或 bootloader fastboot 切换活动槽（例如 `fastboot --set-active=a` / `fastboot --set-active=b`，重启前用 `fastboot getvar current-slot` 复核）。TWRP 在 PLK110 上的可用性没有保证，不能假定一定存在可用的 TWRP。
+
+### B.2 与官方镜像/安装器的交互
+
+- 镜像的 `init`/initramfs 使用 `part()` 按分区名精确匹配 `PARTNAME=denial`；早期 init 先尝试 `denial`，找不到再尝试 `userdata`。
+- 官方 `flash.sh` 先检查 `partition-size:denial`：存在则把根文件系统写入 `denial`，保留 Android `userdata`；不存在则写入 `userdata`，会清空 Android 数据。
+- 安装屏命令边界不变：只接受 `flash userdata`（存在 `denial` 时实际写入 `denial`）、`flash package`、`flash ssh-key`、`flash boot`、`flash init_boot`、`oem restore boot` / `oem restore init_boot`、`reboot`；不会创建/调整分区表，也不会写另一槽。
+- 上游 `devices/infiniti/README` 按“Android `userdata` 旁存在独立 `denial` 分区”的布局描述；原厂 PLK110 没有该分区，需要自行创建。
+- 官方安装器不创建、不调整、不校验此布局；分区名写错、大小不足或 GPT 损坏时，`flash.sh` 可能退回到 `userdata` 并清空 Android 数据。
+
+### B.3 高风险与注意事项
+
+- **GPT/分区表备份与恢复**：修改前必须备份完整 GPT（主/备份分区表）及每个受影响分区的镜像与 SHA-256，并事先验证恢复方法（包括 EDL/厂商恢复等兜底）。分区表写错、断电或恢复不完整可能导致设备无法进入 fastboot，甚至变砖。不要在没有备份和恢复验证的情况下改 GPT。
+- **FBE 用户数据缩小/修复困难，很可能需要清空**：Android `userdata` 通常使用 FBE 加密，文件系统与加密元数据和分区布局相关；在线缩小、离线 shrink 或 repair 都可能失败或损坏数据。预期做法是备份 Android 数据后重建/格式化 `userdata`，再由 Android 重新加密；无法保证保留原数据或修复可启动。
+- **精确分区名**：分区名必须是 `denial`。写成其他名称或 `denial_a`/`denial_b` 时，`part()` 与 `flash.sh` 都找不到该分区，结果会退回 `userdata` 并清空 Android 数据。
+- **TWRP 可用性**：PLK110 可能没有公开/可用的 TWRP，或 recovery 无法正确识别/修改新 GPT；切换槽位也可能用 bootloader fastboot 的 `--set-active`，但两者在 PLK110 上均未验证。不要在未确认工具支持前修改分区表。
+- **Android OTA 可能覆盖 Denial**：Android 系统 OTA 通常写入非活动槽（很可能正是 Denial 所在槽）的 `boot`/`init_boot`/`vendor_boot`/`dtbo`/`vbmeta`/固件，并可能切换活动槽。OTA 后 Denial 可能无法启动，或 Android 固件与 Denial 槽位不再匹配；应关闭/阻止自动 OTA，并在每次 Android 更新后重新检查并恢复 Denial 槽的 boot 链。
+- **按槽位的固件切换**：Denial 内核从启动槽的 `modem` 分区只读加载固件，`bluetooth`、`vendor_boot`、`dtbo`、`vbmeta` 等也与槽位/固件版本相关。Android 与 Denial 位于不同槽时，两个槽的 modem/bluetooth/vendor_boot/dtbo/vbmeta 固件可能来自不同版本；切换槽位等于切换整套槽位固件与 `stock-firmware.sha256` 基线，混合或过期的固件可能导致固件告警、安装屏停住或功能异常。保留两个槽各自匹配的原厂备份。
+- **TEE / 加密风险**：Denial 使用 TrustZone 保存锁定 PIN/密钥，Android 也依赖 TEE/KeyMint 与 FBE；同一设备的 TEE 状态被两套系统共享/修改。切换系统可能使另一系统的加密数据无法解锁（反之亦然）；不要指望双系统布局能保证两边的加密数据都保留，务必离线保存恢复密钥并备份数据。
+- **Bootloader 解锁与 vbmeta**：必须保持 bootloader 解锁；两个槽的 `boot`/`init_boot`/`vbmeta` 需分别配置（Denial 槽使用匹配固件的 `flags=3` vbmeta，Android 槽恢复原厂/匹配校验链）。不要重新上锁；重新上锁前必须恢复完整原厂分区表与所有分区。
+- **回滚与备份**：回滚需按备份恢复原 GPT/分区表、两个槽的 boot 链分区、`userdata`/`denial`（若需要保留数据）与活动槽位；Android 数据通常只能从完整备份恢复或重新初始化。删除 `denial` 分区并恢复原 `userdata` 大小同样属于高风险 GPT 操作，必须事先验证备份可恢复。
+- **社区/未验证声明**：本附录描述的布局和命令仅在社区设备上被讨论/使用，**未在 PLK110 上验证**；官方安装器不创建也不调整分区。

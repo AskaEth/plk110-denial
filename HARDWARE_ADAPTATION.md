@@ -20,7 +20,7 @@
 
 > 状态只按“有真机证据”更新；仅编译通过或配置存在不算完成。
 
-最后更新：2026-12-25
+最后更新：2026-12-26
 
 ## 0. 完成定义（Definition of Done）
 
@@ -71,10 +71,10 @@
 
 | 模块 | 当前状态 | 待做 / 风险 | 验证目标 |
 | --- | --- | --- | --- |
-| 原厂 ABL / A/B 槽位 | 🟡 | 只在活动槽写 `boot`/`init_boot`；保留另一槽 Android；2026-12-25 已用 debug 镜像通过 rescue 启动，未写 `userdata` | `fastboot getvar current-slot`、两槽重启测试 |
+| 原厂 ABL / A/B 槽位 | 🟡 | 官方流程只在活动槽写 `boot`/`init_boot`；保留另一槽 Android；2026-12-25 已用 debug 镜像通过 rescue 启动，未写 `userdata`。社区双系统布局会分别使用两个槽并通过 `set_active` 切换，未在 PLK110 验证（见 `docs/FLASHING.md` 附录 B） | `fastboot getvar current-slot`、两槽重启测试 |
 | FDT handoff（内置 DT） | 🟡 | PLK110 bootargs 为 `oplusboot.prjname=24831`，补丁已加入；`0020` 新增 `*-string` 把 `panel-name` 传入内置 DT；需确认启动后确实切换内置 DT 并输出 `panel model: ...` | `/proc/device-tree/model`、dmesg 中 handoff 记录 |
 | `boot.img` / `init_boot.img` | 🟡 | 用 PLK110 stock boot 模板打包；debug 镜像已通过官方 `init_boot.img` 启动到 rescue shell；daily 镜像与完整安装流程未验证 | 启动进入安装屏、`fastboot getvar denial-install` |
-| 官方 `init_boot` 安装器 / rescue | 🟡 | 根文件系统会写入 `userdata`（无 `denial` 分区），会清空 Android 数据；rescue shell 与 Type-C ACM 串口已验证（2026-12-25） | 安装屏、卷键进 rescue、`fastboot oem restore boot` |
+| 官方 `init_boot` 安装器 / rescue | 🟡 | 原厂无 `denial` 分区，官方安装器与 `flash.sh` 不会创建或调整分区表；早期 init 先尝试 `denial` 再尝试 `userdata`，`flash.sh` 检查 `partition-size:denial` 自动选择（存在则写 `denial` 保留 Android `userdata`，否则写 `userdata` 并清空 Android 数据）；安装屏不写分区表也不写另一槽。社区双系统布局见 `docs/FLASHING.md` 附录 B（未在 PLK110 验证）；rescue shell 与 Type-C ACM 串口已验证（2026-12-25） | 安装屏、卷键进 rescue、`fastboot oem restore boot` |
 | 启动动画 / 显示交接 | 🟡 | AD296 面板默认刷新率真机显示已验证；启动动画与进入 Denial 后的显示交接待验证 | 启动过程无黑屏卡死，Denial 启动后接管显示 |
 | UFS 4.1 / 分区解析 / ext4 | 🟡 | 上游 `devices/infiniti` 已配置；需验证根挂载 | 挂载 `/`、读写与 trim/健康检查 |
 | RTC / 时钟保持 | 🟡 | 依赖 PMK8850 SDAM 偏移；需验证跨重启时间 | 重启前后时间一致性 |
@@ -182,7 +182,7 @@
 - 记录型号、当前 slot、bootloader 状态、系统基线。
 - 备份 boot chain（`boot`、`init_boot`、`vendor_boot`、`dtbo`）并校验 SHA-256。
 - 只读提取 `modem`、`bluetooth`、`persist` 等分区中需要的固件与配置，不写入这些分区。
-- 确认是否存在 `denial` 分区；没有则确认授权清空/备份 `userdata`。
+- 确认是否存在名称精确为 `denial` 的分区；原厂 PLK110 没有该分区，且官方安装器与 `flash.sh` 不会创建或调整分区表。没有则确认授权清空/备份 `userdata`；社区双系统布局（自行缩小 `userdata` 并新建 `denial` 分区）见 `docs/FLASHING.md` 附录 B，未在 PLK110 验证。
 
 出口标准：存在已验证的恢复路径，所有私有材料已放入私有存放位置，未进入公开仓库。
 
@@ -206,7 +206,7 @@
 
 ### 阶段 3：首次启动与基础链路
 
-- 刷入活动 slot 的 `boot` / `init_boot`，通过官方安装器写入根文件系统。
+- 刷入活动 slot 的 `boot` / `init_boot`，通过官方安装器写入根文件系统（存在 `denial` 时写入 `denial`，否则写入 `userdata`）。
 - 验证 rescue、SSH、串口/日志、启动动画和 Denial 服务启动。
 - 采集首次启动完整日志，确认没有 panics、probe defer 循环或固件加载错误。
 
@@ -246,8 +246,8 @@
   - `notes/display.md` Part 3/4 记录原厂抓取结果与 `0022` 实现：165 Hz 走 compensation、其余目标 timing-switch（`0022` 已实现，sysfs `timing_switch_compensation` 保留为强制 compensation 调试覆盖）；`compensation_60/90/120/165_cmds` 末尾仍比厂商多一包 `04 FF 5A A5 00`，切换后仍无条件追加 `adfr-min-fps-5`，发送模式（HS/LP、wait）待确认；上述遗留项尚未修改。
 - **蓝牙 UART**：Android 运行时只读核实 Bluetooth HAL 打开 `/dev/ttyHS0` → `1994000`（SE18/`uart18`），与上游 `c147fba272` 及 FEATURES 真机记录一致；主线现有 `&uart18` 正确，补丁 `0017b`（迁移到 SE20/`uart20`）不应应用。`0017a` 仅补 WCN7860 PMU PDC，与 UART 无关，已合入。
 - **固件基线**：PLK110 `modem` 分区固件哈希与上游默认基线不同；`stock-firmware` 只警告不阻止，但应使用 PLK110 自己的 `stock-firmware.sha256`。Wi-Fi/BT tail 目前使用来自 slot B 的通用 `board.bin`（`bdwlan.elf`）与 `brhbtnv20.bin`，非按 board id 的 `bdwlan.eXX`/`brhbtnv20.bXX`；真机需确认射频校准与灵敏度，必要时替换。
-- **数据丢失风险**：原厂没有 `denial` 分区，官方安装器会把根文件系统写入 `userdata`；刷机前必须备份并确认。
-- **安装器兼容性**：当前使用官方通用 `init_boot.img` 与 `userdata.img`；如后续自建 `userdata.img`，需在独立 Linux 环境按 Phonewave 镜像流程构建。
+- **数据丢失风险**：原厂 PLK110 没有名称精确为 `denial` 的分区，官方安装器与 `flash.sh` 不会创建或调整分区表；早期 init 先尝试 `denial` 再尝试 `userdata`，`flash.sh` 检查 `partition-size:denial` 自动选择——存在则写入 `denial`（保留 Android `userdata`），不存在则写入 `userdata`（清空 Android 数据）。上游 `devices/infiniti/README` 按“Android `userdata` 旁存在独立 `denial` 分区”描述；社区双系统布局见 `docs/FLASHING.md` 附录 B，**未在 PLK110 验证**。刷机前必须备份并确认。
+- **安装器兼容性**：当前使用官方通用 `init_boot.img` 与 `userdata.img`；安装屏只接受 `flash userdata`（存在 `denial` 时实际写入 `denial`）等固定命令，不写分区表也不写另一槽；如后续自建 `userdata.img`，需在独立 Linux 环境按 Phonewave 镜像流程构建。
 - **构建环境注意**：`erofs-utils 1.4` 不支持 `-b4096` 时需去掉该参数；模块必须 strip（`INSTALL_MOD_STRIP=1`），否则 tail 超出 boot 分区。
 - **音频与充电缺口**：补丁 `0018` 已补耳机/HPH/MBHC/USBSS 与 DMIC/VA Capture 内核链路，但 topology/UCM 草稿未打包，voice profile 依赖原厂 ACDB；充电侧 PD 9 V/2 A、Qi、旁路、限充与反向无线已覆盖，PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC 与电池温度降流需固件与真机。详见 `notes/audio.md`、`notes/fastcharge.md` 与本文第 5 节。
 - **上游状态**：上游 `denialwm/linux-perpetua` 已有 `devices/infiniti`，设备已列入 denialwm Perpetua 设备列表（21 devices）；安装介质与设备配置仍属于适配中状态，任何真机变化都要有日志与恢复证据。
@@ -256,7 +256,7 @@
 
 ## 5. 能力缺陷与未验证项（原 CAPABILITY_GAPS.md）
 
-最后更新：2026-12-25
+最后更新：2026-12-26
 
 范围：OnePlus 15（PLK110 / infiniti）Denial Mobile 适配中，当前已识别的能力缺陷、设计限制和必须真机/外部条件才能关闭的项目。状态以静态检查和公开参考实现为依据；已由 phonewave `FEATURES.md` 记录的真机结果在表中标注，未真机验证的项目不标为可用。本轮依据 `notes/{hardware,wireless,audio,panel-universal,fastcharge,display}.md` 与 `patches/0017a`–`0025` 更新。
 
