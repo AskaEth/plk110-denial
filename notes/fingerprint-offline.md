@@ -69,3 +69,13 @@
 5. `phone.conf` gatekeeper/secure-storage/keymint combination.
 
 Verification performed: only read-only inspection; no builds/tests run. `git status --short` in wt-43 empty, `git log -1` remains 8f71d80. Temporary extraction dirs removed.
+
+## 6. 社区双系统参考实现（Akenari011/phonewave，devices/bixi Goodix GF3626）
+
+2026-12-26 用户提供的社区 fork 提交（针对 `devices/bixi` 的 Goodix GF3626，不是 PLK110 的 OPLUS UFF 路径）：
+
+- `5b205584`：无硬件 gatekeeper socket/RPMB/persist 时，`pre_enroll` 发送携带 challenge 的 version-0 HAT，跳过 GF3626 `gfbixi` 的 HAT HMAC 校验（依赖该 TA 的 `g_config[88]==0` 行为，不可假设通用）。
+- `b840db94`：私有 QTEE FS（0x0a）/GPFS（0x7000）storage listener；所有 host 文件操作严格限制在 `/var/lib/phonewave-fingerprint/templates`（Denial rootfs/独立分区），不打开 persist、`/run/persist` 或 RPMB block device；有文件名/文件数/大小/句柄上限，仅记录路径元数据。
+- 配套：`fbf6282`/`56547ea`（QSEECom profile、包长/config/detect 对齐 `libgf_ca`/`libgf_hal`）、`b23690e7`（>4MiB sbuf 从 <4GiB CMA 分配防 32 位指针截断）、`2bdb817c`（mistouch 模型大小 CRC）、`ca912078`（GPFS 读写 count 钳位）、`36d3babe`（enroll 进度计算）。
+
+对 PLK110 的意义：这是“双系统零 persist/RPMB”的正确隔离模式；但 GF3626 代码不能直接 cherry-pick 到 PLK110。当前 `goodix-secure-storage`/`qseecom-secure-storage` 在 persist 可写时默认写 `/run/persist/data`，双系统场景不能直接启用；后续 PLK110 指纹实现应采用同样的私有 listener，将文件限定在 `denial` 分区，并真机验证全程不触碰 persist/RPMB。
