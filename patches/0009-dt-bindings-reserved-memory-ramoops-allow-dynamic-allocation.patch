@@ -1,4 +1,4 @@
-From 9e477b22ae47c35b51b5fc999430fb9cd37531ef Mon Sep 17 00:00:00 2001
+From 6c43879b1ddb942f507fa65da77cff2d1ef60ec1 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Thu, 24 Dec 2026 19:41:56 +0800
 Subject: [PATCH] dt-bindings: reserved-memory: ramoops: allow dynamic

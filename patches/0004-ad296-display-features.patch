@@ -1,4 +1,4 @@
-From 1d3debb42719a48c8bcb1af100aa6506b4279ab1 Mon Sep 17 00:00:00 2001
+From ef930c05a5746fdadffd399925f3e9bb9aafe2f2 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Thu, 24 Dec 2026 16:00:53 +0800
 Subject: [PATCH] drm/panel: oneplus-infiniti: Add AD296 AOD, HBM, gamma and
@@ -25,7 +25,7 @@ Signed-off-by: AskaEth <i@yeij.top>
  1 file changed, 462 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
-index d1ea23e..5d271a7 100644
+index 228cf1d2b..0308306df 100644
 --- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 +++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 @@ -97,6 +97,12 @@ enum oneplus_panel_model {
@@ -399,7 +399,7 @@ index d1ea23e..5d271a7 100644
  }
  
  static void oneplus_aa601_reset(struct oneplus_aa601 *ctx)
-@@ -1175,6 +1490,9 @@ static int oneplus_aa601_enable(struct drm_panel *panel)
+@@ -1185,6 +1500,9 @@ static int oneplus_aa601_enable(struct drm_panel *panel)
  	} else if (ctx->low_power) {
  		ret = oneplus_aa601_low_power_update(ctx);
  	}
@@ -409,7 +409,7 @@ index d1ea23e..5d271a7 100644
  	mutex_unlock(&ctx->lock);
  
  	return ret;
-@@ -1288,7 +1606,8 @@ static int oneplus_aa601_bl_update_status(struct backlight_device *bl)
+@@ -1298,7 +1616,8 @@ static int oneplus_aa601_bl_update_status(struct backlight_device *bl)
  	 * backlight on the way into it would show a dark frame.
  	 */
  	mutex_lock(&ctx->lock);
@@ -419,7 +419,7 @@ index d1ea23e..5d271a7 100644
  	mutex_unlock(&ctx->lock);
  	if (hold)
  		return 0;
-@@ -1352,6 +1671,8 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+@@ -1362,6 +1681,8 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
  	if (ret)
  		return ret;
  	ctx->ulp = true;
@@ -428,7 +428,7 @@ index d1ea23e..5d271a7 100644
  
  	dsi->lanes = 4;
  	dsi->format = MIPI_DSI_FMT_RGB101010;
-@@ -1495,10 +1816,150 @@ static ssize_t ambient_low_power_store(struct device *dev,
+@@ -1505,10 +1826,150 @@ static ssize_t ambient_low_power_store(struct device *dev,
  }
  static DEVICE_ATTR_RW(ambient_low_power);
  
@@ -579,3 +579,6 @@ index d1ea23e..5d271a7 100644
  	NULL
  };
  ATTRIBUTE_GROUPS(oneplus_aa601);
+-- 
+2.34.1
+

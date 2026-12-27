@@ -13,6 +13,9 @@
 
 ## 内核补丁（目标：`linux-perpetua`）
 
+> **2026-12-27 主线迁移**：内核补丁已重基于 `perpetua/v7.4`（`2d4313f7f`，kernel 7.4.0）；`0001` prjname 改动已由上游 PR #302 合并，v7.4 不再应用但保留原文件供 v7.3 参考。迁移详情与验证见 [`../notes/v74-migration.md`](../notes/v74-migration.md)。
+
+
 | 编号 | 文件 | 内容 | 状态 |
 | --- | --- | --- | --- |
 | 0001 | `0001-arm64-dts-qcom-kaanapali-oneplus-infiniti-accept-plk110-prjname.patch` | fdt-handoff 接受 PLK110 prjname `24831`/`24863` | 已合入本地内核；与上游 PR #302 重复，不单独提交 |

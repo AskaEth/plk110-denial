@@ -1,12 +1,12 @@
-From 93f0fb0087829bcdeaa80f2a94e91e152192620e Mon Sep 17 00:00:00 2001
+From e8d39dbf72927e3e144da686a3a1ec1f06bd4939 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Thu, 24 Dec 2026 19:42:01 +0800
 Subject: [PATCH] pstore/ram: support dynamically allocated reserved-memory
  regions
 
 A ramoops node may be placed by the reserved-memory core with alloc-ranges
-and size instead of a fixed reg. In that case the platform device carries no
-IORESOURCE_MEM resource, so look up the allocated reserved_mem region by
+and size instead of a fixed reg. In that case the platform device carries
+no IORESOURCE_MEM resource, so look up the allocated reserved_mem region by
 node name and use its base and size.
 
 Signed-off-by: AskaEth <i@yeij.top>

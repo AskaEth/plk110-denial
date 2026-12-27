@@ -1,4 +1,4 @@
-From a8cdd3b3166115fc856de86c676f3b3e0ea5e07f Mon Sep 17 00:00:00 2001
+From d5e25fe4ed98c9a75933236e23c20a98860b0ccf Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Thu, 24 Dec 2026 17:20:21 +0800
 Subject: [PATCH] drm/panel: oneplus-infiniti: Add AD296 remaining display
@@ -16,7 +16,7 @@ Signed-off-by: AskaEth <i@yeij.top>
  1 file changed, 817 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
-index 5d271a763..e48993dfa 100644
+index 0308306df..46f34aec5 100644
 --- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 +++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 @@ -103,6 +103,23 @@ enum oneplus_dynamic_float {
@@ -523,7 +523,7 @@ index 5d271a763..e48993dfa 100644
  static int oneplus_ad296_on(struct oneplus_aa601 *ctx,
  			    const struct oneplus_aa601_rate *rate)
  {
-@@ -814,7 +1283,7 @@ static int oneplus_ad296_on(struct oneplus_aa601 *ctx,
+@@ -823,7 +1292,7 @@ static int oneplus_ad296_on(struct oneplus_aa601 *ctx,
  	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
  	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x7d, 0x01);
  	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x00);
@@ -532,7 +532,7 @@ index 5d271a763..e48993dfa 100644
  	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
  	mipi_dsi_msleep(&dsi_ctx, 120);
  	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x49);
-@@ -1414,7 +1883,11 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+@@ -1424,7 +1893,11 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
  		struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
  
  		ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
@@ -545,7 +545,7 @@ index 5d271a763..e48993dfa 100644
  		ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
  		if (dsi_ctx.accum_err) {
  			dev_err(dev, "failed to set the refresh rate, restarting: %d\n",
-@@ -1673,6 +2146,9 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+@@ -1683,6 +2156,9 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
  	ctx->ulp = true;
  	ctx->dynamic_float = ONEPLUS_DYNAMIC_FLOAT_DEFAULT;
  	ctx->dynamic_float_sent = ONEPLUS_DYNAMIC_FLOAT_DEFAULT;
@@ -555,7 +555,7 @@ index 5d271a763..e48993dfa 100644
  
  	dsi->lanes = 4;
  	dsi->format = MIPI_DSI_FMT_RGB101010;
-@@ -1953,6 +2429,341 @@ static ssize_t gamma_compensation_store(struct device *dev,
+@@ -1963,6 +2439,341 @@ static ssize_t gamma_compensation_store(struct device *dev,
  }
  static DEVICE_ATTR_RW(gamma_compensation);
  
@@ -897,7 +897,7 @@ index 5d271a763..e48993dfa 100644
  static struct attribute *oneplus_aa601_attrs[] = {
  	&dev_attr_ambient.attr,
  	&dev_attr_ambient_brightness.attr,
-@@ -1960,6 +2771,10 @@ static struct attribute *oneplus_aa601_attrs[] = {
+@@ -1970,6 +2781,10 @@ static struct attribute *oneplus_aa601_attrs[] = {
  	&dev_attr_dynamic_float.attr,
  	&dev_attr_hbm.attr,
  	&dev_attr_gamma_compensation.attr,

@@ -1,4 +1,4 @@
-From 8ed4a8c846673a80d8ecc04e6ae1053884e7fade Mon Sep 17 00:00:00 2001
+From b7cb5da67dabe6317e3d3cdb90084d72b6020b29 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Thu, 24 Dec 2026 18:08:04 +0800
 Subject: [PATCH] usb: gadget: f_ecm: add CONFIG_USB_F_ECM_DEFER to defer ECM

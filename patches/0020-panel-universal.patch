@@ -1,4 +1,4 @@
-From 4e50baefa320ee165ee9e0ae9f718d76c459623a Mon Sep 17 00:00:00 2001
+From 47068d2048072e61dfa80a8d18f94520d50fe2b8 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Fri, 25 Dec 2026 10:43:26 +0800
 Subject: [PATCH] drm/panel: oneplus-infiniti: Add runtime panel detection and
@@ -157,7 +157,7 @@ index cec1b49bd..931e90ab7 100644
    reg:
      maxItems: 1
 diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
-index f9a7e4d4f..9cc400144 100644
+index 7729b7b70..d5da51236 100644
 --- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
 +++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
 @@ -34,7 +34,7 @@
@@ -169,7 +169,7 @@ index f9a7e4d4f..9cc400144 100644
  	compatible = "oneplus,infiniti", "qcom,kaanapali";
  	chassis-type = "handset";
  
-@@ -1463,6 +1463,22 @@
+@@ -1526,6 +1526,22 @@ fdt-handoff {
  			stock-bootargs = "oplusboot.prjname=24831",
  					 "oplusboot.prjname=24863";
  			keep-initrd;
@@ -192,7 +192,7 @@ index f9a7e4d4f..9cc400144 100644
  		};
  
  		/*
-@@ -1703,7 +1719,8 @@
+@@ -1790,7 +1806,8 @@ &mdss_dsi0 {
  	status = "okay";
  
  	display_panel: panel@0 {
@@ -291,34 +291,34 @@ index b95cd1e4e..6216c7bd9 100644
  	if (!path || !name || (key && !*key) || !property || !target ||
  	    length != 4)
 diff --git a/devices/check b/devices/check
-index 7a2eaadfa..a9c2627bb 100755
+index 1fdff16c0..ecdc3413f 100755
 --- a/devices/check
 +++ b/devices/check
-@@ -303,11 +303,18 @@ def main():
-               'a root compatible names a SoC that many devices share; name the device too')
-         known = phandles(tree, set())
-         for name, node in handoff.get('/nodes', {}).items():
--            # stock-key is optional: without it the property is the address.
--            missing = [p for p in ['stock-path', 'stock-property', 'target',
--                                   'target-property'] if p not in node]
-+            # stock-key is optional for an address, required for text.
-+            if name.endswith('-string'):
-+                required = ['stock-path', 'stock-property', 'stock-key',
-+                            'target', 'target-property']
-+            elif name.endswith('-address'):
-+                required = ['stock-path', 'stock-property', 'target',
-+                            'target-property']
-+            else:
-+                required = None
-+            missing = [p for p in required if p not in node] if required else []
-             target = node.get('target', '').strip('<>')
--            check(name.endswith('-address') and not missing and target and
-+            check(required is not None and not missing and target and
-                   int(target, 0) in known, f'fdt-handoff: {name}',
-                   f'missing {" ".join(missing)}' if missing else 'bad name or target')
-         for other in sorted(Path('devices').glob('*/kernel.config')):
+@@ -324,11 +324,18 @@ def main():
+                   'a root compatible names a SoC that many devices share; name the device too')
+             known = phandles(tree, set())
+             for name, node in handoff.get('/nodes', {}).items():
+-                # stock-key is optional: without it the property is the address.
+-                missing = [p for p in ['stock-path', 'stock-property', 'target',
+-                                       'target-property'] if p not in node]
++                # stock-key is optional for an address, required for text.
++                if name.endswith('-string'):
++                    required = ['stock-path', 'stock-property', 'stock-key',
++                                'target', 'target-property']
++                elif name.endswith('-address'):
++                    required = ['stock-path', 'stock-property', 'target',
++                                'target-property']
++                else:
++                    required = None
++                missing = [p for p in required if p not in node] if required else []
+                 target = node.get('target', '').strip('<>')
+-                check(name.endswith('-address') and not missing and target and
++                check(required is not None and not missing and target and
+                       int(target, 0) in known, f'fdt-handoff: {name}',
+                       f'missing {" ".join(missing)}' if missing else 'bad name or target')
+             for other in sorted(Path('devices').glob('*/kernel.config')):
 diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
-index c576dd24d..05236e3cb 100644
+index 938dfd497..9ca60bb40 100644
 --- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 +++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 @@ -1,11 +1,17 @@
@@ -445,7 +445,7 @@ index c576dd24d..05236e3cb 100644
  	if (!ctx->connector)
  		return &oneplus_aa601_rates[0];
  
-@@ -1440,6 +1521,99 @@ static int oneplus_ad296_on(struct oneplus_aa601 *ctx,
+@@ -1450,6 +1531,99 @@ static int oneplus_ad296_on(struct oneplus_aa601 *ctx,
  	return dsi_ctx.accum_err;
  }
  
@@ -545,7 +545,7 @@ index c576dd24d..05236e3cb 100644
  static int oneplus_aa601_on(struct oneplus_aa601 *ctx,
  			    const struct oneplus_aa601_rate *rate)
  {
-@@ -1447,6 +1621,8 @@ static int oneplus_aa601_on(struct oneplus_aa601 *ctx,
+@@ -1457,6 +1631,8 @@ static int oneplus_aa601_on(struct oneplus_aa601 *ctx,
  
  	if (ctx->model == ONEPLUS_PANEL_AD296)
  		return oneplus_ad296_on(ctx, rate);
@@ -554,7 +554,7 @@ index c576dd24d..05236e3cb 100644
  
  	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x07);
  	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x8a, 0x01);
-@@ -1884,7 +2060,8 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+@@ -1894,7 +2070,8 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
  	 * the panel runs fast until it is next powered up.
  	 */
  	mutex_lock(&ctx->lock);
@@ -564,7 +564,7 @@ index c576dd24d..05236e3cb 100644
  		struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
  
  		ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
-@@ -1915,7 +2092,7 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+@@ -1925,7 +2102,7 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
  		return ret;
  	}
  
@@ -573,7 +573,7 @@ index c576dd24d..05236e3cb 100644
  		struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
  
  		/*
-@@ -2057,13 +2234,22 @@ static int oneplus_aa601_get_modes(struct drm_panel *panel,
+@@ -2067,13 +2244,22 @@ static int oneplus_aa601_get_modes(struct drm_panel *panel,
  				   struct drm_connector *connector)
  {
  	struct oneplus_aa601 *ctx = to_oneplus_aa601(panel);
@@ -599,7 +599,7 @@ index c576dd24d..05236e3cb 100644
  		if (!mode)
  			return -ENOMEM;
  
-@@ -2077,7 +2263,7 @@ static int oneplus_aa601_get_modes(struct drm_panel *panel,
+@@ -2087,7 +2273,7 @@ static int oneplus_aa601_get_modes(struct drm_panel *panel,
  	connector->display_info.width_mm = 71;
  	connector->display_info.height_mm = 157;
  
@@ -608,7 +608,7 @@ index c576dd24d..05236e3cb 100644
  }
  
  static const struct drm_panel_funcs oneplus_aa601_panel_funcs = {
-@@ -2158,9 +2344,9 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+@@ -2168,9 +2354,9 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
  		return dev_err_probe(dev, PTR_ERR(ctx->enable_gpio),
  				     "failed to get enable-gpios\n");
  
@@ -621,7 +621,7 @@ index c576dd24d..05236e3cb 100644
  	ctx->dsi = dsi;
  	mipi_dsi_set_drvdata(dsi, ctx);
  
-@@ -2193,9 +2379,17 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+@@ -2203,9 +2389,17 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
  	ctx->dsc.slice_count = 2;
  	ctx->dsc.bits_per_component = 10;
  	ctx->dsc.bits_per_pixel = 8 << 4;
@@ -640,7 +640,7 @@ index c576dd24d..05236e3cb 100644
  	}
  	ctx->dsc.block_pred_enable = true;
  	dsi->dsc = &ctx->dsc;
-@@ -2236,6 +2430,10 @@ static ssize_t ambient_store(struct device *dev, struct device_attribute *attr,
+@@ -2246,6 +2440,10 @@ static ssize_t ambient_store(struct device *dev, struct device_attribute *attr,
  		return ret;
  
  	mutex_lock(&ctx->lock);
@@ -651,7 +651,7 @@ index c576dd24d..05236e3cb 100644
  	ctx->ambient = ambient;
  	/* On a lit panel leave the always-on mode now, else at the next enable. */
  	if (!ambient && ctx->low_power && ctx->lit) {
-@@ -2243,6 +2441,7 @@ static ssize_t ambient_store(struct device *dev, struct device_attribute *attr,
+@@ -2253,6 +2451,7 @@ static ssize_t ambient_store(struct device *dev, struct device_attribute *attr,
  		if (!ret)
  			ctx->low_power = false;
  	}
@@ -659,7 +659,7 @@ index c576dd24d..05236e3cb 100644
  	mutex_unlock(&ctx->lock);
  
  	return ret ?: count;
-@@ -2276,9 +2475,14 @@ static ssize_t ambient_brightness_store(struct device *dev,
+@@ -2286,9 +2485,14 @@ static ssize_t ambient_brightness_store(struct device *dev,
  		return level;
  
  	mutex_lock(&ctx->lock);
@@ -674,7 +674,7 @@ index c576dd24d..05236e3cb 100644
  	mutex_unlock(&ctx->lock);
  
  	return ret ?: count;
-@@ -2311,9 +2515,14 @@ static ssize_t ambient_low_power_store(struct device *dev,
+@@ -2321,9 +2525,14 @@ static ssize_t ambient_low_power_store(struct device *dev,
  		return ret;
  
  	mutex_lock(&ctx->lock);
@@ -689,7 +689,7 @@ index c576dd24d..05236e3cb 100644
  	mutex_unlock(&ctx->lock);
  
  	return ret ?: count;
-@@ -2831,6 +3040,7 @@ static void oneplus_aa601_remove(struct mipi_dsi_device *dsi)
+@@ -2841,6 +3050,7 @@ static void oneplus_aa601_remove(struct mipi_dsi_device *dsi)
  
  static const struct of_device_id oneplus_aa601_of_match[] = {
  	{ .compatible = "oneplus,infiniti-ad296" },
@@ -697,7 +697,7 @@ index c576dd24d..05236e3cb 100644
  	{ .compatible = "oneplus,infiniti-aa601" },
  	{ /* sentinel */ }
  };
-@@ -2848,5 +3058,5 @@ static struct mipi_dsi_driver oneplus_aa601_driver = {
+@@ -2858,5 +3068,5 @@ static struct mipi_dsi_driver oneplus_aa601_driver = {
  };
  module_mipi_dsi_driver(oneplus_aa601_driver);
  

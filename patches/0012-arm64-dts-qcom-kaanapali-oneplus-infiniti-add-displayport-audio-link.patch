@@ -1,4 +1,4 @@
-From 2a5c8f35c54bdbef50e8fa20babf261c7c7d940a Mon Sep 17 00:00:00 2001
+From 0fca6c4412d4c1de82dd039f3a7b42db7e3c643a Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Thu, 24 Dec 2026 21:45:29 +0800
 Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: add DisplayPort
@@ -8,6 +8,8 @@ Add a DisplayPort Playback DAI link between mdss_dp0 and the Q6APM
 DISPLAY_PORT_RX_0 DAI, as on the other Kaanapali and SM8750 OnePlus
 trees. Userspace topology and UCM routing for the link still need to be
 added for the phone's audio card.
+
+Signed-off-by: AskaEth <i@yeij.top>
 ---
  .../dts/qcom/kaanapali-oneplus-infiniti.dts   | 20 +++++++++++++++++++
  1 file changed, 20 insertions(+)

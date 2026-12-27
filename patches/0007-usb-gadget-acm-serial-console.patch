@@ -1,4 +1,4 @@
-From 1f9453c02b556157d50d3cc1383f06f84257afa2 Mon Sep 17 00:00:00 2001
+From 8e31f4584125af5c21dd76256c5b5381e156ad57 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Thu, 24 Dec 2026 17:40:30 +0800
 Subject: [PATCH] debug: enable Type-C ACM serial console and pass ttyGS0

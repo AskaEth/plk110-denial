@@ -1,4 +1,4 @@
-From 15f310feef579ef5e4d4879ac8ffa9a4d76102d0 Mon Sep 17 00:00:00 2001
+From bfdfa070eb3f85bf6aef0b3380fd1f9cf1b397d2 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Fri, 25 Dec 2026 00:50:22 +0800
 Subject: [PATCH] drm/panel: oneplus-infiniti: Use native 4:2:2 DSC for AD296
@@ -27,10 +27,10 @@ Signed-off-by: AskaEth <i@yeij.top>
  2 files changed, 39 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
-index ef39a9a..8006a4b 100644
+index 3218eab80..c792f7cd8 100644
 --- a/drivers/gpu/drm/msm/dsi/dsi_host.c
 +++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
-@@ -2023,7 +2023,7 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
+@@ -2025,7 +2025,7 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
  	}
  
  	dsc->simple_422 = 0;
@@ -39,7 +39,7 @@ index ef39a9a..8006a4b 100644
  	dsc->vbr_enable = 0;
  
  	drm_dsc_set_const_params(dsc);
-@@ -2033,11 +2033,20 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
+@@ -2035,11 +2035,20 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
  	 * A DSC 1.2 panel gets the 1.2 parameter set, as the downstream driver
  	 * and the bootloader program it; with the pre-SCR set a 1.2 decoder
  	 * showed slice errors in busy pictures. A 1.1 panel is pre-SCR.
@@ -63,7 +63,7 @@ index ef39a9a..8006a4b 100644
  		DRM_DEV_ERROR(&msm_host->pdev->dev, "could not find DSC RC parameters\n");
  		return ret;
 diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
-index e48993d..d4e305f 100644
+index 46f34aec5..916232c66 100644
 --- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 +++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
 @@ -3,9 +3,9 @@
@@ -87,7 +87,7 @@ index e48993d..d4e305f 100644
  	bool dim;		/* the low always-on level */
  	bool ulp;		/* the ultra low power always-on mode */
  	bool dim_sent, ulp_sent;	/* what the panel has now */
-@@ -1910,6 +1911,25 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
+@@ -1920,6 +1921,25 @@ static int oneplus_aa601_prepare(struct drm_panel *panel)
  		return ret;
  	}
  
@@ -113,7 +113,7 @@ index e48993d..d4e305f 100644
  	oneplus_aa601_reset(ctx);
  
  	/* Initialization and PPS go in LP mode, later commands in HS. */
-@@ -2169,6 +2189,10 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
+@@ -2179,6 +2199,10 @@ static int oneplus_aa601_probe(struct mipi_dsi_device *dsi)
  	ctx->dsc.slice_count = 2;
  	ctx->dsc.bits_per_component = 10;
  	ctx->dsc.bits_per_pixel = 8 << 4;
