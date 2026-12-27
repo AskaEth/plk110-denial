@@ -47,3 +47,4 @@
 | 0026 | `0026-phonewave-reverse-wireless.patch` | NU1669 反向无线安全开关与诊断工具 `tools/phone-wls` | 待应用；离线静态验证通过 |
 | 0027 | `0027-phonewave-infiniti-audio-userspace.patch` | OnePlus 15 音频 topology/UCM 用户态草稿 | 待应用；离线静态验证，缺 ACDB/voice 与真机编译 |
 | 0028 | `0028-phonewave-wifi-hotspot.patch` | Wi-Fi 热点用户态工具 `tools/phone-hotspot` + `dnsmasq`/`iptables-nft` 包依赖 | 待应用；离线静态验证通过，待真机 AP/DFS/AP+STA 验证 |
+| 0029 | `0029-phonewave-dmail-ims-vonr.patch` | dmail IMS/VoLTE/VoNR 增强（IMSA 查询/订阅、WDS 动态 profile、多 bearer/236、PS 域策略、断线重建） | 待应用；WSL `cargo test` 199 passed、fmt 通过；待真机 SIM/运营商验证 |
