@@ -17,8 +17,8 @@ for provenance; v2 overwrote the same output directory.
 
 ## 1. Inputs and environment
 
-All build commands ran in WSL `cyrene-wsl` as root, reached from Termux via
-`ssh ml` + `wsl -d cyrene-wsl -u root -- bash -lc ...`.
+All build commands ran in WSL as root, reached from Termux via
+SSH to the WSL host + `wsl -d <distro> -u root -- bash -lc ...`.
 
 | Item | Value |
 | --- | --- |
@@ -27,7 +27,7 @@ All build commands ran in WSL `cyrene-wsl` as root, reached from Termux via
 | Repo checkout | `$WORKSPACE/repo`, HEAD `4fd7a00`; `scripts/build-boot-local.sh` sha256 `16b76f659ece27af54b253a22fed87169e819e4a0ebac151932c598a80f5597f` (matches the project copy) |
 | Daily build dir | `$WORKSPACE/build-infiniti-v74` (pre-existing 7.4.0 Image/modules reused; incremental `devices/config` + `make Image modules` rerun) |
 | Debug build dir | `$WORKSPACE/build-infiniti-v74-debug` (new, full build) |
-| Toolchain | `. /root/kernel-env.sh` (Android clang 19.0.1 / LLD 19.0.1 from `/root/android-kernel-tools/clang-repo/clang-r536225`, Rust 1.82.0 from `/root/android-kernel-tools/rust-repo/linux-x86/1.82.0.p2`) |
+| Toolchain | `. $HOME/kernel-env.sh` (Android clang 19.0.1 / LLD 19.0.1 from `$TOOLCHAIN_ROOT/clang-repo/clang-r536225`, Rust 1.82.0 from `$TOOLCHAIN_ROOT/rust-repo/linux-x86/1.82.0.p2`) |
 | Host tools | `TOOLS_PATH=$WORKSPACE/tools` (`avbtool`, `unpack_bootimg`, `mkbootimg`) |
 | Output dir | `$WORKSPACE/releases/local-infiniti-v74` |
 
@@ -96,10 +96,10 @@ Two wrappers were used in sequence, both against the same `OUTPUT_DIR`:
 ```sh
 #!/bin/bash
 set -euo pipefail
-source /root/kernel-env.sh
-export TOOLCHAIN_PATH="/root/android-kernel-tools/bin:$ANDROID_KERNEL_RUST/bin:$ANDROID_KERNEL_CLANG/bin"
+source $HOME/kernel-env.sh
+export TOOLCHAIN_PATH="$TOOLCHAIN_ROOT/bin:$ANDROID_KERNEL_RUST/bin:$ANDROID_KERNEL_CLANG/bin"
 export TOOLS_PATH=$WORKSPACE/tools
-export WORKDIR=/root/PLK110-denial
+export WORKDIR=$WORKSPACE
 export DEVICE=infiniti
 export KERNEL_SRC=$WORKSPACE/linux-perpetua-v74
 export BUILD_DIR=$WORKSPACE/build-infiniti-v74
@@ -122,10 +122,10 @@ tail (hashes in §3.2).
 ```sh
 #!/bin/bash
 set -euo pipefail
-source /root/kernel-env.sh
-export TOOLCHAIN_PATH="/root/android-kernel-tools/bin:$ANDROID_KERNEL_RUST/bin:$ANDROID_KERNEL_CLANG/bin"
+source $HOME/kernel-env.sh
+export TOOLCHAIN_PATH="$TOOLCHAIN_ROOT/bin:$ANDROID_KERNEL_RUST/bin:$ANDROID_KERNEL_CLANG/bin"
 export TOOLS_PATH=$WORKSPACE/tools
-export WORKDIR=/root/PLK110-denial
+export WORKDIR=$WORKSPACE
 export DEVICE=infiniti
 export KERNEL_SRC=$WORKSPACE/linux-perpetua-v74
 export BUILD_DIR=$WORKSPACE/build-infiniti-v74

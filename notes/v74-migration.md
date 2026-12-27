@@ -163,7 +163,7 @@ link, upstream PR #303) is not in v7.4, so it stays in the ported series.
 ## 5. Verification evidence
 
 All commands were run in `$WORKSPACE/linux-perpetua-v74` with
-`. /root/kernel-env.sh` (clang 19.0.1 / LLD, Rust 1.82, `ARCH=arm64
+`. $HOME/kernel-env.sh` (clang 19.0.1 / LLD, Rust 1.82, `ARCH=arm64
 LLVM=1`), except the Termux-side patch checks.
 
 ### 5.1 checkpatch
