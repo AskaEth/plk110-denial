@@ -1,4 +1,4 @@
-From b44ee36bd6311949f9bfc2195960eaf6b52ffdc4 Mon Sep 17 00:00:00 2001
+From 140e6d4e506870cdefb86e532f1249f4ce1c4515 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Sun, 27 Dec 2026 08:21:34 +0800
 Subject: [PATCH] dmail: port IMS/VoNR reliability improvements from Akenari011
@@ -41,7 +41,7 @@ Signed-off-by: AskaEth <i@yeij.top>
  6 files changed, 2219 insertions(+), 160 deletions(-)
 
 diff --git a/services/modem/dmail/DESIGN.md b/services/modem/dmail/DESIGN.md
-index 24363d2..ffdea3c 100644
+index 54e9afc..a3c8acb 100644
 --- a/services/modem/dmail/DESIGN.md
 +++ b/services/modem/dmail/DESIGN.md
 @@ -50,8 +50,11 @@ needs it, the rmnet link needs CAP_NET_ADMIN, and it opens QRTR sockets.
@@ -58,7 +58,7 @@ index 24363d2..ffdea3c 100644
     makes it voice-centric with VoLTE preferred. While IMS is not running, the
     network then rejects packet service with cause 7 about a minute after each
     LTE attach. Data-centric it stays attached (aston, 2026-10-21). The profile
-@@ -358,29 +361,46 @@ step waits on the one before it, never on a timer.
+@@ -394,29 +397,46 @@ step waits on the one before it, never on a timer.
     them. Then the two probes Android sends, to ports 9099 and 9098. On Iliad
     the modem registered without answering the hello (nx809j, 2026-11-02).
  4. The IMS bearer. The modem asks to activate one for APN `ims` (0x20). dmail
@@ -176,10 +176,10 @@ index 54d4353..18519a5 100644
  }
  
 diff --git a/services/modem/dmail/src/daemon.rs b/services/modem/dmail/src/daemon.rs
-index 044783c..54eb44a 100644
+index 71109c4..aea7a47 100644
 --- a/services/modem/dmail/src/daemon.rs
 +++ b/services/modem/dmail/src/daemon.rs
-@@ -66,6 +66,27 @@ const PS_REFUSED: [u8; 3] = [7, 8, 14];
+@@ -67,6 +67,27 @@ const PS_REFUSED: [u8; 3] = [7, 8, 14];
  const GNSS_SESSION: u8 = 1;
  /// After a failed XTRA download or injection, the next try waits this long.
  const XTRA_RETRY: Duration = Duration::from_secs(600);
@@ -207,15 +207,15 @@ index 044783c..54eb44a 100644
  
  pub(crate) fn log(what: impl std::fmt::Display) {
      eprintln!("dmail: {what}");
-@@ -405,6 +426,7 @@ impl Daemon<'_> {
+@@ -407,6 +428,7 @@ impl Daemon<'_> {
              dns_default: None,
              calls: Vec::new(),
              ims: Registration::Off,
 +            voice_pref_sent: None,
              gnss: None,
              events,
-             _tasks: tasks,
-@@ -556,9 +578,14 @@ async fn configure(m: &Modem, radio_enabled: bool) -> Result<(), (&'static str,
+             phonebook: None,
+@@ -561,9 +583,14 @@ async fn configure(m: &Modem, radio_enabled: bool) -> Result<(), (&'static str,
              .map_err(|e| ("going low power", e))?;
      }
      // Until IMS registers: see DESIGN.md, Boot, step 4.
@@ -231,7 +231,7 @@ index 044783c..54eb44a 100644
      network::report_changes(&m.nas)
          .await
          .map_err(|e| ("NAS indications", e))?;
-@@ -983,6 +1010,9 @@ struct Life {
+@@ -988,6 +1015,9 @@ struct Life {
      /// The modem's calls.
      calls: Vec<Tracked>,
      ims: Registration,
@@ -241,7 +241,7 @@ index 044783c..54eb44a 100644
      /// The modem's GNSS engine, if it has one.
      gnss: Option<Gnss>,
      events: Sender<Event>,
-@@ -1293,25 +1323,31 @@ impl Life {
+@@ -1316,25 +1346,31 @@ impl Life {
          }
      }
  
@@ -288,7 +288,7 @@ index 044783c..54eb44a 100644
                  }
              }
              Err(e) => log(format!("voice preference: {e}")),
-@@ -2472,4 +2508,41 @@ mod tests {
+@@ -2500,4 +2536,41 @@ mod tests {
          assert!(!waiter.join().unwrap());
          std::fs::remove_file(&state).unwrap();
      }

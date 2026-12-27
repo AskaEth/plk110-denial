@@ -1,4 +1,4 @@
-From 9440ed6a563ef6b57661e23e1cab9ff1330a0f59 Mon Sep 17 00:00:00 2001
+From cb6e20f3a8ae265d41394be2968ec182fc774572 Mon Sep 17 00:00:00 2001
 From: AskaEth <i@yeij.top>
 Date: Fri, 25 Dec 2026 22:09:45 +0800
 Subject: [PATCH] tools: add phone-hotspot
@@ -28,11 +28,11 @@ Signed-off-by: AskaEth <i@yeij.top>
  create mode 100755 tools/phone-hotspot
 
 diff --git a/README.md b/README.md
-index 5eb6076..36b286a 100644
+index a49610b..ad0e0b5 100644
 --- a/README.md
 +++ b/README.md
 @@ -26,6 +26,7 @@ Named after Future Gadget #8 from Steins;Gate, a microwave wired to a phone.
- | `image/` | The device image builder: one userdata image, per-device boot images. |
+ | `image/` | The image builder: one phone userdata image, per-device boot/UEFI images, and generic `x86_64`/`aarch64` UEFI DenialOS images. |
  | `REMINDERS.md` | Open work, until it is done. |
  | `services/<capability>/<name>/` | Daemons and drivers for one hardware capability: haptics, fingerprint, clock. Each is a self-contained project. |
 +| `tools/phone-hotspot` | Host tool for any phone: `status`, `on --ssid NAME --password PASS [--band bg/a] [--channel N]` and `off`; writes NetworkManager's `phone-hotspot.nmconnection` (AP mode, WPA2-PSK, IPv4 shared, `autoconnect=false`) and brings it up or down with `nmcli`. |

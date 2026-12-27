@@ -15,6 +15,8 @@
 
 > **2026-12-27 主线迁移**：内核补丁已重基于 `perpetua/v7.4`（`2d4313f7f`，kernel 7.4.0）；`0001` prjname 改动已由上游 PR #302 合并，v7.4 不再应用但保留原文件供 v7.3 参考。迁移详情与验证见 [`../notes/v74-migration.md`](../notes/v74-migration.md)。
 
+> Phonewave 补丁已核对/适配到当前上游 `main`（`a111eae5a`）：`0021`/`0028`/`0029` 因 README 与 dmail `phonebook` 上下文变化已重基，其余可原样应用；详见 [`../notes/phonewave-main-migration.md`](../notes/phonewave-main-migration.md)。
+
 
 | 编号 | 文件 | 内容 | 状态 |
 | --- | --- | --- | --- |
