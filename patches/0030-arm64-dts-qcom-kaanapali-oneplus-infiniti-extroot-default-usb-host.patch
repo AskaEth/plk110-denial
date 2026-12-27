@@ -1,0 +1,50 @@
+From 0069aa0238835778415da457c0b119a5a832a050 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 00:10:31 +0800
+Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti-extroot: Default
+ USB to host
+
+Add a OnePlus 15 (infiniti) device tree variant for the external USB root experiment. The early init_boot userspace mounts the root filesystem before the SOCCP/PMIC GLINK UCSI stack or USB gadget are up; the default DRD role stays peripheral and a USB SSD on the Type-C port is never enumerated. Default the DWC3 role switch to host so the controller starts as host at boot, while keeping dual-role support for UCSI later. The normal kaanapali-oneplus-infiniti.dts is unchanged; the extroot kernel selects this DTB with CONFIG_BUILTIN_DTB_NAME.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ arch/arm64/boot/dts/qcom/Makefile                  |  1 +
+ .../qcom/kaanapali-oneplus-infiniti-extroot.dts    | 14 ++++++++++++++
+ 2 files changed, 15 insertions(+)
+ create mode 100644 arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti-extroot.dts
+
+diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
+index a90645247..8e97048d5 100644
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -53,6 +53,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= kaanapali-mtp.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= kaanapali-nubia-nx809j.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= kaanapali-oneplus-iceland.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= kaanapali-oneplus-infiniti.dtb
++dtb-$(CONFIG_ARCH_QCOM)	+= kaanapali-oneplus-infiniti-extroot.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= kaanapali-qrd.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= kaanapali-xiaomi-pudding.dtb
+ dtb-$(CONFIG_ARCH_QCOM)	+= lemans-evk.dtb
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti-extroot.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti-extroot.dts
+new file mode 100644
+index 000000000..92c3b4332
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti-extroot.dts
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * OnePlus 15 (PLK110 / infiniti) device tree for the external USB root
++ * experiment: default the DWC3 dual-role port to host so the init_boot
++ * early userspace can enumerate a USB SSD before the SOCCP/PMIC GLINK
++ * UCSI stack and the USB gadget exist. Dual-role is kept: UCSI can still
++ * switch the port once the SOCCP stack attaches.
++ */
++
++#include "kaanapali-oneplus-infiniti.dts"
++
++&usb {
++	role-switch-default-mode = "host";
++};
+-- 
+2.34.1
+

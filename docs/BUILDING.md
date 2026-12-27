@@ -89,8 +89,9 @@ phone is only for testing and flashing.
 - [`denialwm/linux-perpetua`](https://github.com/denialwm/linux-perpetua),
   branch `perpetua/v7.3`, with the PLK110 kernel patches in
   [`../patches/`](../patches/) applied as listed in
-  [`../patches/README.md`](../patches/README.md) (current series through `0022`;
-  `0017b` is rejected and lives in `patches/rejected/`).
+  [`../patches/README.md`](../patches/README.md) (kernel series through `0022`,
+  plus `0030` for the external-root DTB variant; `0017b` is rejected and lives
+  in `patches/rejected/`).
 - [`denialwm/phonewave`](https://github.com/denialwm/phonewave), branch `main`,
   with `0003` applied if the upstream tail does not yet include the VPU
   firmware path. The helper uses `image/boot-tail`.
@@ -116,6 +117,8 @@ image size) as well.
   verification.
 - **`mkfs.erofs`** from **erofs-utils** with lz4hc support, used by
   `phonewave/image/boot-tail`.
+- **`lz4`** and GNU **`cpio`** (with `--reproducible`), used by
+  `scripts/build-init-boot-extroot.sh` to repack the init_boot ramdisk.
 
 These tools are often not in the distro repositories. Put them in a directory
 and expose it through `TOOLS_PATH`; expose the clang/cargo binaries through
@@ -238,28 +241,63 @@ per-variant SHA256SUMS and `manifest.json` (`<variant><suffix>`).
 
 Build opt-in variants with separate `BUILD_DIR`/`DEBUG_BUILD_DIR` and
 `OUTPUT_DIR` so the normal daily/debug artifacts stay untouched. The bundled
-`scripts/infiniti-external-root.config` builds in USB UAS/OTG host support for
-an external USB SSD `denial` root. The external-root line is a separate
-debug-only variant `boot-debug-extroot.img` (built into its own
-`OUTPUT_DIR`, e.g. `releases/local-infiniti-v74-extroot`, with
-`debug-extroot/` as the per-variant directory):
+`scripts/infiniti-external-root.config` builds in USB UAS, the SOCCP/PMIC
+GLINK stack (`CONFIG_QCOM_Q6V5_PAS=y`, so UCSI and the Oplus charger attach
+before root) and selects the dedicated host-role DTB from patch `0030`
+(`qcom/kaanapali-oneplus-infiniti-extroot`, a copy of the infiniti DTS with
+`role-switch-default-mode = "host"`; the normal infiniti DTS and DTB are
+unchanged). The external-root line is a separate debug-only variant
+`boot-debug-extroot-v2.img` (built into its own `OUTPUT_DIR`, e.g.
+`releases/local-infiniti-v74-extroot-v2`, with `debug-extroot-v2/` as the
+per-variant directory). Set a separate `DEBUG_BUILD_DIR` for the extroot
+variant so `--build-kernel --variant debug` does not reconfigure or rebuild
+the normal `$WORKDIR/build-infiniti-debug` tree:
 
 ```sh
+DEBUG_BUILD_DIR="$WORKDIR/build-infiniti-v74-extroot-v2-debug" \
 EXTRA_CONFIG=Project/PLK110-denial/scripts/infiniti-external-root.config \
   ./Project/PLK110-denial/scripts/build-boot-local.sh \
-  --build-kernel --variant debug --variant-suffix -extroot \
-  --output "$WORKDIR/releases/local-infiniti-v74-extroot"
+  --build-kernel --variant debug --variant-suffix -extroot-v2 \
+  --output "$WORKDIR/releases/local-infiniti-v74-extroot-v2"
 ```
 
-Keep the normal `boot-daily.img` / `boot-debug.img` release line unchanged.
-The current v7.4 external-root build is `boot-debug-extroot.img`
-(100,663,296 bytes, SHA-256
-`60cfedbb2aa4820bea00c861f22a5bedc9d8982649d454113cc4c1a33c02bad2`) with
-`debug-extroot/` in `releases/local-infiniti-v74-extroot`; the complete
-artifact hashes, GPT/`userdata.img` preparation, USB host/VBUS caveats
-(including ejecting/unmounting the `denial` partition in Android before
-booting) and the device test checklist are in
-[`../notes/external-usb-root.md`](../notes/external-usb-root.md).
+The early userspace must also wait for the USB disk instead of stopping at
+internal `userdata`, so the extroot line uses a modified init_boot too:
+`scripts/initramfs-init-extroot` is a patched copy of the official
+2026-12-20 `/init` that waits up to 45 s for `PARTNAME=denial`, forces the
+DWC3 role switch to host, logs USB/typec/remoteproc state to `/dev/kmsg`,
+and restarts ADSP/CDSP once the boot-tail firmware is bound. Pack it over an
+official `init_boot.img` with `scripts/build-init-boot-extroot.sh`:
+
+```sh
+TOOLS_PATH="$WORKDIR/tools" KERNEL_SRC="$WORKDIR/linux-perpetua" \
+  ./Project/PLK110-denial/scripts/build-init-boot-extroot.sh \
+  --template /path/to/denial-mobile-.../init_boot.img \
+  --evidence "$WORKDIR/releases/local-infiniti-v74-extroot-v2/init-boot-extroot" \
+  --output "$WORKDIR/releases/local-infiniti-v74-extroot-v2/init_boot-extroot.img"
+```
+
+The script replaces only `/init`, keeps the template header version, AVB
+salt/properties and every other ramdisk file, verifies the result (AVB
+verification, unpacked ramdisk, changed files must be `./init` only) and
+normalizes ramdisk timestamps so repeated builds are byte-identical. The
+template is the official Denial `init_boot.img` (2026-12-20, SHA-256
+`0ddacba4928ccb7b0d6cfd12dd2b625e1975f86a3e2758effd6ec0572068df70`). Flash both
+current-slot images for the external-root test:
+`fastboot flash boot boot-debug-extroot-v2.img` and
+`fastboot flash init_boot init_boot-extroot.img` (after the test, restore
+the official `init_boot.img`).
+
+Keep the normal `boot-daily.img` / `boot-debug.img` release line and the
+M54 `releases/local-infiniti-v74-extroot` build unchanged. The current v7.4
+external-root v2 artifacts are `boot-debug-extroot-v2.img` (100,663,296
+bytes, SHA-256 `f1d846351efc861590a48931acc410c2989918096b8d9c2b97aac746198baa83`) and `init_boot-extroot.img` (8,388,608 bytes,
+SHA-256 `32e7574739fb1b2303fd8acd31a2d4ac9de1507f0de24c45400a7d2df4c43f9c`);
+the complete artifact hashes, root-cause analysis, GPT/`userdata.img`
+preparation, USB host/VBUS caveats (including ejecting/unmounting the
+`denial` partition in Android before booting) and device test/recovery steps
+are in [`../notes/external-usb-root.md`](../notes/external-usb-root.md) (§10
+for the M55 host/VBUS/init-wait fix).
 
 ### 4.1 Hardware profiles
 

@@ -1,6 +1,6 @@
 # 补丁索引
 
-最后更新：2026-12-25
+最后更新：2026-12-28
 
 状态说明：
 
@@ -39,6 +39,7 @@
 | 0018 | `0018-audio.patch` | 耳机/MBHC/USBSS/DMIC/VA 音频路径 | 已合入本地内核 |
 | 0020 | `0020-panel-universal.patch` | fdt-handoff `*-string`、运行时面板识别（AD296/AA601/AC180）、DT model | 已合入本地内核（含 binding/`devices/check` 修正） |
 | 0022 | `0022-ad296-refresh-rate-rules.patch` | AD296 刷新率切换规则（165 Hz compensation） | 已合入本地内核 |
+| 0030 | `0030-arm64-dts-qcom-kaanapali-oneplus-infiniti-extroot-default-usb-host.patch` | 新增 extroot 专用 DTB（`kaanapali-oneplus-infiniti-extroot.dts`，`&usb { role-switch-default-mode = "host"; }`），原 infiniti DTS 未改；仅当 extroot 片段设置 `CONFIG_BUILTIN_DTB_NAME` 时选用，正常构建不受影响 | 新增（仅 extroot debug 变体使用；已用于 v7.4 extroot-v2 构建） |
 
 ## Phonewave 补丁
 

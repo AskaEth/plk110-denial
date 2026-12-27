@@ -1,17 +1,19 @@
 # 外置 USB SSD `denial` 分区根文件系统：可行性、配置与 v7.4 extroot 构建
 
-最后更新：2026-12-27
+最后更新：2026-12-28
 
-范围：评估把 Denial 根文件系统放到外置 UAS-only USB SSD 的可行性，新增可选内核配置片段 `scripts/infiniti-external-root.config`、`scripts/build-boot-local.sh` 的额外配置合并（`EXTRA_CONFIG` / `--extra-config`）与变体后缀命名（`VARIANT_SUFFIX` / `--variant-suffix`），并用迁移后的 `linux-perpetua-v74` + `phonewave-main` 构建 v7.4 external-root 变体到独立输出目录。按用户决定，extroot 线是**单独的 debug-only 变体 `boot-debug-extroot.img`**（不提供 daily-extroot），正常发布线保持 `boot-daily.img` / `boot-debug.img` 不变。无真机接触、不推送，未覆盖 `$WORKSPACE/releases/local-infiniti-v74`（v7.4 正常构建）及旧构建树。
+范围：评估把 Denial 根文件系统放到外置 UAS-only USB SSD 的可行性，新增可选内核配置片段 `scripts/infiniti-external-root.config`、`scripts/build-boot-local.sh` 的额外配置合并（`EXTRA_CONFIG` / `--extra-config`）与变体后缀命名（`VARIANT_SUFFIX` / `--variant-suffix`），并用迁移后的 `linux-perpetua-v74` + `phonewave-main` 构建 v7.4 external-root 变体到独立输出目录。按用户决定，extroot 线是**单独的 debug-only 变体**（M54 为 `boot-debug-extroot.img`，M55 当前候选为 `boot-debug-extroot-v2.img` + `init_boot-extroot.img`，不提供 daily-extroot），正常发布线保持 `boot-daily.img` / `boot-debug.img` 不变。无真机接触、不推送，未覆盖 `$WORKSPACE/releases/local-infiniti-v74`（v7.4 正常构建）、`releases/local-infiniti-v74-extroot`（M54 产物）及旧构建树。
 
 **结论摘要**
 
 - `init_boot` 早期用户态在挂载根之前**不加载任何内核模块**（`/usr/lib/modules` 的 EROFS tail 只有在找到并挂载根之后才挂载）。正常 v7.4 配置里 `CONFIG_USB_UAS=m`（`uas.ko` 在 tail 中），外置 UAS-only 硬盘盒在早期 init 阶段不会被识别；extroot 片段把 `CONFIG_USB_UAS=y` 编进内核 Image。
 - 其余早期路径依赖项（`USB_STORAGE`、`SCSI`、`BLK_DEV_SD`、`EXT4_FS`、`USB_XHCI_HCD`、`USB_XHCI_PLATFORM`、`USB_DWC3_DUAL_ROLE`、`USB_DWC3_QCOM`、`USB_ROLE_SWITCH`、`UCSI_PMIC_GLINK`、`TYPEC_MUX_WCD939X_USBSS`、`QCOM_PMIC_GLINK`、`PHY_QCOM_QMP_USB`）在 v7.4 正常配置中已经是 `=y`；片段显式固定它们。
-- `CONFIG_BATTERY_QCOM_BATTMGR=y`（正常为 `=m`）配置合并与构建均干净通过，用于让 Oplus OTG VBUS 升压（PMIC GLINK 属性）在内核早期可用。**但可行性上有重要前提**：`qcom_battmgr` 与 `UCSI_PMIC_GLINK` 都是 PMIC GLINK 的 rpmsg/auxiliary 客户端，PMIC GLINK 需要运行在 ADSP 上的固件；而 `init_boot` 早期用户态注释明确“没有固件”，ADSP 固件（`qcom/kaanapali/oneplus/infiniti/adsp.mdt` 等）在找到并挂载根之后才由 `libexec/stock-firmware` 绑定，固件搜索路径也是那时才设置。因此**根挂载前的 UCSI 角色切换与 OTG VBUS 升压很可能尚未就绪**（见 §7.1、§8），不能仅靠 `=y` 保证 host 模式与供电；实际测试应使用带外接供电的 USB-C hub 或自供电硬盘盒，并预期可能需要后续 `init_boot` 调整（提前加载 ADSP 固件/强制 host 角色）。
+- `CONFIG_BATTERY_QCOM_BATTMGR=y`（正常为 `=m`）配置合并与构建均干净通过，用于让 Oplus OTG VBUS 升压（PMIC GLINK 属性）在内核早期可用。**但可行性上有重要前提**：`qcom_battmgr` 与 `UCSI_PMIC_GLINK` 都是 PMIC GLINK 的 rpmsg/auxiliary 客户端，PMIC GLINK 需要 PMIC/SOCCP 侧固件；而 `init_boot` 早期用户态注释明确“没有固件”，相关固件在找到并挂载根之后才由 `libexec/stock-firmware` 绑定，固件搜索路径也是那时才设置。因此**根挂载前的 UCSI 角色切换与 OTG VBUS 升压很可能尚未就绪**（见 §7.1、§8），不能仅靠 `=y` 保证 host 模式与供电；实际测试应使用带外接供电的 USB-C hub 或自供电硬盘盒，并预期可能需要后续 `init_boot` 调整（强制 host 角色/提前启动 SOC 子系统）。**M55 修正与实现见 §10**：Kaanapali 上 PMIC GLINK 的宿主是 SOCCP（XBL early_boot，无需固件，只差 `QCOM_Q6V5_PAS=y` 在根前 attach，而不是 ADSP），并新增专用 host 默认 DTB 与改过的 `init_boot-extroot.img`。
 - 已构建 v7.4 `debug-extroot` 变体 `boot-debug-extroot.img`（以及 `debug-extroot/` 目录）到 `$WORKSPACE/releases/local-infiniti-v74-extroot`，静态 AVB/解包/配置/模块校验全部通过（详见 §4–§5）；正常 v7.4 的 `boot-daily.img`/`boot-debug.img` 与构建树未改动。
 - **Android 侧要求**：在 Android 里插入外置 SSD 后，vold 会自动 rw 挂载，必须先卸载/eject 该 `denial` 分区（如 `sm unmount public:8,100` 或设置里弹出存储），再重启进入 Denial；否则可能弄脏/损坏 ext4 根文件系统，且绝不接受 Android 的格式化提示（详见 §6.1、§8）。
 - **未在真机验证**；早期 init 的等待逻辑存在时序隐患（§6、§8），外置 SSD 根可能需要后续 `init_boot` 改动才能真正可靠启动。
+
+> **2026-12-28 M55 更新（当前测试候选，详见 §10）**：M54 的 `boot-debug-extroot.img` + 官方 `init_boot.img` 真机实测失败（用户原话“试过了，硬盘开机不上电。读不到 Denial 分区”；并补充“用供电 hub 和直接插手机我都试过了。”）。根因修正：Kaanapali 的 PMIC GLINK/UCSI/Oplus OTG boost 跑在 **SOCCP** 上（不是 ADSP），`CONFIG_QCOM_Q6V5_PAS=m` 导致根挂载前 SOCCP 未 attach，且 `usb@a600000` 无 `role-switch-default-mode` 默认停在 peripheral；官方 `init` 又在看到内部 `userdata` 时提前退出等待。M55 新增 `patches/0030`（extroot 专用 DTB，`role-switch-default-mode = "host"`，正常 DTS 未改）、extroot 片段加入 `CONFIG_QCOM_Q6V5_PAS=y` 等与 `CONFIG_BUILTIN_DTB_NAME`、改过的 `init_boot-extroot.img`（只替换 `/init`：等待 `PARTNAME=denial` 最长 45s 并打印 USB/SOCCP 状态，根挂载后重启 offline 的 adsp/cdsp）。新产物在独立目录 `releases/local-infiniti-v74-extroot-v2`（`boot-debug-extroot-v2.img` + `init_boot-extroot.img`），未覆盖 `releases/local-infiniti-v74` 与 `releases/local-infiniti-v74-extroot`；正常 daily/debug 构建不受影响。
 
 ## 1. 可行性与需求
 
@@ -45,13 +47,15 @@
 | `CONFIG_UCSI_PMIC_GLINK` / `CONFIG_QCOM_PMIC_GLINK` | `y` / `y` | `y`（固定） | Type-C/UCSI 与 PMIC GLINK 通信 |
 | `CONFIG_TYPEC_MUX_WCD939X_USBSS` | `y` | `y`（固定） | Type-C SuperSpeed mux |
 | `CONFIG_PHY_QCOM_QMP_USB` | `y` | `y`（固定） | USB3 QMP PHY |
-| `CONFIG_BATTERY_QCOM_BATTMGR` | `m` | `y` | Oplus OTG VBUS 升压控制（`NOTIF_OPLUS_OTG_*` / 属性 12、19）；`=y` 构建安全，但早期 VBUS 取决于固件/ADSP 就绪情况 |
+| `CONFIG_BATTERY_QCOM_BATTMGR` | `m` | `y` | Oplus OTG VBUS 升压控制（`NOTIF_OPLUS_OTG_*` / 属性 12、19）；`=y` 构建安全，早期 VBUS 取决于 SOCCP/PMIC GLINK 是否 attach（§10） |
+| `CONFIG_QCOM_Q6V5_PAS`（及 `QCOM_Q6V5_COMMON`/`QCOM_RPROC_COMMON`/`QCOM_SYSMON`/`QCOM_PIL_INFO`/`QCOM_MDT_LOADER`） | `m` | `y` | M55 新增：根挂载前 attach 已由 XBL 启动的 SOCCP（`early_boot`，无需固件），使 PMIC GLINK/UCSI/altmode/battmgr 早期 probe（§10）；`QCOM_QMI_TMD` 随之由 `m` 自动升为 `y` |
+| `CONFIG_BUILTIN_DTB_NAME` | `qcom/kaanapali-oneplus-infiniti` | `qcom/kaanapali-oneplus-infiniti-extroot` | M55 新增：patch `0030` 的专用 DTB（仅 `&usb { role-switch-default-mode = "host"; }`，原 DTS 未改，§10） |
 
-`qcom_battmgr` 的 Kconfig 依赖 `QCOM_PMIC_GLINK`（`=y`）和 `I2C || !I2C`，`=y` 合并无警告；`debug-extroot` 的 `kernel.config` 与正常 v74 `debug` 的差异只有 `USB_UAS`、`BATTERY_QCOM_BATTMGR` 两项（均 `m`→`y`）。
+`qcom_battmgr` 的 Kconfig 依赖 `QCOM_PMIC_GLINK`（`=y`）和 `I2C || !I2C`，`=y` 合并无警告；**M55 更新**：当前 extroot-v2 的 `kernel.config` 与正常 v74 `debug` 的差异为 9 行（详见 §10.4）：`BUILTIN_DTB_NAME`、`BATTERY_QCOM_BATTMGR`、`USB_UAS`、`QCOM_PIL_INFO`、`QCOM_RPROC_COMMON`、`QCOM_Q6V5_COMMON`、`QCOM_Q6V5_PAS`、`QCOM_SYSMON`、`QCOM_QMI_TMD`（后 8 项均 `m`→`y`）；M54 旧 `debug-extroot` 产物当时只差 `USB_UAS`、`BATTERY_QCOM_BATTMGR` 两项（历史记录见 §5.2）。
 
 ### 1.3 片段文件
 
-`Project/PLK110-denial/scripts/infiniti-external-root.config`（SHA-256 `b180409f5448a9bbd2fde22f54ee1ea4cf147411982f7ef5134494d49eaef722`），仅通过
+`Project/PLK110-denial/scripts/infiniti-external-root.config`（SHA-256 `31167fe08c6b279180da3b5c5510e89cf8c4b6d3ef2c60a201065edef2f72a0f`；M54 旧版为 `b180409f...`，历史记录见 §5.4/§9），仅通过
 `--extra-config` / `EXTRA_CONFIG` 显式启用；正常 daily/debug 构建默认不受影响。
 
 ## 2. 构建支持（`scripts/build-boot-local.sh`）
@@ -235,7 +239,7 @@ Android 的 vold 会在插入外置存储时自动以 **rw** 挂载分区。在 
 ### 7.1 USB host / VBUS 注意
 
 - 手机 Type-C 口是 DRP；接入 SSD 硬盘盒后需切换到 **host** 模式并由手机提供 VBUS 5 V。正常 boot 时 `init_boot` 建的是 peripheral gadget（ACM+ECM）；host 模式下该 gadget 不会绑定，**USB SSH（10.77.71.2）和 ACM 串口控制台（`ttyGS0`）在 SSD 接着时不可用**。需要网络或 shell 时用 Wi-Fi SSH，或拔掉 SSD 再启动进入正常/救援环境。
-- VBUS 供电与角色切换：`BATTERY_QCOM_BATTMGR=y` 让 OTG boost 驱动内置，但 `qcom_battmgr`/`UCSI_PMIC_GLINK` 走 PMIC GLINK（rpmsg，依赖 ADSP 固件），而 ADSP 固件在找到根之后才由 `stock-firmware` 绑定、firmware 搜索路径也才设置。因此根挂载前 Type-C host 角色切换和 OTG VBUS 升压大概率尚未工作；UAS-only 硬盘盒启动电流较大。**必须准备带外部供电的 USB-C hub 或自供电硬盘盒**，无源硬盘盒大概率因无 VBUS/枚举时序失败。若即使供电也始终无法切换 host，则 stock `init_boot` 需要更早加载 ADSP 固件或由 DTS/init 强制 host 角色（见 §8）。
+- VBUS 供电与角色切换：`BATTERY_QCOM_BATTMGR=y` 让 OTG boost 驱动内置；`qcom_battmgr`/`UCSI_PMIC_GLINK` 走 PMIC GLINK（rpmsg）。**2026-12-28 M55 修正**：Kaanapali 上 PMIC GLINK 的宿主是 SOCCP（`PMIC_RTR_SOCCP_APPS`，`qcom,kaanapali-soccp-pas`，XBL early_boot），不是 ADSP；原 v7.4 中 `QCOM_Q6V5_PAS=m` 导致根挂载前 SOCCP 未 attach。M55 把 PAS 内置并在 DTB 默认 host 角色（见 §10）。若直连时 firmware/PMIC GLINK 仍未打开 Oplus OTG boost，则**使用带外部供电的 USB-C hub 或自供电硬盘盒**验证 host/枚举；无源直连可能因无 VBUS 失败。
 - 早期枚举时序：`init` 的等待循环一旦看到 `denial` 或 `userdata` 任一分区就结束。内部 `userdata` 通常远早于 USB SSD 出现，可能导致循环在 SSD 枚举前退出并进入 rescue（"No system installed"）。这是当前通用 `init_boot` 的已知限制，见 §8。
 - host 模式下不能同时使用 fastboot/安装屏的 USB 连接（同一 Type-C 口被 SSD 占用）；救砖/恢复时拔掉 SSD。
 
@@ -263,8 +267,8 @@ Android 的 vold 会在插入外置存储时自动以 **rw** 挂载分区。在 
 ## 8. 已知限制
 
 - **未真机验证**：静态（AVB/解包/配置/模块）验证通过，但早期 USB 枚举、host 角色切换、VBUS 供电、外置根实际挂载均需真机测试。
-- **init_boot 等待时序**：`part()` 循环在见到 `denial` 或 `userdata` 任一后立即停止，内部 `userdata` 通常先出现；SSD 枚举较慢时会在找到外置 `denial` 之前进入 rescue。要可靠支持外置根，需要修改 `init_boot` 早期 init（例如等待完整超时或优先等待 `denial`/USB 设备），这不在本次仓库范围内（已作为 finding 上报）。
-- **根挂载前的固件/PMIC GLINK 依赖**：`UCSI_PMIC_GLINK` 与 `BATTERY_QCOM_BATTMGR` 都是 PMIC GLINK 客户端（rpmsg/auxiliary），依赖 ADSP 固件与 GLINK 服务；`init_boot` 无内置固件，ADSP 固件在找到根后由 `stock-firmware` 绑定，因此根挂载前 host 角色切换与 OTG VBUS 很可能无法完成。`=y` 只保证驱动已编译进内核且不需要模块；真正外置根可能需要 `init_boot` 提前放入/加载 `adsp.mdt` 或硬件强制 host+VBUS。请使用外部供电 hub/自供电硬盘盒，并先在真机确认 host 角色与 VBUS。
+- **init_boot 等待时序**：`part()` 循环在见到 `denial` 或 `userdata` 任一后立即停止，内部 `userdata` 通常先出现；SSD 枚举较慢时会在找到外置 `denial` 之前进入 rescue。**M55 已用 `init_boot-extroot.img` 修复等待逻辑（§10）；正常官方 `init_boot.img` 仍有此限制。**
+- **根挂载前的固件/PMIC GLINK 依赖（M55 修正）**：`UCSI_PMIC_GLINK`、altmode 与 `BATTERY_QCOM_BATTMGR` 都是 PMIC GLINK 客户端（rpmsg/auxiliary）。在 Kaanapali（PLK110）上 PMIC GLINK rpmsg 通道是 `PMIC_RTR_SOCCP_APPS`，宿主是 **SOCCP**（`remoteproc@d00000`，`qcom,kaanapali-soccp-pas`，`early_boot`：XBL 已启动，Linux 只需 attach，无需固件），**不是 ADSP**（ADSP 本体在根后才加载，承载音频/传感器等）。普通 v7.4 配置中 `QCOM_Q6V5_PAS=m` 在根挂载后才加载，所以根挂载前 SOCCP 未 attach、UCSI/充电器不 probe、host 角色与 OTG VBUS boost 均不可用。M55 在 extroot 片段把 PAS/GLINK 依赖内置（`=y`）并在 DTB 默认 host 角色（§10）；直连 VBUS 是否由 `qcom_battmgr` 打开 Oplus OTG boost 仍待真机验证。若直连不可用，请使用外部供电 hub/自供电硬盘盒。
 - **UAS-only 硬件**：若硬盘盒仅支持 UAS，`USB_STORAGE=y` 的 BOT 回退无效，必须依赖内置 UAS；若个别盒需 quirk（`uus`/`uas` 黑名单），需另行评估。
 - **不能与 USB gadget 同时使用**：同一 Type-C 口作为 host 接 SSD 时，ACM 串口/USB SSH/fastboot 均不可用；调试依赖 pstore + Wi-Fi 或拔盘后救援环境。
 - **Android vold 自动挂载风险**：Android 插入外置 SSD 会自动 rw 挂载并可能写脏/损坏 ext4 根文件系统；每次从 Android 重启进 Denial 前必须按 §6.1 弹出/卸载 `denial` 分区（`sm list-volumes all` 后 `sm unmount public:8,100` 或设置中弹出），且绝不接受 Android 的任何格式化/修复提示。
@@ -279,3 +283,86 @@ Android 的 vold 会在插入外置存储时自动以 **rw** 挂载分区。在 
 - Termux 临时目录 `$TMPDIR/m54/`（`$TMPDIR/m54/`）仅用于上传前暂存脚本/日志，任务结束后已清理。
 - 新构建树：`$WORKSPACE/build-infiniti-v74-extroot-debug`（仅此 debug 树；初版 daily extroot 树 `build-infiniti-v74-extroot` 已清理）；新输出：`$WORKSPACE/releases/local-infiniti-v74-extroot`（仅 `boot-debug-extroot.img` 与 `debug-extroot/`）。
 - 未修改：正常 v7.4 构建树/输出、`$WORKSPACE/linux-perpetua-v74`、`$WORKSPACE/phonewave-main`、`$WORKSPACE/repo`、旧 v7.3 树与 `releases/local-infiniti`。
+- M55（2026-12-28）：WSL `$WORKSPACE/tmp-m55/`（`scripts/` 含新版 `infiniti-external-root.config`、`initramfs-init-extroot`、`build-init-boot-extroot.sh`；`0030-*.patch`；`run-debug-extroot-v2.sh`、`build-v2.log`、`verify-v2.sh`、`verify-v2.out`、`cfgtest/`、`dtsbuild/`、`inspect/`、`dbg-init/`、`r1/`、`r2/`、`rebuild-init/`、`taillist/`、`linux-perpetua-m55` git worktree）；新构建树 `$WORKSPACE/build-infiniti-v74-extroot-v2-debug`；新输出 `$WORKSPACE/releases/local-infiniti-v74-extroot-v2`（`boot-debug-extroot-v2.img`、`debug-extroot-v2/`、`init_boot-extroot.img`、`init-boot-extroot/`）。共享 `$WORKSPACE/linux-perpetua-v74` 未修改（patch 0030 的 commit `0069aa023` 只在临时 git worktree 中；已导出到项目 `patches/0030-*.patch`）。Termux 侧未创建临时文件（工作均在 wt-55 与 WSL）。
+
+## 10. M55：早期 USB host/VBUS 与 init 等待修复（2026-12-28，当前测试候选）
+
+### 10.1 用户真机证据
+
+- M54 产物 `boot-debug-extroot.img`（官方 `init_boot.img` 未改）+ GPT `PARTNAME=denial` 外置 Realtek RTL9210B-CG UAS-only SSD 真机失败（用户原话）：“试过了，硬盘开机不上电。读不到 Denial 分区”；补充：“用供电 hub 和直接插手机我都试过了。”供电 hub 与直连均失败：硬盘盒未上电/未枚举，init 读不到 `denial`。
+
+### 10.2 根因（修正 M54 的 ADSP 推断）
+
+1. **USB 角色默认 peripheral**：`kaanapali.dtsi` 的 `usb@a600000` 只有 `usb-role-switch`，没有 `role-switch-default-mode`（其他板如 iceland/nubia 写 `role-switch-default-mode = "peripheral"`）。`dr_mode` 缺省为 OTG，`dwc3_setup_role_switch()` 对缺省属性回落到 peripheral；host 角色依赖 PMIC GLINK 的 UCSI 驱动调用 `usb_role_switch_set_role(USB_ROLE_HOST)`。根挂载前 UCSI 未工作，DWC3 一直停在 peripheral：即使供电 hub 给硬盘盒供电，手机也不以 host 身份枚举；直连还缺手机 VBUS boost。
+2. **PMIC GLINK 在 SOCCP 上，不是 ADSP**：`infiniti.dts` 的 `pmic-glink` 使用 `oneplus,kaanapali-pmic-glink`（client mask BATT/ALTMODE/UCSI/PEN_BOOST），`pmic_glink` 驱动的 rpmsg ID 表匹配 `PMIC_RTR_SOCCP_APPS`（`driver_data=false`，`pdr_available=false`，不走 ADSP 的 `tms/servreg msm/adsp/charger_pd` PDR）。设备树 `remoteproc@d00000`（`compatible = "qcom,kaanapali-soccp-pas"`）在 `qcom_q6v5_pas.c` 中为 `early_boot = true` + `auto_boot = true`：XBL 已启动 SOCCP，Linux 侧只需 `rproc_boot()` 对 `RPROC_DETACHED` 走 `rproc_attach()`（不请求固件）；attach 后 `qcom_add_glink_subdev` 注册 `glink-edge`（`label = "soccp"`，`qcom,remote-pid = 19`），SOCCP 固件打开 `PMIC_RTR_SOCCP_APPS` 通道后 `qcom_pmic_glink` rpmsg 驱动绑定，再创建 UCSI/altmode/power-supply/pen-boost auxiliary 设备。普通 v7.4 配置 `CONFIG_QCOM_Q6V5_PAS=m`、`QCOM_Q6V5_COMMON=m`、`QCOM_RPROC_COMMON=m`、`QCOM_SYSMON=m`、`QCOM_PIL_INFO=m`、`QCOM_MDT_LOADER=m`，模块在根挂载后才加载，所以根挂载前 SOCCP 从未 attach，PMIC GLINK/UCSI/altmode/`qcom_battmgr` 均不 probe。于是既没有 UCSI 角色切换，也没有 Oplus OTG VBUS boost（`qcom_battmgr` 通过 PMIC GLINK Oplus 属性 `OPLUS_USB_OTG_AP_ENABLE`(12)、`OPLUS_USB_OTG_VBUS_REGULATOR_ENABLE`(19)、`OPLUS_USB_OTG_BOOST_CURRENT`(59) 控制）。M54 把 PMIC GLINK 依赖归因于 ADSP；对 ADSP 本体（`adsp.mdt` 根后由 `remoteproc_adsp` + `stock-firmware` 启动）成立，但 UCSI/充电器宿主是 SOCCP。
+3. **init 等待被内部 userdata 提前结束**：官方 `init_boot.img`（denial-mobile-2026.12.20，SHA-256 `0ddacba4928ccb7b0d6cfd12dd2b625e1975f86a3e2758effd6ec0572068df70`）的 `/init`（SHA-256 `3fc4c6aeb7bddb3b746f60edf68f7b0a018c1934c32c9f256dfcd279b7e8ae8d`）用 `for i in $(seq 30)` 等待，`[ -n "$denial$userdata" ] && break` —— 内部 `userdata` 出现就退出，不等待 USB `denial`。
+4. **供电 hub 也失败的解释**：host 角色/数据角色未切到 host，hub 上行口不视为 host 连接；加上 VBUS 未由手机 boost，供电 hub 也无法让手机枚举外置盘。直连则同时缺 host 角色与 VBUS boost。
+
+### 10.3 修复内容（仅 extroot debug 线；正常 daily/debug 不变）
+
+- **`patches/0030-arm64-dts-qcom-kaanapali-oneplus-infiniti-extroot-default-usb-host.patch`**（SHA-256 `c2fc20ac8524ceb0eabded0cd05478e46beaf56e7778fe7e4c65fb5514e775f9`）：新增 `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti-extroot.dts`（`#include "kaanapali-oneplus-infiniti.dts"`，仅追加 `&usb { role-switch-default-mode = "host"; }`）并在 `arch/arm64/boot/dts/qcom/Makefile` 加入该 dtb；原 `kaanapali-oneplus-infiniti.dts` 与正常 DTB 未改动。extroot 片段用 `CONFIG_BUILTIN_DTB_NAME="qcom/kaanapali-oneplus-infiniti-extroot"` 选用；DWC3 启动即 host（`dwc3_qcom` `current_role=HOST`，`dwc3_setup_role_switch` 设 `PRTCAP_HOST`），同时保留 dual-role 供之后 UCSI 切换；UCSI 报 `USB_ROLE_NONE` 时 `dwc3_usb_role_switch_set` 仍按 `role_switch_default_mode=HOST` 保持 host，不会拆掉 xHCI。
+- **`scripts/infiniti-external-root.config`**（SHA-256 `31167fe08c6b279180da3b5c5510e89cf8c4b6d3ef2c60a201065edef2f72a0f`）：保留 M54 的 `CONFIG_USB_UAS=y`、`CONFIG_BATTERY_QCOM_BATTMGR=y` 及内置项，新增
+  - `CONFIG_QCOM_Q6V5_PAS=y`、`CONFIG_QCOM_Q6V5_COMMON=y`、`CONFIG_QCOM_RPROC_COMMON=y`、`CONFIG_QCOM_SYSMON=y`、`CONFIG_QCOM_PIL_INFO=y`、`CONFIG_QCOM_MDT_LOADER=y`（让 SOCCP 在根挂载前 attach，PMIC GLINK/UCSI/battmgr 早期 probe）；
+  - `CONFIG_BUILTIN_DTB_NAME="qcom/kaanapali-oneplus-infiniti-extroot"`。
+  - `olddefconfig` 因 `QCOM_Q6V5_PAS` select（NET 开启）把 `CONFIG_QCOM_QMI_TMD` 自动由 `m` 升为 `y`，`extra-config.log` 仅有一条 `WARNING: CONFIG_QCOM_QMI_TMD differs: Requested m / Actual y`，无其它 warning/error。
+  - 副作用：PAS 内置后 `adsp`/`cdsp`（`auto_boot=true`）在根挂载前的 kernel init probe，此时 tail/modem 固件尚未挂载，rproc boot_work 请求固件失败并留在 offline；`initramfs-init-extroot` 在挂载 boot tail 并运行 `stock-firmware` 后重启它们（见下）。`modem`（`auto_boot=false`）保持 offline 由用户态 dmail 启动，与正常启动一致。
+- **`scripts/initramfs-init-extroot`**（SHA-256 `9ba6cce7bd03a6fa4c790ef63d34f5cdf261ad303af22030f64684c0639822d4`）：以官方 init_boot 2026-12-20 的 `/init` 为基准（只替换 `/init`），改动：
+  1. 等待 `PARTNAME=denial` 最多 `WAIT_TIMEOUT` 秒（默认 45），期间每 5s 记录 `extroot t=<i>s denial=... userdata=... sd:...` 与 `extroot usb role:... typec:... rproc:... usbdev:... aux:...` 到 `/dev/kmsg`（进入 console/ramoops）；找到 `denial` 立即继续；超时后才回退内部 `userdata`（无 `denial`/`userdata` 才 rescue）。
+  2. 启动时向 `/sys/class/usb_role/*/role` 写 `host` 作为旧内核/无 extroot DTB 时的兜底并记录状态。
+  3. 在 `modules()` + `stock-firmware` 之后，临时把 `/sys/module/firmware_class/parameters/path` 设为 `/newroot/usr/lib/modules/$release/firmware`，对仍 `offline` 的 `adsp`/`cdsp` 写 `state=start` 并记录，然后恢复原 `/usr/lib/modules/$release/firmware` 路径。
+- **`scripts/build-init-boot-extroot.sh`**（SHA-256 `f46cfb3fa6882e005f7b32fdcc69ee2a252f565614e708d527d54e483cad08f0`）：以现有 `init_boot.img` 为模板，解包 ramdisk 后只替换 `init`（保留其它文件/权限、header v4、AVB salt/properties、`--algorithm NONE`），用 `devices/boot/android-gki init_boot` 重打包；校验 AVB、解包 `ramdisk`/`init` byte-identical、变化文件仅 `./init`；归一化 ramdisk 时间戳（`touch -h -d @0`）使重复构建字节一致。需要 `unpack_bootimg`/`avbtool`（`TOOLS_PATH`）、`lz4`、`cpio`、`python3` 与 `ANDROID_GKI`/`--android-gki`。
+
+### 10.4 v2 产物与哈希
+
+独立构建树与输出目录（未覆盖正常 v7.4 和 M54 v74-extroot）：
+
+- 构建环境：WSL，`KERNEL_SRC=$WORKSPACE/tmp-m55/linux-perpetua-m55`（`linux-perpetua-v74` HEAD `96936b752` 的 git worktree + patch 0030 commit `0069aa0238835778415da457c0b119a5a832a050`），`DEBUG_BUILD_DIR=$WORKSPACE/build-infiniti-v74-extroot-v2-debug`，`OUTPUT_DIR=$WORKSPACE/releases/local-infiniti-v74-extroot-v2`，`TAIL_DIR=$WORKSPACE/tmp-m53/tail-stage`，`JOBS=12`，命令：`./scripts/build-boot-local.sh --build-kernel --variant debug --extra-config .../infiniti-external-root.config --variant-suffix -extroot-v2`（wrapper `tmp-m55/run-debug-extroot-v2.sh`）。
+- `init_boot-extroot.img` 构建命令：`TOOLS_PATH=$WORKSPACE/tools KERNEL_SRC=$WORKSPACE/tmp-m55/linux-perpetua-m55 ./scripts/build-init-boot-extroot.sh --template $WORKSPACE/images/denial-mobile-2026.12.20/denial-mobile-2026.12.20/init_boot.img --evidence $OUTPUT_DIR/init-boot-extroot --template-sha256 0ddacba4... --output $OUTPUT_DIR/init_boot-extroot.img`。
+
+| 文件（`$WORKSPACE/releases/local-infiniti-v74-extroot-v2/`） | 大小 | SHA-256 |
+| --- | --- | --- |
+| `boot-debug-extroot-v2.img` | 100,663,296 | `f1d846351efc861590a48931acc410c2989918096b8d9c2b97aac746198baa83` |
+| `init_boot-extroot.img` | 8,388,608 | `32e7574739fb1b2303fd8acd31a2d4ac9de1507f0de24c45400a7d2df4c43f9c` |
+| `debug-extroot-v2/artifacts/Image` | 53,500,416 | `689872222a01bb6f73d91734c1d2553679a8943768fe3d9659d970bb1c1fb794` |
+| `debug-extroot-v2/artifacts/kernel.config` | 263,347 | `1149949ea40337cd086fa448ff2ca8b0ad7e8cb05d4dafe943ead483bb7226f2` |
+| `debug-extroot-v2/tail.erofs` | 25,157,632 | `edea9cd52e3852f429327c7d3dac7b2a17a1aa01851061316f01778474a64b23` |
+
+- 顶层 `boot-debug-extroot-v2.img` 与 `debug-extroot-v2/boot-debug-extroot-v2.img` `cmp` 一致。`debug-extroot-v2/SHA256SUMS`（4 项：Image、kernel.config、tail.erofs、boot-debug-extroot-v2.img）全部 `OK`；输出目录顶层 `SHA256SUMS` 含 `boot-debug-extroot-v2.img` 与 `init_boot-extroot.img` 两项并全部 `OK`（`init_boot-extroot.img` 行在构建后追加）；`init-boot-extroot/SHA256SUMS` 为 `../init_boot-extroot.img`，在其目录内 `sha256sum -c` 通过。`debug-extroot-v2/manifest.json` 为 `{"release": "7.4.0", "device": "infiniti", "variant": "debug-extroot-v2", "extra_config": ".../tmp-m55/scripts/infiniti-external-root.config"}`。
+- `init_boot-extroot.img`：模板为官方 `images/denial-mobile-2026.12.20/denial-mobile-2026.12.20/init_boot.img`（SHA-256 `0ddacba4928ccb7b0d6cfd12dd2b625e1975f86a3e2758effd6ec0572068df70`），输出 8,388,608 字节；AVB footer `Algorithm: NONE`、salt `1a1c27097...` 与模板一致、Digest `0453131f...`；`avbtool verify_image` 通过；解包 header v4、`kernel_size 0`、`ramdisk size 3,462,884`，解包 ramdisk 与 pack 输入 `cmp` 一致；`init-boot-extroot/init-boot-extroot.txt` 记录仅 `./init` 变化；`init-boot-extroot/init-boot-ramdisk.lz4` 中 `/init` 含 `extroot waiting up to`；两次独立构建 `cmp` 字节一致（可复现）。
+- 配置差异（`debug-extroot-v2/artifacts/kernel.config` vs 正常 v74 `debug/artifacts/kernel.config`）`diff -u` 恰好 9 行：`CONFIG_BUILTIN_DTB_NAME`（`qcom/kaanapali-oneplus-infiniti` → `qcom/kaanapali-oneplus-infiniti-extroot`）、`CONFIG_BATTERY_QCOM_BATTMGR` `m→y`、`CONFIG_USB_UAS` `m→y`、`CONFIG_QCOM_PIL_INFO` `m→y`、`CONFIG_QCOM_RPROC_COMMON` `m→y`、`CONFIG_QCOM_Q6V5_COMMON` `m→y`、`CONFIG_QCOM_Q6V5_PAS` `m→y`、`CONFIG_QCOM_SYSMON` `m→y`、`CONFIG_QCOM_QMI_TMD` `m→y`；其余完全相同。`build-infiniti-v74-extroot-v2-debug/extra-config.log` 只有上述 `QCOM_QMI_TMD` 一条 warning。
+- 模块/内建：`debug-extroot-v2/modules-root/lib/modules/7.4.0/modules.builtin` 含 `uas.ko`、`qcom_battmgr.ko`、`qcom_pil_info.ko`、`qcom_common.ko`、`qcom_q6v5.ko`、`qcom_q6v5_pas.ko`、`qcom_sysmon.ko`；`modules-root` 中这些名称对应的 `.ko*` 文件为 0 个，`modules.dep` 无引用。挂载 `tail.erofs` 核验：1,030 个文件 / 988 个 `*.ko`，其中没有上述 7 个模块的 `.ko`（仍有 `qcom_q6v5_adsp.ko.zst`、`qcom_q6v5_mss.ko.zst` 等其它平台模块）；`OnePlus-15-tplg.bin`（24,396 字节）仍在。`System.map` 含 `qcom_mdt_load`、`qcom_add_glink_subdev`、`qcom_q6v5_init`、`qcom_pas_probe`、`qcom_pas_attach`、`qcom_sysmon_shutdown_irq_state`、`uas_probe`、`qcom_battmgr_probe` 及 `__dtb_kaanapali_oneplus_infiniti_extroot_begin/end`。构建树 `.builtin-dtbs-list` 只有 `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti-extroot.dtb`（SHA-256 `75df1509d4ae2f18c5b34ad6e1a28d6f9081009eb102e7258273ce566cef548b`，含 `role-switch-default-mode = "host"`）；extroot Image 中 `role-switch-default-mode` 字符串出现 2 次（驱动属性名 1 + 内嵌 DTB 1），正常 v74 debug Image 出现 1 次（仅驱动属性名），正常 Image 的 `System.map` 为 `__dtb_kaanapali_oneplus_infiniti_begin/end`。
+- 正常构建未改动：`releases/local-infiniti-v74/boot-daily.img` `1d93e85dbcb81aabbfd0cf43131f68fe40f9afe63f73aaea3b6f21ca6c9b8de5`、`boot-debug.img` `c535ecca0e4d0fa950d740a374a17f48b1ad4925d561fd370733b482cc6131c1`、`releases/local-infiniti-v74-extroot/boot-debug-extroot.img` `60cfedbb2aa4820bea00c861f22a5bedc9d8982649d454113cc4c1a33c02bad2`；`build-infiniti-v74/.config` `8ceb4aa0...`、`build-infiniti-v74-debug/.config` `553690d6...`、`build-infiniti-v74-extroot-debug/.config` `7a6006bf...` 与其 `Image` `2d3d3df2...` 均未变；共享 `linux-perpetua-v74` HEAD `96936b752` 且 `git status` 干净（patch 0030 只提交在 `tmp-m55/linux-perpetua-m55` worktree，commit `0069aa023`）；`phonewave-main` HEAD `8b505d8` 干净。
+- 静态验证汇总在 `tmp-m55/verify-v2.out`：`avbtool verify_image`（boot：`NONE vbmeta`、`sha256 hash ... 78,663,680 bytes`）、`unpack_bootimg`（header v4，`kernel_size 53500416`，`ramdisk 0`，os 17.0.0/2026-11）、`KERNEL_MATCHES_IMAGE`、`tail.erofs verified: 25157632 bytes at offset 53506048`；`init_boot-extroot.img` 的 AVB/header/解包校验通过；WSL `tmp-m55/scripts/` 文件哈希与项目提交一致（`build-boot-local.sh` `cf3b0330...`、`infiniti-debug.config` `57fbb51a...`、`infiniti-external-root.config` `31167fe0...`、`initramfs-init-extroot` `9ba6cce7...`、`build-init-boot-extroot.sh` `f46cfb3f...`）。
+
+### 10.5 真机闪写与测试步骤（未执行）
+
+前置：按 §7.2 / `FLASHING.md` 备份当前活动槽的 `boot`/`init_boot`/`vendor_boot`/`dtbo`/`vbmeta` 与只读备份 `persist`；已刷匹配固件的 `flags=3` vbmeta；外置 SSD 按 §6 准备（GPT `PARTNAME=denial` + 官方 `userdata.img` + 根标记），Android 侧已按 §6.1 弹出/卸载 `denial`（`sm list-volumes all` → `sm unmount public:8,100` 或设置弹出），不接受任何格式化提示。本次同时刷入 v2 内核与改过的 init_boot（只写当前活动槽）：
+
+```sh
+fastboot flash boot      boot-debug-extroot-v2.img
+fastboot flash init_boot init_boot-extroot.img
+fastboot reboot
+```
+
+（`init_boot-extroot.img` 仅替换 `/init`，其余 ramdisk 二进制与 AVB 与官方 `init_boot.img` 相同；测试结束恢复正常流程时刷回官方 `init_boot.img`：`fastboot flash init_boot init_boot.img`。不要写 `persist`、`modemst1/2`、分区表或另一槽。）
+
+观察与判定：
+
+- **成功**：手机从外置 SSD 启动 Denial。进入后 `findmnt /` 指向 USB SSD 的 `denial` 分区（如 `/dev/sdg4`）；`lsblk -o NAME,PARTLABEL,MOUNTPOINT,SIZE` 显示 `PARTLABEL=denial` 为 `/`；`cat /sys/class/typec/port*/data_role` 为 `[host]`；`dmesg | grep -iE 'soccp|q6v5|pmic|glink|ucsi|battmgr|uas|xhci|dwc3|sd '` 可见 SOCCP attach、PMIC GLINK/UCSI、Oplus OTG boost/VBUS、UAS 与 `sdX` 分区。
+- **启动日志（phone-init）**：`initramfs-init-extroot` 的 `mark()` 输出 `phone-init: extroot ...` 到 `/dev/kmsg`，由 debug 内核的 pstore console 保存到 ramoops。SSD 启动失败后（拔 SSD 或进 bootloader 后启动内部系统/rescue）读取：
+  ```sh
+  sudo mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+  grep -E 'phone-init:|soccp|q6v5|pmic|glink|ucsi|battmgr|uas|xhci|dwc3|usb ' /sys/fs/pstore/console-ramoops* 2>/dev/null | tail -200
+  ```
+  关键行：`phone-init: extroot forcing usb_role ... -> host`、`phone-init: extroot t=<n>s denial=... userdata=... sd:...`、`phone-init: extroot usb role:... typec:... rproc:... usbdev:... aux:...`、`phone-init: extroot found denial /dev/sdX after Ns` 或 `extroot no denial after 45s ...`、`phone-init: extroot starting adsp/cdsp ...`。`rproc:` 应能看到 `soccp:attached/running`（根前 attach），以及 adsp/cdsp 在根挂载后的启动。
+- **失败 / rescue**：bootloader 屏幕/`phone-init: rescue: ...` 说明 init 未找到带根标记的 `denial`（看 pstore 诊断）。本变体 DTB 默认 host；若 PMIC GLINK/UCSI 未工作则没有 UDC，rescue 的 USB fastboot/ACM/SSH gadget 无法绑定——用硬件键（电源+音量）进 bootloader fastboot 恢复/重刷；若接电脑后 UCSI 起来并把角色切回 device，则 rescue USB 可用（视 SOCCP attach 是否成功）。恢复：`fastboot flash init_boot init_boot.img`（官方）并恢复 `boot` 备份；拔掉 SSD 可回到内部系统（内部 `denial`/`userdata` 根仍按原逻辑挂载）。
+- **直连与供电 hub 均测**：供电 hub 主要验证默认 host + UCSI 数据角色/枚举；直连验证 SOCCP 早 attach 后 `qcom_battmgr` 能否通过 PMIC GLINK 打开 Oplus OTG boost/VBUS（`OPLUS_USB_OTG_VBUS_REGULATOR_ENABLE`/`OPLUS_USB_OTG_BOOST_CURRENT`）。若直连仍不上电，看 pstore 中 `qcom_battmgr`（`failed to enable OTG control` / `OTG boost enabled`）、`pmic_glink`、`soccp`/`qcom_q6v5_pas`（`attaching to soccp`、`remote processor soccp is now attached`）日志。
+- **内部根回归**：拔掉 SSD 用同一组 v2 镜像启动内部已安装系统（若没有内部 `denial`，会先等满 45s 再回退 `userdata`）。启动后确认 `cat /sys/class/remoteproc/remoteproc*/state`（adsp/cdsp running；modem 由 dmail 启动）、音频/传感器/modem 正常；早期 pstore 中出现一次 adsp/cdsp `request_firmware failed` 属预期（PAS 内置、init 随后 `start`）。USB gadget（ACM/ECM、USB SSH）在无外置盘且接主机时应由 UCSI 切回 device。
+
+### 10.6 未验证 / 风险
+
+- 以上均为静态验证（配置合并、DTB 内容、AVB/解包、哈希、可复现性）；SOCCP 是否根前 attach、UCSI 是否切换 host、`qcom_battmgr` 是否打开 VBUS boost、SSD 枚举与外置根挂载均**未真机验证**。
+- `CONFIG_QCOM_Q6V5_PAS=y` 使 ADSP/CDSP 的 `auto_boot` 在根前请求固件失败；若 `initramfs-init-extroot` 的 `state=start` 也失败（pstore `extroot start adsp/cdsp failed`），音频/传感器可能不可用（不影响根挂载与 UFS/USB）。若后续需要更低风险，可考虑保留 PAS 模块并在 init 早期加载，或单独只内置 SOCCP 支持。
+- 根前 `pmic_glink` 仍会 `qmi_add_lookup(SERVREG_LOC)`（QRTR/pd-mapper 可能未就绪）；对 SOCCP 数据 `pdr_available=false`，预期不阻塞 probe，但需真机日志确认。
+- 强制 host 角色时 rescue 的 USB fastboot/SSH/ACM 可能不可用（无 UDC），恢复依赖 bootloader hardware fastboot；正常根挂载后若 UCSI 将角色切回 device，gadget 可恢复。
+- M54 旧产物 `releases/local-infiniti-v74-extroot` 保持原样；测试请使用 v2 目录（`boot-debug-extroot-v2.img` + `init_boot-extroot.img`）。
