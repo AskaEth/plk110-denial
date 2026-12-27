@@ -194,6 +194,8 @@ hardcoded to a particular machine.
 | `VARIANTS` | `daily debug` | Variants to build (`daily`, `debug`, or `both`) |
 | `DEBUG_BUILD_DIR` | `$WORKDIR/build-$DEVICE-debug` | Out-of-tree build for debug variant |
 | `DEBUG_CONFIG` | `$SCRIPT_DIR/infiniti-debug.config` | Debug kernel config fragment |
+| `EXTRA_CONFIG` | unset | Optional kernel config fragment merged on top of every selected variant (e.g. `scripts/infiniti-external-root.config`) |
+| `VARIANT_SUFFIX` | unset | Optional suffix appended to variant labels, output names, per-variant dirs and manifest variant (e.g. `-extroot`) |
 | `JOBS` | `nproc` | Parallel kernel build jobs |
 | `KERNEL_SRC` | `$WORKDIR/linux-perpetua` | `linux-perpetua` checkout |
 | `BUILD_DIR` | `$WORKDIR/build-$DEVICE` | Out-of-tree kernel build (`O=`) |
@@ -223,6 +225,41 @@ backup checksums.
 
 `--hw-profile LIST` is equivalent to `HW_PROFILES=LIST`; when both are given
 the command-line option wins.
+
+`--extra-config FILE` is equivalent to `EXTRA_CONFIG=FILE`. The fragment is
+merged after `devices/config` (and after `DEBUG_CONFIG` for the debug variant)
+followed by `olddefconfig`; the manifest records `extra_config` when in use.
+Relative `EXTRA_CONFIG`/`DEBUG_CONFIG` paths are resolved against the caller's
+working directory and normalized to absolute paths before the kernel merge step
+changes into `KERNEL_SRC`.
+`--variant-suffix SUFFIX` is equivalent to `VARIANT_SUFFIX=SUFFIX` and changes
+the variant label used for the top-level image, the per-variant directory,
+per-variant SHA256SUMS and `manifest.json` (`<variant><suffix>`).
+
+Build opt-in variants with separate `BUILD_DIR`/`DEBUG_BUILD_DIR` and
+`OUTPUT_DIR` so the normal daily/debug artifacts stay untouched. The bundled
+`scripts/infiniti-external-root.config` builds in USB UAS/OTG host support for
+an external USB SSD `denial` root. The external-root line is a separate
+debug-only variant `boot-debug-extroot.img` (built into its own
+`OUTPUT_DIR`, e.g. `releases/local-infiniti-v74-extroot`, with
+`debug-extroot/` as the per-variant directory):
+
+```sh
+EXTRA_CONFIG=Project/PLK110-denial/scripts/infiniti-external-root.config \
+  ./Project/PLK110-denial/scripts/build-boot-local.sh \
+  --build-kernel --variant debug --variant-suffix -extroot \
+  --output "$WORKDIR/releases/local-infiniti-v74-extroot"
+```
+
+Keep the normal `boot-daily.img` / `boot-debug.img` release line unchanged.
+The current v7.4 external-root build is `boot-debug-extroot.img`
+(100,663,296 bytes, SHA-256
+`60cfedbb2aa4820bea00c861f22a5bedc9d8982649d454113cc4c1a33c02bad2`) with
+`debug-extroot/` in `releases/local-infiniti-v74-extroot`; the complete
+artifact hashes, GPT/`userdata.img` preparation, USB host/VBUS caveats
+(including ejecting/unmounting the `denial` partition in Android before
+booting) and the device test checklist are in
+[`../notes/external-usb-root.md`](../notes/external-usb-root.md).
 
 ### 4.1 Hardware profiles
 
@@ -301,6 +338,11 @@ that profile's tail and firmware.
 Top-level `SHA256SUMS` covers every top-level boot image written by the run.
 If `OUTPUT_DIR` is not set by the caller, a run with profiles defaults it to
 `$WORKDIR/releases/local-<DEVICE of first profile>`.
+
+`VARIANT_SUFFIX` (or `--variant-suffix`) replaces `<variant>` with
+`<variant><suffix>` in the output layouts above, for example `--variant debug
+--variant-suffix -extroot` writes `boot-debug-extroot.img` and
+`debug-extroot/` (per-variant image `debug-extroot/boot-debug-extroot.img`).
 
 ## 5. Build steps
 

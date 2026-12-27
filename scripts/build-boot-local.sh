@@ -17,15 +17,15 @@
 #
 # All local paths come from environment variables (see docs/BUILDING.md):
 #   WORKDIR, DEVICE, VARIANT(S), KERNEL_SRC, BUILD_DIR, DEBUG_BUILD_DIR,
-#   DEBUG_CONFIG, PHONEWAVE_DIR, VAULT_DIR, STOCK_BOOT, STOCK_BOOT_SHA256,
-#   OUTPUT_DIR, FIRMWARE_TAIL_DIR, STOCK_FIRMWARE_SHA256, TAIL_DIR, BOOT_TAIL,
-#   ANDROID_GKI, TOOLCHAIN_PATH, TOOLS_PATH, BUILD_KERNEL, JOBS, ARCH, LLVM,
-#   PROFILE_DIR, HW_PROFILES
+#   DEBUG_CONFIG, EXTRA_CONFIG, VARIANT_SUFFIX, PHONEWAVE_DIR, VAULT_DIR, STOCK_BOOT,
+#   STOCK_BOOT_SHA256, OUTPUT_DIR, FIRMWARE_TAIL_DIR, STOCK_FIRMWARE_SHA256,
+#   TAIL_DIR, BOOT_TAIL, ANDROID_GKI, TOOLCHAIN_PATH, TOOLS_PATH, BUILD_KERNEL,
+#   JOBS, ARCH, LLVM, PROFILE_DIR, HW_PROFILES
 set -euo pipefail
 
 usage() {
 	cat <<'EOF'
-Usage: build-boot-local.sh [--build-kernel] [--variant LIST] [--hw-profile LIST] [--output DIR] [OUTPUT_DIR]
+Usage: build-boot-local.sh [--build-kernel] [--variant LIST] [--hw-profile LIST] [--extra-config FILE] [--variant-suffix SUFFIX] [--output DIR] [OUTPUT_DIR]
 
 Build Denial Mobile boot images for OnePlus 15 (PLK110 / infiniti) from a
 linux-perpetua build tree and a private vault. By default two variants are
@@ -48,6 +48,18 @@ Options:
                       keeps the single-device output layout; multiple profiles
                       write $OUTPUT_DIR/<profile>/<variant>/ and top-level
                       boot-<variant>-<profile>.img.
+  --extra-config FILE Merge an optional kernel config fragment on top of the
+                      variant configuration (same as EXTRA_CONFIG). Used for
+                      variants such as scripts/infiniti-external-root.config;
+                      build them with separate BUILD_DIR/DEBUG_BUILD_DIR and
+                      OUTPUT_DIR so the normal daily/debug artifacts stay
+                      untouched.
+  --variant-suffix SUFFIX
+                      Append SUFFIX to each selected variant label for output
+                      names, per-variant directories and manifest variant, e.g.
+                      `--variant debug --variant-suffix -extroot` writes
+                      boot-debug-extroot.img and debug-extroot/ (same as
+                      VARIANT_SUFFIX). Useful with --extra-config.
   --output DIR        Write release output to DIR (same as OUTPUT_DIR or the
                       single positional OUTPUT_DIR).
   -h, --help          Show this help.
@@ -59,6 +71,10 @@ Environment variables and defaults (WORKDIR defaults to the current directory):
   BUILD_DIR               $WORKDIR/build-$DEVICE
   DEBUG_BUILD_DIR         $WORKDIR/build-$DEVICE-debug
   DEBUG_CONFIG            $SCRIPT_DIR/infiniti-debug.config
+  EXTRA_CONFIG            unset (optional kernel config fragment merged for
+                          every selected variant)
+  VARIANT_SUFFIX          unset (optional suffix appended to variant output
+                          names/directories/manifest variant)
   PHONEWAVE_DIR           $WORKDIR/phonewave
   VAULT_DIR               $WORKDIR/vault/$DEVICE
   STOCK_BOOT              $VAULT_DIR/stock/boot.img
@@ -90,6 +106,24 @@ info() {
 	echo "==> $*"
 }
 
+normalize_path() {
+	local path=$1 dir base
+	case "$path" in
+	/*)
+		printf '%s' "$path"
+		;;
+	*)
+		dir=$(dirname -- "$path")
+		base=$(basename -- "$path")
+		if [ -d "$dir" ]; then
+			printf '%s/%s' "$(CDPATH= cd -- "$dir" && pwd)" "$base"
+		else
+			printf '%s/%s' "$PWD" "$path"
+		fi
+		;;
+	esac
+}
+
 die_ctx() {
 	if [ -n "${PROFILE_NAME:-}" ]; then
 		die "hardware profile '$PROFILE_NAME': $*"
@@ -109,6 +143,8 @@ build_kernel=${BUILD_KERNEL:-0}
 output_override=
 variants_arg=${VARIANTS:-"daily debug"}
 hw_profiles_arg=
+extra_config_override=
+variant_suffix_override=
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	-h|--help)
@@ -127,6 +163,16 @@ while [ "$#" -gt 0 ]; do
 	--hw-profile)
 		[ "$#" -ge 2 ] || die "--hw-profile requires a list"
 		hw_profiles_arg="${hw_profiles_arg:+$hw_profiles_arg }$2"
+		shift 2
+		;;
+	--extra-config)
+		[ "$#" -ge 2 ] || die "--extra-config requires a file"
+		extra_config_override=$2
+		shift 2
+		;;
+	--variant-suffix)
+		[ "$#" -ge 2 ] || die "--variant-suffix requires a suffix"
+		variant_suffix_override=$2
 		shift 2
 		;;
 	--output)
@@ -148,6 +194,16 @@ done
 if [ -z "$hw_profiles_arg" ]; then
 	hw_profiles_arg=${HW_PROFILES:-}
 fi
+EXTRA_CONFIG=${extra_config_override:-${EXTRA_CONFIG:-}}
+if [ -n "$EXTRA_CONFIG" ]; then
+	EXTRA_CONFIG=$(normalize_path "$EXTRA_CONFIG")
+fi
+VARIANT_SUFFIX=${variant_suffix_override:-${VARIANT_SUFFIX:-}}
+case "$VARIANT_SUFFIX" in
+*[!A-Za-z0-9._-]*)
+	die "invalid VARIANT_SUFFIX '$VARIANT_SUFFIX' (use letters, digits, '.', '_', '-')"
+	;;
+esac
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WORKDIR=${WORKDIR:-$PWD}
@@ -195,7 +251,7 @@ apply_derived_defaults() {
 	VAULT_DIR=${VAULT_DIR:-$WORKDIR/vault/$DEVICE}
 	BUILD_DIR=${BUILD_DIR:-$WORKDIR/build-$DEVICE}
 	DEBUG_BUILD_DIR=${DEBUG_BUILD_DIR:-$WORKDIR/build-$DEVICE-debug}
-	DEBUG_CONFIG=${DEBUG_CONFIG:-$SCRIPT_DIR/infiniti-debug.config}
+	DEBUG_CONFIG=$(normalize_path "${DEBUG_CONFIG:-$SCRIPT_DIR/infiniti-debug.config}")
 	STOCK_BOOT=${STOCK_BOOT:-$VAULT_DIR/stock/boot.img}
 	FIRMWARE_TAIL_DIR=${FIRMWARE_TAIL_DIR:-$VAULT_DIR/firmware/tail}
 	STOCK_FIRMWARE_SHA256=${STOCK_FIRMWARE_SHA256:-$VAULT_DIR/stock-firmware.sha256}
@@ -241,6 +297,8 @@ load_profile_config() {
 	# Snapshot state a profile must not be able to change.
 	local _saved_path=$PATH _saved_pwd=$PWD
 	local _saved_output_override=$output_override _saved_variants_arg=$variants_arg
+	local _saved_extra_config=${EXTRA_CONFIG:-}
+	local _saved_variant_suffix=${VARIANT_SUFFIX:-}
 	local _saved_build_kernel=$build_kernel
 	local _saved_profile_dir=$PROFILE_DIR _saved_workdir=$WORKDIR
 	local _saved_kernel_src=$KERNEL_SRC _saved_arch=$ARCH _saved_llvm=$LLVM _saved_jobs=$JOBS
@@ -261,6 +319,8 @@ load_profile_config() {
 	cd "$_saved_pwd" 2>/dev/null || true
 	output_override=$_saved_output_override
 	variants_arg=$_saved_variants_arg
+	EXTRA_CONFIG=$_saved_extra_config
+	VARIANT_SUFFIX=$_saved_variant_suffix
 	build_kernel=$_saved_build_kernel
 	PROFILE_DIR=$_saved_profile_dir
 	WORKDIR=$_saved_workdir
@@ -356,6 +416,10 @@ validate_inputs() {
 	if [[ " ${variants[*]} " == *" debug "* ]] && [ ! -f "$DEBUG_CONFIG" ]; then
 		die_ctx "debug variant selected but DEBUG_CONFIG not found: $DEBUG_CONFIG"
 	fi
+	if [ -n "${EXTRA_CONFIG:-}" ]; then
+		[ -f "$EXTRA_CONFIG" ] || die_ctx "EXTRA_CONFIG fragment not found: $EXTRA_CONFIG"
+		[ -r "$EXTRA_CONFIG" ] || die_ctx "EXTRA_CONFIG fragment not readable: $EXTRA_CONFIG"
+	fi
 
 	[ -d "$KERNEL_SRC" ] || die_ctx "kernel source not found: $KERNEL_SRC"
 	[ -d "$PHONEWAVE_DIR" ] || die_ctx "phonewave checkout not found: $PHONEWAVE_DIR"
@@ -398,23 +462,27 @@ built_labels=()
 build_variant() {
 	local variant=$1
 	local build_dir=$2
-	local build_label=$variant
+	local variant_label="$variant${VARIANT_SUFFIX:-}"
+	local build_label=$variant_label
 	local out
 	if [ "$profile_mode" = multi ]; then
-		build_label="$PROFILE_NAME/$variant"
-		out="$OUTPUT_DIR/$PROFILE_NAME/$variant"
+		build_label="$PROFILE_NAME/$variant_label"
+		out="$OUTPUT_DIR/$PROFILE_NAME/$variant_label"
 	else
-		out="$OUTPUT_DIR/$variant"
+		out="$OUTPUT_DIR/$variant_label"
 	fi
-	local top_boot_name="boot-$variant.img"
+	local top_boot_name="boot-$variant_label.img"
 	if [ "$profile_mode" = multi ]; then
-		top_boot_name="boot-$variant-$PROFILE_NAME.img"
+		top_boot_name="boot-$variant_label-$PROFILE_NAME.img"
 	fi
 
 	if [ "$build_kernel" = 1 ]; then
 		local kernel_key="$variant|$DEVICE|$build_dir"
 		if [ "$variant" = debug ]; then
 			kernel_key="$kernel_key|$DEBUG_CONFIG"
+		fi
+		if [ -n "${EXTRA_CONFIG:-}" ]; then
+			kernel_key="$kernel_key|$EXTRA_CONFIG"
 		fi
 		if [ -n "${BUILT_KERNEL_KEYS[$kernel_key]+x}" ]; then
 			info "Skipping kernel build ($build_label): already built $variant for $DEVICE in $build_dir"
@@ -432,6 +500,16 @@ build_variant() {
 						-O "$build_dir" "$build_dir/.config" "$DEBUG_CONFIG" \
 						> "$build_dir/debug-config.log"
 				) || die "failed to merge debug config fragment (see $build_dir/debug-config.log)"
+				make -s -C "$KERNEL_SRC" ARCH="$ARCH" LLVM="$LLVM" O="$build_dir" olddefconfig
+			fi
+			if [ -n "${EXTRA_CONFIG:-}" ]; then
+				info "Merging extra kernel config fragment: $EXTRA_CONFIG"
+				(
+					cd "$KERNEL_SRC"
+					ARCH="$ARCH" LLVM="$LLVM" scripts/kconfig/merge_config.sh -Q \
+						-O "$build_dir" "$build_dir/.config" "$EXTRA_CONFIG" \
+						> "$build_dir/extra-config.log"
+				) || die "failed to merge extra config fragment (see $build_dir/extra-config.log)"
 				make -s -C "$KERNEL_SRC" ARCH="$ARCH" LLVM="$LLVM" O="$build_dir" olddefconfig
 			fi
 			info "Building kernel Image and modules ($build_label, -j$JOBS)"
@@ -461,26 +539,32 @@ build_variant() {
 	fi
 
 	if [ "$profile_mode" = legacy ]; then
-		python3 - "$out/manifest.json" "$release" "$DEVICE" "$variant" <<'PY'
+		python3 - "$out/manifest.json" "$release" "$DEVICE" "$variant_label" "${EXTRA_CONFIG:-}" <<'PY'
 import json
 import sys
 
+manifest = {"release": sys.argv[2], "device": sys.argv[3], "variant": sys.argv[4]}
+if sys.argv[5]:
+    manifest["extra_config"] = sys.argv[5]
 with open(sys.argv[1], "w") as f:
-    json.dump({"release": sys.argv[2], "device": sys.argv[3], "variant": sys.argv[4]}, f)
+    json.dump(manifest, f)
 PY
 	else
-		python3 - "$out/manifest.json" "$release" "$DEVICE" "$variant" "$PROFILE_NAME" "${HW_DESC:-}" <<'PY'
+		python3 - "$out/manifest.json" "$release" "$DEVICE" "$variant_label" "$PROFILE_NAME" "${HW_DESC:-}" "${EXTRA_CONFIG:-}" <<'PY'
 import json
 import sys
 
+manifest = {
+    "release": sys.argv[2],
+    "device": sys.argv[3],
+    "variant": sys.argv[4],
+    "hardware_profile": sys.argv[5],
+    "hw_description": sys.argv[6],
+}
+if sys.argv[7]:
+    manifest["extra_config"] = sys.argv[7]
 with open(sys.argv[1], "w") as f:
-    json.dump({
-        "release": sys.argv[2],
-        "device": sys.argv[3],
-        "variant": sys.argv[4],
-        "hardware_profile": sys.argv[5],
-        "hw_description": sys.argv[6],
-    }, f)
+    json.dump(manifest, f)
 PY
 	fi
 
@@ -505,7 +589,7 @@ PY
 	[ -s "$out/tail.erofs" ] || die "boot-tail produced an empty image"
 	rm -rf "$stage"
 
-	local boot_name="boot-$variant.img"
+	local boot_name="boot-$variant_label.img"
 	info "Packing GKI boot image ($build_label) from stock template"
 	"$ANDROID_GKI" boot "$STOCK_BOOT" "$out/artifacts/Image" "$out/$boot_name" \
 		"$out/evidence" --tail "$out/tail.erofs"
