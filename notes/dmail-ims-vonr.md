@@ -119,7 +119,7 @@ Akenari011 的分支基于上游 `452024e`（2026-12-17），我们的 `eb8a16e`
 
 ## 5. 编译与测试证据
 
-WSL：`cargo 1.99.1` / `rustc 1.99.1`（`/root/.cargo/bin`）；
+WSL：`cargo 1.99.1` / `rustc 1.99.1`（`$HOME/.cargo/bin`）；
 临时克隆 `$WORKSPACE/tmp-m50/akenari-phonewave`，移植分支基于 `eb8a16e`：
 
 ```sh
