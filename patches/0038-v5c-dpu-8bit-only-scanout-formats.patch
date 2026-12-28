@@ -1,0 +1,85 @@
+From 2ba47610d8e0c6fd040bf75f5afc03f3f54b06a7 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 12:57:24 +0800
+Subject: [PATCH] drm/msm/dpu: TEMP v5c: restrict scanout formats to 8-bit RGB
+ and YUV
+
+Extroot v5c diagnostic variant (M67). Remove the 10-bit linear RGB formats (XR30/AR30/AB30/XB30 and the 10-10-10-2 variants) from the DPU plane format lists and mdp_formats[] so DRM only advertises 8-bit RGB and YUV scanout formats, forcing userspace away from the 10-bit linear fetch path. 8-bit RGB, 8-bit YUV and the v4 compressed YUV-only table stay unchanged.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c    |  4 ---
+ drivers/gpu/drm/msm/disp/mdp_format.c         | 35 +++----------------
+ 2 files changed, 4 insertions(+), 35 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+index 2c43feb97..394a1796f 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_catalog.c
+@@ -116,8 +116,6 @@ static const uint32_t plane_formats[] = {
+ 	DRM_FORMAT_RGBX8888,
+ 	DRM_FORMAT_BGRX8888,
+ 	DRM_FORMAT_XBGR8888,
+-	DRM_FORMAT_ARGB2101010,
+-	DRM_FORMAT_XRGB2101010,
+ 	DRM_FORMAT_RGB888,
+ 	DRM_FORMAT_BGR888,
+ 	DRM_FORMAT_RGB565,
+@@ -146,8 +144,6 @@ static const uint32_t plane_formats_yuv[] = {
+ 	DRM_FORMAT_RGBA8888,
+ 	DRM_FORMAT_BGRX8888,
+ 	DRM_FORMAT_BGRA8888,
+-	DRM_FORMAT_ARGB2101010,
+-	DRM_FORMAT_XRGB2101010,
+ 	DRM_FORMAT_XRGB8888,
+ 	DRM_FORMAT_XBGR8888,
+ 	DRM_FORMAT_RGBX8888,
+diff --git a/drivers/gpu/drm/msm/disp/mdp_format.c b/drivers/gpu/drm/msm/disp/mdp_format.c
+index 72bc1d772..19d51b203 100644
+--- a/drivers/gpu/drm/msm/disp/mdp_format.c
++++ b/drivers/gpu/drm/msm/disp/mdp_format.c
+@@ -459,37 +459,10 @@ static const struct msm_format mdp_formats[] = {
+ 		BPC4A, BPC4, BPC4, BPC4,
+ 		C3_ALPHA, C2_R_Cr, C0_G_Y, C1_B_Cb),
+ 
+-	INTERLEAVED_RGBA_DX_FMT(BGRA1010102, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C3_ALPHA, C2_R_Cr, C0_G_Y, C1_B_Cb),
+-
+-	INTERLEAVED_RGBA_DX_FMT(RGBA1010102, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C3_ALPHA, C1_B_Cb, C0_G_Y, C2_R_Cr),
+-
+-	INTERLEAVED_RGBA_DX_FMT(ABGR2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	INTERLEAVED_RGBA_DX_FMT(ARGB2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C1_B_Cb, C0_G_Y, C2_R_Cr, C3_ALPHA),
+-
+-	INTERLEAVED_RGBX_DX_FMT(XRGB2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C1_B_Cb, C0_G_Y, C2_R_Cr, C3_ALPHA),
+-
+-	INTERLEAVED_RGBX_DX_FMT(BGRX1010102, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C3_ALPHA, C2_R_Cr, C0_G_Y, C1_B_Cb),
+-
+-	INTERLEAVED_RGBX_DX_FMT(XBGR2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	INTERLEAVED_RGBX_DX_FMT(RGBX1010102, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C3_ALPHA, C1_B_Cb, C0_G_Y, C2_R_Cr),
++	/*
++	 * Temporary extroot-v5c diagnostic: 10-bit RGB linear formats removed,
++	 * scanout keeps only 8-bit RGB and YUV formats.
++	 */
+ 
+ 	/* --- RGB formats above / YUV formats below this line --- */
+ 
+-- 
+2.34.1
+

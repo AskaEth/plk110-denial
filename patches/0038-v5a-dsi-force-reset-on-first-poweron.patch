@@ -1,0 +1,43 @@
+From 00b49f67bd7a7ce260052896cc1cd7ad52697d5a Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 12:56:47 +0800
+Subject: [PATCH] drm/msm/dsi: TEMP v5a: force first power-on reset on PLK110
+
+Extroot v5a diagnostic variant (M67). PR #341 style: for OnePlus 15 (infiniti / PLK110) do not set the splash bypass in msm_dsi_host_register() so msm_dsi_host_reset_phy() runs and the first msm_dsi_host_power_on() takes the dsi_sw_reset() path instead of inheriting the bootloader DSI/PHY state. Add a dsi-reset log line showing splash/boot_stream/sw_reset.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 1dec8dad7..aea005cb4 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -2439,8 +2439,12 @@ int msm_dsi_host_register(struct mipi_dsi_host *host)
+ 		/*
+ 		 * Before the registration: it can probe the panel, bind the
+ 		 * display and power the link on before it returns.
++		 *
++		 * OnePlus 15 (PLK110 / infiniti): do not keep the bootloader
++		 * splash bypass, so the first power-on resets the DSI controller
++		 * and PHY (PR #341 style) instead of inheriting boot state.
+ 		 */
+-		msm_host->splash = true;
++		msm_host->splash = !of_machine_is_compatible("oneplus,infiniti");
+ 		ret = mipi_dsi_host_register(host);
+ 		if (ret) {
+ 			msm_host->splash = false;
+@@ -2896,6 +2900,9 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
+ 	}
+ 
+ 	dsi_timing_setup(msm_host, is_bonded_dsi);
++	pr_info_ratelimited("dsi-reset: splash=%d boot_stream=%d sw_reset=%d\n",
++			    msm_host->splash, host->boot_stream,
++			    !host->boot_stream && !msm_host->splash);
+ 	if (host->boot_stream) {
+ 		msm_host->splash = false;
+ 		dsi_ctrl_take_over(msm_host);
+-- 
+2.34.1
+

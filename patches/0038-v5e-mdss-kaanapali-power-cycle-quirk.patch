@@ -1,0 +1,36 @@
+From 893ae90f112734fbdb21b1ec7e1de0ab375d6e49 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 12:57:53 +0800
+Subject: [PATCH] drm/msm: TEMP v5e: add kaanapali MDSS power-cycle quirk
+
+Extroot v5e diagnostic variant (M67). Extend the probe-time MDSS power-cycle quirk from eliza/sm8550/sm8475 (a302f75ffa) to qcom,kaanapali-mdss (OnePlus 15 / PLK110): release boot-on and run one runtime get/put so the first user powers the MDSS domain back on, clearing any leftover post-splash state. Log the quirk for verification.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/msm/msm_mdss.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_mdss.c b/drivers/gpu/drm/msm/msm_mdss.c
+index be05788c4..2e421c576 100644
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -605,11 +605,14 @@ static int mdss_probe(struct platform_device *pdev)
+ 	 * On SM8550 the panel's first answer after the splash arrives garbled;
+ 	 * on SM8475 the first frames do, until a screen-off cycles the block.
+ 	 * One power-off of the MDSS domain clears it: suspend once now, the
+-	 * first user powers it back on.
++	 * first user powers it back on. Kaanapali (OnePlus 15 / PLK110) is
++	 * included as an experimental post-splash state clear for extroot v5e.
+ 	 */
+ 	if (of_device_is_compatible(dev->of_node, "qcom,eliza-mdss") ||
+ 	    of_device_is_compatible(dev->of_node, "qcom,sm8550-mdss") ||
+-	    of_device_is_compatible(dev->of_node, "qcom,sm8475-mdss")) {
++	    of_device_is_compatible(dev->of_node, "qcom,sm8475-mdss") ||
++	    of_device_is_compatible(dev->of_node, "qcom,kaanapali-mdss")) {
++		dev_info(dev, "mdss: post-splash power-cycle quirk\n");
+ 		dev_pm_genpd_release_boot_on(dev);
+ 		pm_runtime_get_sync(dev);
+ 		pm_runtime_put_sync(dev);
+-- 
+2.34.1
+

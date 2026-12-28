@@ -1,0 +1,31 @@
+From f58332f476d07f717dab39458fa9011a953591f0 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 12:57:34 +0800
+Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: TEMP v5d:
+ disable DPU multirect
+
+Extroot v5d diagnostic variant (M67). Add qcom,dpu-disable-multirect to the PLK110 mdss_mdp node (as sm8750-oneplus-erhai does) so DPU does not pair a stage two plane pipes into one SSPP on the AD296 display.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index d5da51236..fcb7138ef 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -1792,6 +1792,10 @@ &mdss {
+ 	status = "okay";
+ };
+ 
++&mdss_mdp {
++	qcom,dpu-disable-multirect;
++};
++
+ &mdss_dp0 {
+ 	status = "okay";
+ };
+-- 
+2.34.1
+

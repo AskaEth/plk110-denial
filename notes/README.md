@@ -21,6 +21,7 @@
 | [`panel-universal.md`](panel-universal.md) | 面板运行时识别（补丁 `0020`：AA601/AD296/AC180、fdt-handoff `*-string`、区域 prjname） | 2026-12-25 | 当前记录（待真机验证） |
 | [`display-color-hdr-offline.md`](display-color-hdr-offline.md) | M57 离线调研：Denial rootfs 显示配置/denialctl、XR30+UBWC 花屏假设、原厂 AD296 HDR/色彩/刷新率数据、0031 补丁草案 | 2026-12-28 | 当前记录（离线调研） |
 | [`display-upstream-survey.md`](display-upstream-survey.md) | M66 其他机型显示花屏修复调研：启动交接/首次上电 reset、DSC 格式、DPU multirect，及对 PLK110 的 P1/P2 候选方向 | 2026-12-28 | 当前记录（离线调研） |
+| [`display-userspace-ab.md`](display-userspace-ab.md) | M68 Denial 用户态显示开关调研：`DENIAL_PLANES` 等隐藏变量、零刷写 A/B 配置与需改 deniald/smithay 源码的边界 | 2026-12-28 | 当前记录（离线调研） |
 
 ### 2. 音频（Audio）
 
