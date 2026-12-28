@@ -1,0 +1,479 @@
+From 450a03cf7c81d5d5853438945a0fb1f56accbd92 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 08:53:29 +0800
+Subject: [PATCH] tools: add phone-camcal
+
+Decode and sanity-check a camera module EEPROM's lens shading tables
+without touching the phone: the 4-channel 10-bit LSC block at 0xd0
+(5-byte nodes, MSB-first high 2 bits, 0xff page pad after every three
+rows) and the secondary 13x17 u16 gain-like grids (tele/ultrawide/front
+block at 0x600; main pairs A/B/C). The report prints only structure and
+smoothness statistics; --json writes the decoded grids to a local file
+for a later converter. It deliberately does not emit a braun shading
+table: channel order, orientation, illuminant grouping and which table
+stock consumes still need controlled-light validation.
+
+Reads /mnt/vendor/persist/camera/eeprom_infiniti<role>_eeprom.bin on a
+host over SSH, or with --local under PHONE_CAMCAL_ROOT, or a local file
+with --file. image/tests/phonewave-camcal builds synthetic EEPROM images
+and checks the decode, padding, trailers, all four roles, --json,
+malformed files, --local and the SSH argument list.
+
+README registration is left for a follow-up so this patch adds only new
+files and applies cleanly alongside pending tools patches.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ image/tests/phonewave-camcal | 161 +++++++++++++++++++++
+ tools/phone-camcal           | 271 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 432 insertions(+)
+ create mode 100755 image/tests/phonewave-camcal
+ create mode 100755 tools/phone-camcal
+
+diff --git a/image/tests/phonewave-camcal b/image/tests/phonewave-camcal
+new file mode 100755
+index 0000000..2b96699
+--- /dev/null
++++ b/image/tests/phonewave-camcal
+@@ -0,0 +1,161 @@
++#!/bin/sh
++# Checks tools/phone-camcal on synthetic EEPROM images: --help and usage
++# errors, the 10-bit LSC decode including MSB-first high bits and page
++# padding, the secondary 13x17 u16 grids for every role, --json output,
++# malformed input, --local with PHONE_CAMCAL_ROOT, and the SSH argument list.
++set -u
++here=$(cd -- "$(dirname -- "$0")" && pwd)
++repo=$(cd -- "$here/../.." && pwd)
++tool=${PHONE_CAMCAL_TOOL:-$repo/tools/phone-camcal}
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++fail=0
++bad() { echo "FAIL: $*"; fail=1; }
++
++python3 - "$work" <<'PY'
++import os
++import struct
++import sys
++
++work = sys.argv[1]
++COLS, ROWS = 17, 13
++
++def encode_lsc10(grid):
++    out = bytearray(0x528)
++    for i in range(0x00, 0x528):
++        out[i] = 0
++    off = 0xD0
++    for r in range(ROWS):
++        for c in range(COLS):
++            node = grid[r][c]
++            out[off:off + 4] = bytes(v & 0xFF for v in node)
++            hi = 0
++            for ch, v in enumerate(node):
++                hi |= ((v >> 8) & 3) << (6 - 2 * ch)
++            out[off + 4] = hi
++            off += 5
++        if r in (2, 5, 8, 11):
++            out[off] = 0xFF
++            off += 1
++    out[0x525] = 0xFF
++    out[0x526] = 0x01
++    out[0x527] = 0x3E
++    return out
++
++def make_grid():
++    grid = []
++    for r in range(ROWS):
++        row = []
++        for c in range(COLS):
++            v = 300 + (12 - abs(r - 6)) * 40 + (8 - abs(c - 8)) * 25
++            row.append([min(1023, v + ch) for ch in range(4)])
++        grid.append(row)
++    # Force a non-palindromic high byte node to catch LSB-first decoders.
++    grid[1][3] = [0x334, 0x256, 0x178, 0x09A]
++    return grid
++
++def put_aux(buf, header_at, header, pairs, trailer_at, endian="<"):
++    if header is not None:
++        buf[header_at:header_at + 6] = struct.pack(endian + "3H", *header)
++    for a_off, b_off in pairs:
++        for off, shift in ((a_off, 0), (b_off, 1)):
++            values = []
++            for r in range(ROWS):
++                for c in range(COLS):
++                    values.append(256 + abs(r - 6) * 10 + abs(c - 8) * 12 + shift)
++            buf[off:off + COLS * ROWS * 2] = struct.pack(
++                endian + f"{COLS * ROWS}H", *values)
++    buf[trailer_at] = 0x01
++    buf[trailer_at + 1] = 0x22
++
++sizes = {"main": 32767, "tele": 32767, "ultrawide": 16383, "front": 8447}
++grid = make_grid()
++for role, size in sizes.items():
++    buf = bytearray(size)
++    lsc = encode_lsc10(grid)
++    buf[:len(lsc)] = lsc
++    if role == "main":
++        put_aux(buf, 0x2FB0, (10, 17, 13),
++                [(0x550, 0x70A), (0x940, 0xAFA), (0x2FB6, 0x3170)], 0x332A)
++        buf[0x8C4] = 0x01
++        buf[0xCB4] = 0x01
++    elif role == "front":
++        put_aux(buf, 0x600, (9, 17, 13), [(0x606, 0x7C0)], 0x97A)
++    else:
++        put_aux(buf, 0x600, (10, 17, 13), [(0x606, 0x7C0)], 0x97A)
++    with open(os.path.join(work, role + ".bin"), "wb") as handle:
++        handle.write(buf)
++PY
++
++"$tool" --help >/dev/null 2>&1
++[ $? = 2 ] || bad "--help exit status is not 2"
++"$tool" --file "$work/main.bin" >/dev/null 2>&1
++[ $? = 2 ] || bad "missing role exit status is not 2"
++"$tool" --file "$work/main.bin" --role bad >/dev/null 2>&1
++[ $? = 2 ] || bad "bad role exit status is not 2"
++"$tool" --file "$work/missing.bin" --role main >/dev/null 2>&1
++[ $? = 1 ] || bad "missing file exit status is not 1"
++head -c 200 "$work/main.bin" > "$work/short.bin"
++"$tool" --file "$work/short.bin" --role main >/dev/null 2>&1
++[ $? = 1 ] || bad "short file exit status is not 1"
++
++out=$("$tool" --file "$work/main.bin" --role main --json "$work/main.json") || bad "main exit status"
++printf '%s\n' "$out" | grep -q '^role: main$' || bad "main role line"
++printf '%s\n' "$out" | grep -q '^lsc10: 13x17x4.*pads_ok=true trailer_ok=true' || bad "main lsc10 line"
++printf '%s\n' "$out" | grep -q '^lsc10 centre: 980 981 982 983$' || bad "main centre"
++printf '%s\n' "$out" | grep -q '^aux: header=(10,17,13)' || bad "main aux header"
++printf '%s\n' "$out" | grep -q '^aux: 3 grid pair(s); trailer_ok=true' || bad "main aux pair count"
++printf '%s\n' "$out" | grep -q 'do not emit a braun shading table' || bad "main warning"
++
++python3 - "$work/main.json" <<'PY' || bad "json content"
++import json
++import sys
++doc = json.load(open(sys.argv[1]))
++assert doc["role"] == "main"
++grid = doc["lsc10"]["grid"]
++assert len(grid) == 13 and len(grid[0]) == 17 and len(grid[0][0]) == 4
++assert grid[1][3] == [0x334, 0x256, 0x178, 0x09A], grid[1][3]
++assert grid[6][8] == [980, 981, 982, 983], grid[6][8]
++assert doc["lsc10"]["pads_ok"] is True
++assert doc["aux"]["A"]["header"] == [10, 17, 13]
++assert doc["aux"]["A"]["a"][6][8] == 256
++assert doc["aux"]["C"]["b"][0][0] == 413
++PY
++
++for role in tele ultrawide front; do
++	out=$("$tool" --file "$work/$role.bin" --role "$role") || bad "$role exit status"
++	printf '%s\n' "$out" | grep -q "^role: $role$" || bad "$role role line"
++	printf '%s\n' "$out" | grep -q '^aux: 1 grid pair' || bad "$role aux pair count"
++done
++out=$("$tool" --file "$work/front.bin" --role front) || bad "front exit"
++printf '%s\n' "$out" | grep -q '^aux: header=(9,17,13)' || bad "front aux header"
++
++mkdir -p "$work/root/mnt/vendor/persist/camera"
++cp "$work/main.bin" "$work/root/mnt/vendor/persist/camera/eeprom_infinitimain_eeprom.bin"
++out=$(PHONE_CAMCAL_ROOT="$work/root" "$tool" --local main) || bad "local exit status"
++printf '%s\n' "$out" | grep -q '^role: main$' || bad "local role line"
++
++fakebin=$work/bin
++mkdir -p "$fakebin"
++cat > "$fakebin/ssh" <<'SSH'
++#!/bin/sh
++printf '%s\n' "$*" > "$FAKE_SSH_LOG"
++last=
++for arg in "$@"; do last=$arg; done
++case $last in
++"cat '"*)
++	path=$(printf '%s' "$last" | sed "s/^cat //; s/^'//; s/'\$//")
++	cat "$FAKE_ROOT$path"
++	;;
++*)
++	exit 1
++	;;
++esac
++SSH
++chmod +x "$fakebin/ssh"
++FAKE_SSH_LOG="$work/ssh.log" FAKE_ROOT="$work/root" PATH="$fakebin:$PATH" "$tool" fakephone main >/dev/null || bad "ssh mode exit status"
++grep -q 'fakephone' "$work/ssh.log" || bad "ssh host argument"
++grep -q 'eeprom_infinitimain_eeprom.bin' "$work/ssh.log" || bad "ssh remote path"
++
++[ "$fail" = 0 ] && echo "phone-camcal: all checks pass"
++exit "$fail"
+diff --git a/tools/phone-camcal b/tools/phone-camcal
+new file mode 100755
+index 0000000..e95b1db
+--- /dev/null
++++ b/tools/phone-camcal
+@@ -0,0 +1,271 @@
++#!/bin/sh
++# Decode and sanity-check a camera module EEPROM's lens shading tables
++# (17 columns x 13 rows): the 4-channel 10-bit LSC block at 0xd0 and the
++# secondary 13x17 u16 gain-like grids. Read-only; prints a sanitized
++# structure report, or --json writes the decoded grids for local use.
++#   phone-camcal --file EEPROM_BIN --role ROLE [--json FILE]
++#   phone-camcal --local ROLE [--json FILE]
++#   phone-camcal HOST ROLE [--json FILE]
++#   ROLE is one of: main, tele, ultrawide, front.  With --local,
++#   PHONE_CAMCAL_ROOT overrides /; the file is read from
++#   /mnt/vendor/persist/camera/eeprom_infiniti<ROLE>_eeprom.bin.
++set -eu
++
++usage() {
++	sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2
++	exit 2
++}
++
++file=
++role=
++json=
++local_mode=0
++host=
++[ $# -gt 0 ] || usage
++while [ $# -gt 0 ]; do
++	case $1 in
++	-h|--help) usage ;;
++	--file) [ $# -ge 2 ] || usage; file=$2; shift 2 ;;
++	--role) [ $# -ge 2 ] || usage; role=$2; shift 2 ;;
++	--json) [ $# -ge 2 ] || usage; json=$2; shift 2 ;;
++	--local) local_mode=1; shift ;;
++	-*) usage ;;
++	*)
++		if [ "$local_mode" = 1 ]; then
++			[ -z "$role" ] || usage
++			role=$1
++		elif [ -z "$host" ]; then
++			host=$1
++		elif [ -z "$role" ]; then
++			role=$1
++		else
++			usage
++		fi
++		shift
++		;;
++	esac
++done
++
++case $role in
++main|tele|ultrawide|front) ;;
++*) usage ;;
++esac
++
++if [ -n "$file" ]; then
++	[ "$local_mode" = 0 ] && [ -z "$host" ] || usage
++elif [ "$local_mode" = 1 ]; then
++	[ -z "$host" ] || usage
++	file="${PHONE_CAMCAL_ROOT:-}/mnt/vendor/persist/camera/eeprom_infiniti${role}_eeprom.bin"
++else
++	[ -n "$host" ] || usage
++fi
++
++tmp=
++cleanup() {
++	[ -z "$tmp" ] || rm -f "$tmp"
++}
++trap cleanup EXIT
++
++if [ -n "$host" ]; then
++	remote=/mnt/vendor/persist/camera/eeprom_infiniti${role}_eeprom.bin
++	tmp=$(mktemp) || exit 1
++	ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" "cat '$remote'" >"$tmp" || {
++		echo "phone-camcal: cannot read $remote on $host" >&2
++		exit 1
++	}
++	file=$tmp
++fi
++
++[ -r "$file" ] || { echo "phone-camcal: cannot read $file" >&2; exit 1; }
++command -v python3 >/dev/null 2>&1 || { echo "phone-camcal: python3 required" >&2; exit 1; }
++
++python3 - "$file" "$role" "$json" <<'PY'
++import json
++import struct
++import sys
++
++path, role, json_out = sys.argv[1:4]
++with open(path, "rb") as handle:
++    buf = handle.read()
++
++COLS, ROWS = 17, 13
++LSC_START = 0xD0
++PAD_ROWS = (2, 5, 8, 11)
++
++if len(buf) < 0x528:
++    print(f"phone-camcal: {path} is too short for the 10-bit LSC block", file=sys.stderr)
++    raise SystemExit(1)
++
++def decode_lsc10(data):
++    off = LSC_START
++    grid = []
++    pads_ok = True
++    for r in range(ROWS):
++        row = []
++        for c in range(COLS):
++            node = data[off + 5 * c: off + 5 * c + 5]
++            if len(node) < 5:
++                raise ValueError("truncated 10-bit LSC node")
++            row.append([
++                node[ch] | (((node[4] >> (6 - 2 * ch)) & 3) << 8)
++                for ch in range(4)
++            ])
++        grid.append(row)
++        off += COLS * 5
++        if r in PAD_ROWS:
++            if off >= len(data) or data[off] != 0xFF:
++                pads_ok = False
++            off += 1
++    return grid, off, pads_ok
++
++try:
++    lsc, lsc_end, pads_ok = decode_lsc10(buf)
++except ValueError as err:
++    print(f"phone-camcal: {err}", file=sys.stderr)
++    raise SystemExit(1)
++
++vals = [v for row in lsc for node in row for v in node]
++if min(vals) < 0 or max(vals) > 1023:
++    print("phone-camcal: 10-bit LSC value out of range", file=sys.stderr)
++    raise SystemExit(1)
++
++channel_means = [sum(node[ch] for row in lsc for node in row) / (ROWS * COLS)
++                 for ch in range(4)]
++centre = lsc[ROWS // 2][COLS // 2]
++mirror_sum = 0.0
++mirror_n = 0
++for row in lsc:
++    for c in range(COLS // 2):
++        for ch in range(4):
++            mirror_sum += abs(row[c][ch] - row[COLS - 1 - c][ch])
++            mirror_n += 1
++mirror_pct = mirror_sum / mirror_n / 1023.0 * 100.0
++trailer_ok = lsc_end + 1 <= len(buf) and buf[lsc_end] == 0xFF and \
++    lsc_end + 3 <= len(buf) and buf[lsc_end + 1] == 0x01
++
++# Secondary 13x17 u16 grids (Q8.8-like, centre near 256).
++AUX = {
++    "main": {
++        "header_at": 0x2FB0,
++        "trailers": [0x8C4, 0xCB4, 0x332A],
++        "pairs": [("A", 0x550, 0x70A), ("B", 0x940, 0xAFA), ("C", 0x2FB6, 0x3170)],
++    },
++    "tele": {
++        "header_at": 0x600,
++        "trailers": [0x97A],
++        "pairs": [("A", 0x606, 0x7C0)],
++    },
++    "ultrawide": {
++        "header_at": 0x600,
++        "trailers": [0x97A],
++        "pairs": [("A", 0x606, 0x7C0)],
++    },
++    "front": {
++        "header_at": 0x600,
++        "trailers": [0x97A],
++        "pairs": [("A", 0x606, 0x7C0)],
++    },
++}
++
++def read_u16_grid(data, off, endian):
++    if off + COLS * ROWS * 2 > len(data):
++        raise ValueError(f"truncated u16 grid at 0x{off:x}")
++    raw = struct.unpack(endian + f"{COLS * ROWS}H", data[off:off + COLS * ROWS * 2])
++    return [list(raw[r * COLS:(r + 1) * COLS]) for r in range(ROWS)]
++
++layout = AUX[role]
++endian = "<"
++header = None
++hoff = layout["header_at"]
++if role == "main":
++    # Pair C carries the (type, 17, 13) header; use it to confirm endianness.
++    if hoff + 6 <= len(buf):
++        for candidate in ("<", ">"):
++            fields = struct.unpack(candidate + "3H", buf[hoff:hoff + 6])
++            if fields[1:] == (COLS, ROWS):
++                endian = candidate
++                header = fields
++                break
++else:
++    if hoff + 6 > len(buf):
++        print("phone-camcal: truncated auxiliary grid header", file=sys.stderr)
++        raise SystemExit(1)
++    for candidate in ("<", ">"):
++        fields = struct.unpack(candidate + "3H", buf[hoff:hoff + 6])
++        if fields[1:] == (COLS, ROWS):
++            endian = candidate
++            header = fields
++            break
++    if header is None:
++        print("phone-camcal: auxiliary grid header is not (type, 17, 13)", file=sys.stderr)
++        raise SystemExit(1)
++
++aux = {}
++for name, a_off, b_off in layout["pairs"]:
++    try:
++        ga = read_u16_grid(buf, a_off, endian)
++        gb = read_u16_grid(buf, b_off, endian)
++    except ValueError as err:
++        print(f"phone-camcal: {err}", file=sys.stderr)
++        raise SystemExit(1)
++    flat = [v for row in ga for v in row]
++    centre_aux = ga[ROWS // 2][COLS // 2]
++    diff_sum = 0.0
++    diff_n = 0
++    for ia, ib in zip(
++            [v for row in ga for v in row],
++            [v for row in gb for v in row]):
++        diff_sum += abs(ia - ib) / max(ia, ib, 1)
++        diff_n += 1
++    aux[name] = {
++        "a_offset": a_off,
++        "b_offset": b_off,
++        "a": ga,
++        "b": gb,
++        "min": min(flat),
++        "max": max(flat),
++        "centre": centre_aux,
++        "edge_centre_ratio": round(max(flat) / max(centre_aux, 1), 3),
++        "pair_rel_diff_pct": round(diff_sum / diff_n * 100.0, 2),
++    }
++
++print(f"file: {path} ({len(buf)} bytes)")
++print(f"role: {role}")
++print(f"lsc10: 13x17x4 at 0x{LSC_START:x}-0x{lsc_end - 1:x}; "
++      f"pads_ok={str(pads_ok).lower()} trailer_ok={str(trailer_ok).lower()}")
++print(f"lsc10 range: {min(vals)}..{max(vals)}")
++print("lsc10 channel means: " + " ".join(f"{m:.1f}" for m in channel_means))
++print("lsc10 centre: " + " ".join(str(v) for v in centre))
++print(f"lsc10 horizontal mirror error: {mirror_pct:.2f}% of full scale")
++row_means = [sum(v for node in row for v in node) / (COLS * 4) for row in lsc]
++print("lsc10 row means: " + " ".join(f"{m:.0f}" for m in row_means))
++if header is None:
++    print("aux: header not present for this role")
++else:
++    print(f"aux: header=({header[0]},{header[1]},{header[2]}) endian={endian}")
++aux_trailers_ok = all(t < len(buf) and buf[t] == 0x01 for t in layout["trailers"])
++print(f"aux: {len(aux)} grid pair(s); trailer_ok={str(aux_trailers_ok).lower()}")
++for name in sorted(aux):
++    item = aux[name]
++    print(f"aux[{name}]: min={item['min']} max={item['max']} "
++          f"centre={item['centre']} edge/centre={item['edge_centre_ratio']} "
++          f"pair diff={item['pair_rel_diff_pct']}%")
++print("note: channel order (RGGB), row/column orientation, illuminant grouping and "
++      "which table stock consumes are not determined by this data; do not emit a "
++      "braun shading table without controlled-light validation.")
++
++if json_out:
++    doc = {
++        "role": role,
++        "file_size": len(buf),
++        "lsc10": {"rows": ROWS, "cols": COLS, "channels": 4,
++                  "grid": lsc, "pads_ok": pads_ok},
++        "aux": {name: {"header": list(header) if header else None,
++                       "a": item["a"], "b": item["b"]}
++                for name, item in aux.items()},
++    }
++    with open(json_out, "w", encoding="utf-8") as handle:
++        json.dump(doc, handle, indent=1)
++        handle.write("\n")
++    print(f"wrote {json_out}")
++PY
+-- 
+2.56.1
+

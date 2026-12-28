@@ -1,0 +1,345 @@
+From 10d7eb796ee796429b673d441e4e777cdd0d1aaa Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 09:01:25 +0800
+Subject: [PATCH] infiniti: draft the voice call profile and Voice Call UCM
+ verb
+
+Add the draft voice.toml (stock ACDB not in the vault yet), VoiceCall.conf with Earpiece (top TFA9865 Receiver mode), Speaker (both TFA9865) and the AMIC1 handset Mic on policy PCM 13, and the conf.d Voice Call use case. build-boot.sh builds OnePlus-15-voice.bin through voiceprofile.py and checks the ACDB path first; the HiFi verb clears a saved Voice Call UCM Switch; phone.conf enables audio-pd=adsp for the stock Fluence modules. All voice keys, endpoints, the earpiece path and the handset microphone are drafts pending the stock ACDB and device verification.
+---
+ devices/infiniti/README.md                    |  21 ++-
+ devices/infiniti/audio/voice.toml             |  54 ++++++++
+ devices/infiniti/boot/build-boot.sh           |  13 ++
+ devices/infiniti/boot/tail/phone.conf         |   3 +
+ .../Qualcomm/kaanapali/OnePlus-15/HiFi.conf   |   7 +
+ .../kaanapali/OnePlus-15/VoiceCall.conf       | 131 ++++++++++++++++++
+ .../ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf |   5 +
+ 7 files changed, 230 insertions(+), 4 deletions(-)
+ create mode 100644 devices/infiniti/audio/voice.toml
+ create mode 100644 services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/VoiceCall.conf
+
+diff --git a/devices/infiniti/README.md b/devices/infiniti/README.md
+index 57b5c4a..9819108 100644
+--- a/devices/infiniti/README.md
++++ b/devices/infiniti/README.md
+@@ -55,7 +55,7 @@ has proved itself. A kernel under test can still start from RAM with
+ | `boot/tail/phone.conf` `runtime-pm-auto=` | the DWC3 core and the QMP USB3/DP PHY forbid runtime PM by default: let them suspend while no cable is attached |
+ | `boot/tail/stock-firmware.conf`, `boot/tail/stock-firmware.sha256` | the ADSP, CDSP, modem and IPA firmware, signed for OnePlus, from the booted slot's `modem` partition, read-only; the kernel names it under `qcom/kaanapali/oneplus/infiniti` |
+ | `boot/tail/dmail/device.toml` | the IPA data path and the stock build's identity for the modem (dmail) |
+-| `boot/tail/phone.conf` | turns on dmail, hexagonrpcd and the USB runtime PM; steinerd starts over D-Bus |
++| `boot/tail/phone.conf` | turns on dmail, hexagonrpcd, the audio-domain FastRPC listener (`audio-pd=adsp`) and the USB runtime PM; steinerd starts over D-Bus |
+ 
+ The display and the GPU are one DRM device (the kernel no longer passes
+ `msm.separate_gpu_kms`), so Denial picks the card and the render node by
+@@ -104,11 +104,24 @@ offers Speaker, HDMI, Headphones, Headset (AMIC2/MBHC), Mic1/Mic2 (AMIC3/4)
+ and Mic3..Mic6 (the VA macro DMIC0..3); each capture device switches the
+ MultiMedia3 Mixer to its back end.
+ 
+-The voice call profile (`OnePlus-15-voice.bin`), `VoiceCall.conf` and
+-`audio-pd=adsp` are not included: they need the stock ACDB, which is not in
+-the vault yet. The speaker data line (SD1 vs SD0), the physical microphone
++The speaker data line is not confirmed on the OnePlus 15: `SPEAKER_SD_LINE`
++defaults to `SD_LINE_IDX_I2S_SD1` as on the Nubia NX809J. Build the topology
++with `-D SPEAKER_SD_LINE=SD_LINE_IDX_I2S_SD0` to try the other line, and set
++`i2s` in `audio/voice.toml` to `[0, 0, 1, 1]` to match. The physical microphone
+ mapping and the stock gains still need device verification.
+ 
++The voice call profile `qcom/kaanapali/OnePlus-15-voice.bin` is built from
++`audio/voice.toml` and the stock ACDB in the vault by
++`services/audio/voicegen/voiceprofile.py` (run `make -C services/audio/voicegen`
++first; Python 3.11 or later). `boot/build-boot.sh` stops with the ACDB path
++until it is extracted (`notes/audio-voice-offline-prep.md`). The UCM
++`Voice Call` verb puts Earpiece (top TFA9865 in Receiver mode), Speaker (both
++TFA9865) and the handset Mic on the policy PCM 13; callaudio switches the card
++to it while dmail has a call. `phone.conf`'s `audio-pd=adsp` loads the stock
++audio modules (Fluence) from the dsp partition. The voice keys, endpoints, the
++earpiece path, the handset microphone and the speaker data line are drafts and
++still need device verification.
++
+ ## Sensors
+ 
+ The sensors (lsm6dsv accelerometer and gyroscope, ak09919 magnetometer,
+diff --git a/devices/infiniti/audio/voice.toml b/devices/infiniti/audio/voice.toml
+new file mode 100644
+index 0000000..9169fcb
+--- /dev/null
++++ b/devices/infiniti/audio/voice.toml
+@@ -0,0 +1,54 @@
++# The OnePlus 15's voice call profile, qcom/kaanapali/OnePlus-15-voice.bin:
++# what services/audio/voicegen asks of the stock ACDB, and the host-side
++# settings it adds. The kernel's q6apm voice session runs the result.
++#
++# DRAFT: the stock ACDB is not in the vault yet. Extract the phone's own
++# ACDB to the path below (notes/audio-voice-offline-prep.md has the
++# commands), then run `build/voicegen ACDB list RX_KEYS TX_KEYS` to verify
++# the graph keys and endpoint before building the profile. The values
++# initially follow the same Kaanapali platform's Nubia NX809J
++# (devices/nx809j/audio/voice.toml); check them against the stock ACDB,
++# mixer_paths.xml and audio_platform_info.xml.
++
++# In the vault: the stock vendor/odm partition's calibration.
++acdb = "infiniti/reference/stock-audio-b/vendor/etc/acdbdata/<ACDB_FILE>.acdb"
++firmware = "qcom/kaanapali/OnePlus-15-voice.bin"
++vsid = 0x11C05000  # VOICEMMODE1
++
++[rx]
++# PRIMARY_MI2S_RX carries the two TFA9865 amplifiers (speaker playback and
++# the top amplifier in Receiver mode for the earpiece).
++port = "PRIMARY_MI2S_RX"
++keys = [
++  [0xA1000000, 0xA1000010],  # STREAMRX: VOICE_CALL_RX
++  [0xA2000000, 0xA2000004],  # DEVICERX: HANDSET (verify in stock ACDB)
++  [0xAC000000, 0xAC000005],  # DEVICEPP_RX: VOICE_DEFAULT
++  [0xAF000000, 0xAF000001],  # STREAMPP_RX: DEFAULT
++  [0xB3000000, 0xB3000001],  # VSID: DEFAULT
++]
++# Both TFA9865s sit on PRIMARY_MI2S at 48 kHz, 32-bit stereo (the driver
++# declares only S32_LE and 32-bit slots); the call is copied to both slots.
++converters = [0x465b, 0x41dd]
++endpoint = 0x4615
++format = [48000, 32, 2]
++# LPAIF, primary interface, data line SD1 (2; SD0 is 1), word select from
++# the DSP. Keep the line matching topology OnePlus-15.m4 (SPEAKER_SD_LINE):
++# the default topology uses SD1.
++i2s = [0, 0, 2, 1]
++
++[tx]
++# TX_CODEC_DMA_TX_3, the WCD9395 analog microphones (AMIC1 on the NX809J,
++# stock's handset and speakerphone mic; verify the OnePlus 15's mic).
++port = "TX_CODEC_DMA_TX_3"
++keys = [
++  [0xB1000000, 0xB1000007],  # STREAMTX: VOICE_CALL_TX
++  [0xA3000000, 0xA3000004],  # DEVICETX: HANDSETMIC (verify in stock ACDB)
++  # DEVICEPP_TX: VOICE_FLUENCE_SMECNS, loaded by the audio-domain listener
++  # (phone.conf audio-pd=adsp). If GRAPH_OPEN fails on Fluence, try the
++  # stock ENDFIRE choice 0xAD000009.
++  [0xAD000000, 0xAD00000F],
++  [0xB3000000, 0xB3000001],  # VSID: DEFAULT
++]
++endpoint = 0x43af
++format = [48000, 16]
++codec_dma = [1, 4]
+diff --git a/devices/infiniti/boot/build-boot.sh b/devices/infiniti/boot/build-boot.sh
+index deb3a3a..337df58 100755
+--- a/devices/infiniti/boot/build-boot.sh
++++ b/devices/infiniti/boot/build-boot.sh
+@@ -41,6 +41,19 @@ rc=0
+ alsatplg -c $T/OnePlus-15.conf -o $T/device/firmware/qcom/kaanapali/OnePlus-15-tplg.bin 2>$T/alsatplg.err || rc=$?
+ grep -vE "undefined (sink|source) widget/stream '(Primary MI2S Playback|RX_CODEC_DMA_RX_0 Playback|VA_CODEC_DMA_TX_0 Capture|TX_CODEC_DMA_TX_3 Capture|DISPLAY_PORT_RX_0 Playback)'" $T/alsatplg.err >&2 || true
+ (( rc == 0 )) || exit $rc
++# The voice call profile, made from the stock ACDB as audio/voice.toml says;
++# the card reads it when it probes, beside the topology. The ACDB is vendor
++# data in the vault and is not present on every build host: fail with its
++# path rather than a Python traceback when it is missing.
++VOICE_TOML=$HERE/../audio/voice.toml
++VOICE_ACDB=$(sed -n 's/^acdb[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$VOICE_TOML")
++VOICE_ACDB=${V%/*}/$VOICE_ACDB
++[[ -n $VOICE_ACDB && -e $VOICE_ACDB ]] || {
++	echo "OnePlus-15-voice.bin needs the stock ACDB at $VOICE_ACDB (see notes/audio-voice-offline-prep.md)" >&2
++	exit 1
++}
++python3 ${HERE:h:h:h}/services/audio/voicegen/voiceprofile.py $VOICE_TOML \
++	$T/device/firmware/qcom/kaanapali/OnePlus-15-voice.bin
+ # The GPU microcode and the board's zap shader (vendor's, in super, where no
+ # early mount reaches), the Wi-Fi firmware and board data (the modem
+ # partition's image/peach/, at the names ath12k asks for) and the Bluetooth
+diff --git a/devices/infiniti/boot/tail/phone.conf b/devices/infiniti/boot/tail/phone.conf
+index 844227f..57b34f6 100644
+--- a/devices/infiniti/boot/tail/phone.conf
++++ b/devices/infiniti/boot/tail/phone.conf
+@@ -2,4 +2,7 @@
+ # (image/README.md, "The kernel's modules").
+ modem=dmail
+ sensors=adsp
++# The voice profile's Fluence module and the stock audio modules come from
++# the booted slot's dsp partition (fastrpc-dsp-partition.service).
++audio-pd=adsp
+ runtime-pm-auto=a600000.usb,88e8000.phy
+diff --git a/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
+index 8a01229..0599ca1 100644
+--- a/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
++++ b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
+@@ -26,6 +26,10 @@
+ # Speaker device; "Top/Bottom Playback Volume" stays at the driver's default
+ # until the board's speaker level is verified.
+ 
++# The voice profile (qcom/kaanapali/OnePlus-15-voice.bin) creates "Voice Call
++# UCM Switch"; the card's saved controls are restored at boot, so the HiFi
++# verb turns the switch off before PipeWire probes its PCMs.
++#
+ # The external display has its own stream, MultiMedia2 (hw,1), routed to
+ # DISPLAY_PORT_RX_0 for as long as the verb is on: PipeWire opens every
+ # device's PCM when it probes the verb, a PCM without a back end does not
+@@ -48,6 +52,7 @@ If.dpverb {
+             True {
+                 SectionVerb {
+                     EnableSequence [
++                        cset "name='Voice Call UCM Switch' 0"
+                         cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 1"
+                         cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 1"
+                         cset "name='DISPLAY_PORT_RX_0 Audio Mixer MultiMedia2' 1"
+@@ -65,6 +70,7 @@ If.dpverb {
+             False {
+                 SectionVerb {
+                     EnableSequence [
++                        cset "name='Voice Call UCM Switch' 0"
+                         cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 1"
+                         cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 1"
+                         cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
+@@ -82,6 +88,7 @@ If.dpverb {
+     False {
+         SectionVerb {
+             EnableSequence [
++                cset "name='Voice Call UCM Switch' 0"
+                 cset "name='PRIMARY_MI2S_RX Audio Mixer MultiMedia1' 1"
+                 cset "name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia4' 1"
+                 cset "name='MultiMedia3 Mixer TX_CODEC_DMA_TX_3' 1"
+diff --git a/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/VoiceCall.conf b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/VoiceCall.conf
+new file mode 100644
+index 0000000..3b858a0
+--- /dev/null
++++ b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/VoiceCall.conf
+@@ -0,0 +1,131 @@
++# Modem calls. The DSP carries the call between the modem and the hardware:
++# PCM 13 is the kernel's policy endpoint (playback discarded, capture silent),
++# there for the audio server to hold while the call runs. Enabling the Mic
++# device asks the kernel to start the voice graphs once the HiFi PCMs are
++# closed; disabling it stops them before the routes go.
++# PlaybackVolume and CaptureSwitch are for callaudio, which sets them for
++# call volume and microphone mute: the card uses software volume, which
++# cannot reach speech that never passes through the audio server.
++#
++# DRAFT: the voice profile qcom/kaanapali/OnePlus-15-voice.bin needs the
++# stock ACDB (devices/infiniti/audio/voice.toml,
++# notes/audio-voice-offline-prep.md). The earpiece path (top TFA9865 in
++# Receiver mode, bottom amplifier switched off) and the handset microphone
++# (AMIC1) are unverified on the device; the speaker path uses both TFA9865s.
++
++SectionVerb {
++    EnableSequence [
++        cset "name='Voice Call UCM Switch' 0"
++    ]
++    DisableSequence [
++        cset "name='Voice Call UCM Switch' 0"
++    ]
++    Value {
++        TQ "Voice"
++        Priority 1000
++    }
++}
++
++SectionDevice."Earpiece" {
++    Comment "Earpiece (top TFA9865 in Receiver mode)"
++    ConflictingDevice [
++        "Speaker"
++    ]
++    # Stock's handset path: the top TFA9865 on Receiver tuning, the bottom
++    # amplifier off. Its DAPM Amp switch defaults off; the call volume is
++    # the DSP's.
++    EnableSequence [
++        cset "name='Top Amp Switch' 1"
++        cset "name='Bottom Amp Switch' 0"
++        cset "name='Top Amp Input' Left"
++        cset "name='Top Mode' Receiver"
++    ]
++    DisableSequence [
++        cset "name='Top Amp Switch' 0"
++        cset "name='Top Mode' Speaker"
++    ]
++    Value {
++        PlaybackPriority 200
++        PlaybackPCM "hw:${CardId},13"
++        PlaybackChannels 2
++        PlaybackRate 48000
++        # The ACDB's call volume levels; index 0 is loudest
++        PlaybackVolume "name='Voice Call Volume'"
++    }
++}
++
++SectionDevice."Speaker" {
++    Comment "Speakers (2x TFA9865)"
++    ConflictingDevice [
++        "Earpiece"
++    ]
++    # Both TFA9865 amplifiers on Primary MI2S, as HiFi's Speaker device. The
++    # Amp switches default off.
++    EnableSequence [
++        cset "name='Top Amp Switch' 1"
++        cset "name='Bottom Amp Switch' 1"
++        cset "name='Top Amp Input' Left"
++        cset "name='Bottom Amp Input' Right"
++        cset "name='Top Mode' Speaker"
++        cset "name='Bottom Mode' Speaker"
++    ]
++    DisableSequence [
++        cset "name='Top Amp Switch' 0"
++        cset "name='Bottom Amp Switch' 0"
++    ]
++    Value {
++        PlaybackPriority 100
++        PlaybackPCM "hw:${CardId},13"
++        PlaybackChannels 2
++        PlaybackRate 48000
++        # The ACDB's call volume levels; index 0 is loudest
++        PlaybackVolume "name='Voice Call Volume'"
++    }
++}
++
++SectionDevice."Mic" {
++    Comment "Handset microphone (AMIC1)"
++    # Stock's handset and speakerphone mic on the NX809J, and the path that
++    # voice profile reads from decimator 0. Verify the OnePlus 15's handset
++    # mic (AMIC1/2/3/4/5) against the stock ACDB and mixer_paths.xml.
++    EnableSequence [
++        cset "name='ADC2 Switch' 0"
++        cset "name='ADC2_MIXER Switch' 0"
++        cset "name='ADC3 Switch' 0"
++        cset "name='ADC3_MIXER Switch' 0"
++        cset "name='ADC4 Switch' 0"
++        cset "name='ADC4_MIXER Switch' 0"
++        cset "name='ADC1 MUX' CH1_AMIC1"
++        cset "name='ADC1_MIXER Switch' 1"
++        cset "name='ADC1 Switch' 1"
++        cset "name='TX0 MODE' ADC_NORMAL"
++        cset "name='ADC1 Volume' 12"
++        cset "name='TX DEC0 MUX' SWR_MIC"
++        cset "name='TX DEC1 MUX' SWR_MIC"
++        cset "name='TX SMIC MUX0' SWR_MIC0"
++        cset "name='TX SMIC MUX1' SWR_MIC0"
++        cset "name='TX_DEC0 Volume' 84"
++        cset "name='TX_DEC1 Volume' 84"
++        cset "name='TX_AIF1_CAP Mixer DEC0' 1"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 1"
++        cset "name='TX_AIF1 Capture Switch' 1"
++        cset "name='Voice Call UCM Switch' 1"
++    ]
++    DisableSequence [
++        # A failed STOP keeps the DSP's ports: stop before the routes go.
++        cset "name='Voice Call UCM Switch' 0"
++        cset "name='TX_AIF1_CAP Mixer DEC0' 0"
++        cset "name='TX_AIF1_CAP Mixer DEC1' 0"
++        cset "name='TX SMIC MUX0' ZERO"
++        cset "name='TX SMIC MUX1' ZERO"
++        cset "name='ADC1 Switch' 0"
++        cset "name='ADC1_MIXER Switch' 0"
++    ]
++    Value {
++        CapturePriority 100
++        CapturePCM "hw:${CardId},13"
++        CaptureChannels 2
++        CaptureRate 48000
++        CaptureSwitch "name='TX_AIF1 Capture Switch'"
++    }
++}
+diff --git a/services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf b/services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf
+index f5c55ac..cb702f1 100644
+--- a/services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf
++++ b/services/audio/ucm/ucm2/conf.d/kaanapali/OnePlus-15.conf
+@@ -4,3 +4,8 @@ SectionUseCase."HiFi" {
+     File "/Qualcomm/kaanapali/OnePlus-15/HiFi.conf"
+     Comment "OnePlus 15 speakers, USB-C DisplayPort, headset and microphones"
+ }
++
++SectionUseCase."Voice Call" {
++    File "/Qualcomm/kaanapali/OnePlus-15/VoiceCall.conf"
++    Comment "Modem calls"
++}

@@ -1,0 +1,192 @@
+From 43730adecb1c5571f9177c65363cbf44e33ce2a0 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 09:09:59 +0800
+Subject: [PATCH] drm/panel: oneplus-infiniti: Switch refresh rates without a
+ modeset
+
+Denial tries to switch DSI-1 between the rates the panel publishes
+without a modeset, and refuses the switch when the panel driver has no
+set_refresh(): the journal reports refused=[144, 120, 90]. Even with
+that callback, the DPU accepts a command-mode refresh-only change only
+when both modes have the same pixel clock, but the five modes derive a
+different clock from vtotal * fps rounding (60: 499239, 90: 499199,
+120: 499318, 144: 611784, 165: 611736 kHz).
+
+Use one clock per vendor link profile: 499258 kHz gives the vendor
+1112.6 Mbps/lane for 60/90/120 Hz and 611710 kHz gives 1363.2 Mbps/lane
+for 144/165 Hz with RGB101010 and 8 bpp DSC. Implement set_refresh()
+with the same timing-switch/compensation sequence the retained prepare
+path sends, and can_set_refresh() accepting the known rates of the same
+clock. Switching between the two link profiles still changes the link
+rate and remains a full modeset.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../drm/panel/panel-oneplus-infiniti-aa601.c  | 111 +++++++++++++++---
+ 1 file changed, 96 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+index 5c6e224fd..46e638e5f 100644
+--- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
++++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+@@ -57,10 +57,19 @@ enum { VDDIO, VDD, VDDR, VCI };
+ 
+ /*
+  * The DDIC paces command mode frames by itself. All refresh rates share one
+- * DSI link rate per PHY profile, so the modes differ in vtotal only.
++ * DSI link rate per PHY profile, so the modes differ in vtotal only. The
++ * clocks are the kHz values that give the vendor 1112.6 Mbps/lane
++ * (60/90/120 Hz) and 1363.2 Mbps/lane (144/165 Hz) DSI link rates with
++ * RGB101010 and 8 bpp DSC. Equal clocks within a profile let the DPU switch
++ * rates without a modeset; a change of profile changes the link rate and
++ * still needs one.
+  */
++#define AA601_LINK_CLOCK_LOW	499258
++#define AA601_LINK_CLOCK_HIGH	611710
++
+ #define AA601_MODE(_fps, _vtotal) {					\
+-	.clock = (1272 + 26 + 2 + 26) * (_vtotal) * (_fps) / 1000,	\
++	.clock = (_fps) <= 120 ? AA601_LINK_CLOCK_LOW :			\
++		 AA601_LINK_CLOCK_HIGH,					\
+ 	.hdisplay = 1272,						\
+ 	.hsync_start = 1272 + 26,					\
+ 	.hsync_end = 1272 + 26 + 2,					\
+@@ -90,10 +99,6 @@ struct oneplus_aa601_rate {
+  * timings: without new frames the panel refreshes a static picture at 1 Hz,
+  * and goes back to the full rate with the next frame. 144 and 165 Hz have
+  * no refresh floor.
+- *
+- * The vtotal values keep the downstream DSI link rates: 1112.6 Mbps/lane
+- * for 60/90/120 Hz and 1363.2 Mbps/lane for 144/165 Hz, once the mode clock
+- * is scaled by the 8 bpp effective DSC ratio in dsi_host.
+  */
+ static const struct oneplus_aa601_rate oneplus_aa601_rates[] = {
+ 	{ AA601_MODE(60, 6275), 0x00, 0x00, 0x83, 0x01, 0x77, true },
+@@ -1076,12 +1081,34 @@ static void oneplus_aa601_reset(struct oneplus_aa601 *ctx)
+ 	msleep(25);
+ }
+ 
++static const struct oneplus_aa601_rate *
++oneplus_aa601_lookup_rate(struct oneplus_aa601 *ctx,
++			  const struct drm_display_mode *mode)
++{
++	const struct oneplus_aa601_rate *rates;
++	unsigned int count, i;
++
++	if (ctx->model == ONEPLUS_PANEL_AC180) {
++		rates = oneplus_ac180_rates;
++		count = ARRAY_SIZE(oneplus_ac180_rates);
++	} else {
++		rates = oneplus_aa601_rates;
++		count = ARRAY_SIZE(oneplus_aa601_rates);
++	}
++
++	for (i = 0; i < count; i++)
++		if (drm_mode_match(mode, &rates[i].mode,
++				   DRM_MODE_MATCH_TIMINGS | DRM_MODE_MATCH_CLOCK))
++			return &rates[i];
++
++	return NULL;
++}
++
+ static const struct oneplus_aa601_rate *
+ oneplus_aa601_get_rate(struct oneplus_aa601 *ctx)
+ {
+ 	const struct drm_connector_state *conn_state;
+-	const struct drm_display_mode *mode;
+-	unsigned int i;
++	const struct oneplus_aa601_rate *rate;
+ 
+ 	if (ctx->model == ONEPLUS_PANEL_AC180)
+ 		return &oneplus_ac180_rates[0];
+@@ -1093,13 +1120,8 @@ oneplus_aa601_get_rate(struct oneplus_aa601 *ctx)
+ 	if (!conn_state || !conn_state->crtc || !conn_state->crtc->state)
+ 		return &oneplus_aa601_rates[0];
+ 
+-	mode = &conn_state->crtc->state->mode;
+-	for (i = 0; i < ARRAY_SIZE(oneplus_aa601_rates); i++)
+-		if (drm_mode_match(mode, &oneplus_aa601_rates[i].mode,
+-				   DRM_MODE_MATCH_TIMINGS | DRM_MODE_MATCH_CLOCK))
+-			return &oneplus_aa601_rates[i];
+-
+-	return &oneplus_aa601_rates[0];
++	rate = oneplus_aa601_lookup_rate(ctx, &conn_state->crtc->state->mode);
++	return rate ?: &oneplus_aa601_rates[0];
+ }
+ 
+ static void oneplus_aa601_rate_multi(struct mipi_dsi_multi_context *dsi_ctx,
+@@ -2300,12 +2322,71 @@ static int oneplus_aa601_get_modes(struct drm_panel *panel,
+ 	return count;
+ }
+ 
++/*
++ * A new rate while lit: the panel driver sends the same timing-switch or
++ * compensation sequence the retained prepare path sends. The DPU calls this
++ * between two frames for a refresh-only mode change.
++ */
++static int oneplus_aa601_set_refresh(struct drm_panel *panel,
++				     const struct drm_display_mode *mode)
++{
++	struct oneplus_aa601 *ctx = to_oneplus_aa601(panel);
++	const struct oneplus_aa601_rate *rate, *prev;
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++	int ret;
++
++	rate = oneplus_aa601_lookup_rate(ctx, mode);
++	if (!rate)
++		return -EINVAL;
++
++	mutex_lock(&ctx->lock);
++	prev = ctx->rate_sent;
++	if (!ctx->panel.prepared || ctx->low_power || !prev) {
++		ret = -ENODEV;
++		goto out;
++	}
++	if (rate == prev) {
++		ret = 0;
++		goto out;
++	}
++
++	ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
++	if (ctx->model == ONEPLUS_PANEL_AD296)
++		oneplus_ad296_rate_multi(ctx, &dsi_ctx, rate, prev);
++	else
++		oneplus_aa601_rate_multi(&dsi_ctx, rate);
++	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++
++	ret = dsi_ctx.accum_err;
++	if (ret)
++		dev_err(&ctx->dsi->dev, "failed to set the refresh rate: %d\n",
++			ret);
++	else
++		ctx->rate_sent = rate;
++out:
++	mutex_unlock(&ctx->lock);
++	return ret;
++}
++
++static bool oneplus_aa601_can_set_refresh(struct drm_panel *panel,
++					  const struct drm_display_mode *old,
++					  const struct drm_display_mode *new)
++{
++	struct oneplus_aa601 *ctx = to_oneplus_aa601(panel);
++
++	return old->clock == new->clock &&
++	       oneplus_aa601_lookup_rate(ctx, old) &&
++	       oneplus_aa601_lookup_rate(ctx, new);
++}
++
+ static const struct drm_panel_funcs oneplus_aa601_panel_funcs = {
+ 	.prepare = oneplus_aa601_prepare,
+ 	.enable = oneplus_aa601_enable,
+ 	.disable = oneplus_aa601_disable,
+ 	.unprepare = oneplus_aa601_unprepare,
+ 	.get_modes = oneplus_aa601_get_modes,
++	.set_refresh = oneplus_aa601_set_refresh,
++	.can_set_refresh = oneplus_aa601_can_set_refresh,
+ };
+ 
+ static int oneplus_aa601_bl_update_status(struct backlight_device *bl)
+-- 
+2.34.1
+

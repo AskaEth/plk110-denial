@@ -2,15 +2,16 @@
 
 最后更新：2026-12-25
 
-本文件合并原 `notes/ad296-display-features.md`、`notes/ad296-remaining-display.md`、`notes/ad296-refresh-rate-capture.md`、`notes/ad296-refresh-rate-impl.md` 与 `notes/ad296-refresh-rate-commands.txt`，保留全部技术细节与命令数据。
+本文件合并原 `notes/ad296-display-features.md`、`notes/ad296-remaining-display.md`、`notes/ad296-refresh-rate-capture.md`、`notes/ad296-refresh-rate-impl.md`、`notes/ad296-refresh-rate-commands.txt` 与 `notes/display-refresh-rate-audit.md`（Part 5），保留全部技术细节与命令数据。
 
 - **Part 1**：AD296 面板显示特性移植（`0004`）与 4:2:2 DSC/0013–0015 真机调试记录
 - **Part 2**：AD296 剩余显示特性（`0006`：loading-effect/UIR、ADFR、timing-switch-compensation）
 - **Part 3**：原厂 Android 内核刷新率切换抓取参考
 - **Part 4**：刷新率切换规则实现（`0022`）
+- **Part 5**：`0022` 离线复核（M40，原 `display-refresh-rate-audit.md`）——修订与完整证据
 - **附录**：刷新率命令逐包解码表
 
-> **2026-12-25 离线复核修正**：Part 2/3/4 中关于 compensation 末尾 `04 FF 5A A5 00` 为“多余包”、`0x40` 为 wait 字节、`adfr-min-fps-5` 追加及 HS/LP 的部分旧描述已被 [`display-refresh-rate-audit.md`](display-refresh-rate-audit.md) 修正：末尾包是 DT 的 `CMD_DMA_SCHED` 包，数组与 DT 逐字节一致（不要删除）；`0x40=BATCH_COMMAND`、`0x20=CMD_DMA_SCHED`、`post_wait_ms` 全 0；`0022` 代码逻辑无需改动。
+> **2026-12-25 离线复核修正（已落到 Part 3/4，完整证据见 Part 5）**：Part 2/3/4 中关于 compensation 末尾 `04 FF 5A A5 00` 为“多余包”、`0x40` 为 wait 字节、`adfr-min-fps-5` 追加及 HS/LP 的旧描述已按 M40 复核修正：末尾包是厂商 DT 的 `CMD_DMA_SCHED` 包，compensation 数组与 DT 及完整运行时序列逐字节一致（**不是多余包，不要删除**）；`0x40=BATCH_COMMAND`、`0x20=CMD_DMA_SCHED`（均为 `msg.flags` 位，不是 wait 字节），`post_wait_ms` 全 0；`0022` 代码逻辑无需改动。
 
 ## Part 1：AD296 面板显示特性移植（0004 / 0013–0015）
 
@@ -332,8 +333,8 @@ DTBO 中相关属性：
 
 ### 4. 剩余风险与未接入项
 
-1. **compensation 语义未确认**：`timing-switch-compensation-command` 默认不启用；90/144/165 的 compensation 序列没有重写页 2d 速率寄存器（`0x85`/`0x87`/`0x89`），可能与 `timing-switch-command` 需要串联发送；启用后若显示异常应优先回退该项。另外 compensation 序列中部分包带 `0x40`/`0x20` wait 字节，驱动沿用现有 helper 连续发送、未插入延时，也与 0004 的既有风险一致。
-2. **HS/LP 状态**：DTBO 中 timing-switch 的 state 为 `dsi_hs_mode`，compensation 为 `dsi_hs_sync2_mode`；当前 retained 速率切换沿用驱动原有做法在 `MIPI_DSI_MODE_LPM` 下发送，AD296 真机可能需要改为 HS 或调整时序。
+1. **compensation 语义（已由 Part 4 / Part 5 更新）**：`timing-switch-compensation-command` 在 `0006` 阶段默认不启用；后续抓取与 `0022` 证实厂商按“源/目标是否涉及 165 Hz”动态选择目标 compensation 或目标 timing-switch（见 Part 4）。原“90/144/165 的 compensation 未重写页 2d 速率寄存器、可能需串联”的疑问已由抓取与 0022 规则取代。关于包标志：qcom 头第 4 字节 `data[3]` 是 `msg.flags` 不是 wait 字节——`0x40=BATCH_COMMAND`，`0x20`（末包）=`CMD_DMA_SCHED`，`post_wait_ms`（`data[4]`）全为 0，不存在逐包延时；厂商为 FIFO 批处理 + 末包 DMA 调度 kickoff，主线逐包发送，详见 Part 4 §3.1/§5.2 与 Part 5。
+2. **HS/LP 状态**：DTBO 中 timing-switch 的 state 为 `dsi_hs_mode`，compensation 为 `dsi_hs_sync2_mode`（sync2 的 oplus 解析源码本地缺失）；主线 retained 速率切换沿用原有做法在 `MIPI_DSI_MODE_LPM` 下发送（`MIPI_DSI_MSG_USE_LPM`，msm host 走 LP）；AD296 真机可能需要改为 HS 或调整时序，差异见 Part 4 §5.2 与 Part 5。
 3. **165 Hz timing-switch 缺失**：AD296 的 165 Hz timing 节点没有 `timing-switch-command`，现回退到 AA601 rate 命令（写 `89 00 00`）；该 timing 虽有 compensation 序列，但未验证，若出现无法切到 165 Hz 需真机排查。
 4. **UIR 末尾页复位为驱动补充**：原厂 UIR 序列结束在页 1f 且无 `ff 5a a5 00`；驱动追加了页复位。若原厂驱动实际上在后续命令前另有切页状态机，需要回归等效性。
 5. **loading/UIR 状态机未实现**：原厂 `loading-effect` / UIR 由亮度、颜色模式、加载状态与亮度/DC 状态机自动切换；本补丁只提供手动 sysfs 触发，不会自动跟随。`loading-effect-1/2` 在 DTBO 中数据相同，`loading-effect-3/4` 与 `uir-loading-effect-*` 为空属性，均不能凭空补序列。
@@ -344,7 +345,7 @@ DTBO 中相关属性：
 
 ## Part 3：AD296 刷新率切换抓取参考（Android 原厂内核）
 
-> 状态说明：本部分为原厂抓取参考。第 1 条建议已由 `0022` 实现（见 Part 4），第 5 条已随本次文档合并完成；第 2、3、4、6 条仍未实施，原文保留作为依据。
+> 状态说明：本部分为原厂抓取参考。第 1 条建议已由 `0022` 实现（见 Part 4），第 5 条已随文档合并完成；第 2 条经 M40 复核**不成立/撤销**（DT 与完整运行时的 compensation 序列均含末尾包，不存在多余包，见 Part 5），第 3、4 条未实施且 M40 判断“离线无法证明安全/不明确安全”，第 6 条部分仍缺失（165→144、各档冷启动、手动 min_fps、`min_fps<目标`/ADFR、运行时 120 节点选择，见 Part 5）。原文保留作为抓取依据。
 
 日期：2026-12-25
 
@@ -409,9 +410,9 @@ SHA 为逐包 `[1 字节长度][payload]` 拼接后 sha256 的前 16 位十六�
 
 其他观察：
 
-- 上述序列均为一次 `kickoff`：`ctrl_flags=0x60, msg_flags=0x00`；各包 qcom 描述头中的 wait 字节为 `0x40`，最后一包 wait 为 `0x00`（timing-switch 与 compensation 一致）。
-- compensation 序列末尾本身已带一包 `FF 5A A5 00`（回到页 00）。
-- 普通刷新率切换日志中**没有**额外发送 `qcom,mdss-dsi-adfr-min-fps-*` 命令；本次只在手动写 `/sys/kernel/oplus_display/min_fps`（首次 60 Hz 抓取）时看到 `qcom,mdss-dsi-adfr-min-fps-0-command`（3 包：页 2d `83 01 00` 后回页 00）。
+- timing-switch 为一次 `kickoff`（`ctrl_flags=0x60, msg_flags=0x00`，各包 flags `0x40` 为 `BATCH_COMMAND`、末包 `0x00`）；compensation 为两次 kickoff：先 101/98 包（同上），再单包 4 B 的 `04 FF 5A A5 00`（flags `0x20`=`CMD_DMA_SCHED`，`ctrl_flags=0x160`），对应 DT 注释 `wait for te and blocking one frame` 与 `dma-schedule-line=1`/`window=10`。compensation 完整序列为 102/99/102/99/99 包、385/377/385/377/377 B（sha256[:16] 依次 `6023a89c904cfd89`/`280ac541f469b0e2`/`e4c5c75bbc0812df`/`430346a75a7a4c52`/`a99ef7bd1558a4aa`）；本页表格与原解码只统计了首个 kickoff（98/101 包），因此曾误报“多一包”，详见 Part 5 §1。
+- 所有包的 `post_wait_ms` 均为 0：qcom 描述头中 `data[3]` 是 `msg.flags`（`0x40=BATCH_COMMAND`、`0x20=CMD_DMA_SCHED`），`data[4]` 是 `post_wait_ms`，不是 wait 字节，不存在逐包延时。
+- 普通刷新率切换日志中**没有**额外发送 `qcom,mdss-dsi-adfr-min-fps-*` 命令；本次只在手动写 `/sys/kernel/oplus_display/min_fps`（首次 60 Hz 抓取）时看到 `qcom,mdss-dsi-adfr-min-fps-0-command`（3 包：页 2d `83 01 00` 后回页 00）。抓取条件固定为 `min_fps=目标`（timing-switch 自身写页 2d min-fps 寄存器），未覆盖 `min_fps<目标`、ADFR 动态降频或长时间静止画面。
 
 ### 4. 与主线 AD296 驱动对照
 
@@ -420,41 +421,40 @@ SHA 为逐包 `[1 字节长度][payload]` 拼接后 sha256 的前 16 位十六�
 #### 4.1 命令序列
 
 - `timing_switch_60/90/120/144_cmds`：包数（7/6/7/6）、payload 字节（21/19/21/19）与 sha 均与厂商运行时**完全一致**。
-- `compensation_60/90/120/165_cmds`：去掉驱动程序数组末尾追加的那一包 `04 FF 5A A5 00` 后，包数、payload 字节与 sha 与厂商运行时**逐字节一致**；也就是说主线数组比厂商实际发送多一个尾部 `FF 5A A5 00` 页复位包（厂商序列自身末尾已经有一包 `FF 5A A5 00`）。
+- `compensation_60/90/120/144/165_cmds`：主线五个 compensation 数组与厂商 DT 逐字节完全一致（含最后 `flags=0x20` 的 `04 FF 5A A5 00` 包），也与厂商完整运行时序列（两个 kickoff 合计）逐字节一致；**不存在多余包，不要删除**（M40 复核，详见 Part 5 §1/§6）。原表把解码只统计到的第一个 kickoff（101/98 包）当成完整序列，故误报“多一包”。
 
-| 驱动数组 | 驱动包数/字节 | 厂商实测包数/字节 | 差异 |
-| --- | --- | --- | --- |
-| `compensation_60_cmds` | 102 / 385 | 101 / 381 | 多 1 包 `04 FF 5A A5 00`（4 B） |
-| `compensation_90_cmds` | 99 / 377 | 98 / 373 | 同上 |
-| `compensation_120_cmds` | 102 / 385 | 101 / 381 | 同上 |
-| `compensation_144_cmds` | 99 / 377 | 未抓取 | 无厂商运行时对照（未抓 165→144） |
-| `compensation_165_cmds` | 99 / 377 | 98 / 373 | 多 1 包 `04 FF 5A A5 00`（4 B） |
-
-- 主线 `compensation_144_cmds` 同样以额外 `FF 5A A5 00` 结尾，推测应与其他 compensation 数组一致地去掉最后一包，但缺少厂商 165→144 抓取直接佐证。
+| 驱动数组 | 驱动 / DT / 完整运行时包数·字节 | 说明 |
+| --- | --- | --- |
+| `compensation_60_cmds` | 102 / 385（DT 与完整运行时一致） | 第 2 个 kickoff 为单包 `04 FF 5A A5 00`（flags=0x20 CMD_DMA_SCHED） |
+| `compensation_90_cmds` | 99 / 377（一致） | 同上 |
+| `compensation_120_cmds` | 102 / 385（一致） | 同上 |
+| `compensation_144_cmds` | 99 / 377（DT 一致） | 165→144 无运行时抓取（144→165 由 `rate-165` 覆盖）；按规则与 DT 推导为 compensation |
+| `compensation_165_cmds` | 99 / 377（一致） | 同上 |
 
 #### 4.2 切换规则选择
 
 - 主线现状：`oneplus_ad296_rate_multi()` 在 `ctx->timing_switch_compensation` 为真且存在 compensation 时发送 compensation，否则有 `timing_switch` 就发 timing-switch，165（无 timing-switch）回退到 `oneplus_aa601_rate_multi()`。
   - sysfs `timing_switch_compensation` 默认关闭，`prepare()` 保留速率切换只有置位后才走 compensation；置位后所有档位都走 compensation。
   - 这与抓取到的厂商行为不一致：厂商按“源/目标是否涉及 165 Hz”在普通 timing-switch 与目标 compensation 之间动态选择，且进入 165 Hz 发送的是 165 compensation，不会回退到 AA601 写 `89 00 00` 的速率命令。
-- 主线现状：每次速率切换后，只要该档有 `min_fps5`（60/90/120），`oneplus_ad296_rate_multi()` 都会追加 `adfr-min-fps-5` 命令并置 `ctx->adfr_min_fps = 5`。
-  - 抓取中所有正常速率切换均未出现该 ADFR min-fps DSI 命令（仅手动写 `min_fps` 时出现 `adfr-min-fps-0-command`）。
+- 主线现状：每次速率切换后，只要该档有 `min_fps5`（60/90/120），`oneplus_ad296_rate_multi()` 都会追加 `adfr-min-fps-5` 命令并置 `ctx->adfr_min_fps = 5`（源码注释 `aa601.c:89-92` 明确这是有意设计：静态画面降到 1 Hz，144/165 无 floor）。
+  - 抓取中所有正常速率切换均未出现该 ADFR min-fps DSI 命令（仅手动写 `min_fps` 时出现 `adfr-min-fps-0-command`）。抓取固定 `min_fps=目标`，timing-switch 自身写页 2d min-fps 寄存器（60: `83 01 00`、90: `85 00 00`、120: `83 00 00`、144: `87 00 00`，对应各 mapping table index 0）；抓取未覆盖 `min_fps<目标`、ADFR 动态降频、长时间静止画面，且 oplus_adfr 源码本地缺失，因此移除 min-fps-5 不具可验证安全性（Part 5 §2）。
 
 #### 4.3 发送方式
 
-- 厂商把整段序列作为单次 kickoff 发送（`ctrl_flags=0x60, msg_flags=0x00`），描述头 wait 多为 `0x40`、末包 `0x00`。
-- 主线 `oneplus_ad296_seq_multi()` 按 `[长度][payload]` 逐包调用 `mipi_dsi_dcs_write_buffer_multi()`；保留速率切换在 `oneplus_aa601_prepare()` 中临时置 `MIPI_DSI_MODE_LPM`（LP 模式）发送，且未按 wait 字节插入延时。抓取日志不能确认 wait 字节与 HS/LP 的对应语义，也不能确认原厂是否真的逐包延时；但原厂在单次 kickoff 中携带 `0x40` wait，与主线在 LP 下连续发送存在差异，需要结合厂商驱动源码或真机确认。
+- 厂商把整段序列作为 FIFO 批处理 kickoff 发送（`ctrl_flags=0x60, msg_flags=0x00`，各包 flags `0x40`=`BATCH_COMMAND`、末包 `0x00`）；compensation 末包 `04 FF 5A A5 00` 再以 `0x20`=`CMD_DMA_SCHED` 单独 kickoff（DT `qcom,mdss-dsi-dma-schedule-line=<1>`、`window=<10>`，对应注释 `wait for te and blocking one frame`）。`post_wait_ms` 全为 0，不存在逐包延时；旧记录把 `0x40` 当 wait 字节是误读。
+- DT 状态声明：timing-switch 为 `dsi_hs_mode`，compensation 为 `dsi_hs_sync2_mode`，ADFR min-fps 为 `dsi_hs_mode`；`dsi_hs_sync2_mode` 的 oplus 解析源码本地缺失，精确语义无法源码核实，但命名明确不是 LP。
+- 主线 `oneplus_ad296_seq_multi()` 按 `[长度][payload]` 逐包调用 `mipi_dsi_dcs_write_buffer_multi()`；保留速率切换在 `oneplus_aa601_prepare()` 中临时置 `MIPI_DSI_MODE_LPM`（LP 模式）发送（`MIPI_DSI_MSG_USE_LPM`，msm host 对非 LPM 才切 HS），逐包发送、无 FIFO batch、末包无 DMA 调度语义。发送方式差异确凿，但离线无法证明改为 HS/批处理安全，需真机/驱动能力评估（Part 5 §3）。
 
 ### 5. 后续修改与 0022 实现情况
 
 以下为基于本次抓取的改进建议；其中第 1 项已由 `0022` 实现（见 Part 4），其余未改动；实施前需在真机验证。
 
 1. **【0022 已实现，见 Part 4】** 将 AD296 的速率切换选择改为厂商规则：记录切换前速率，若源或目标为 165 Hz 发送目标 timing 的 compensation，否则发送目标 timing 的 timing-switch；进入 165 Hz 统一走 `compensation_165_cmds`，去掉对 AA601 rate 命令的回退。可保留 `timing_switch_compensation` 作为调试绕过项或改为内部状态。
-2. 删除 `compensation_60/90/120/144/165_cmds` 末尾多余的 `04 FF 5A A5 00` 包（vendor 序列最后已有一包 `FF 5A A5 00`）。`compensation_144` 待补抓 165→144 后确认。
-3. 评估移除 `oneplus_ad296_rate_multi()` 中每次切换后无条件追加的 `adfr-min-fps-5`，仅在显式 `adfr_min_fps` 控制或厂商等价状态机触发时发送；需真机验证移除后 60/90/120 Hz 的 ADFR 低帧率行为。
-4. 确认 timing-switch/compensation 的发送模式：核实 wait `0x40` 的含义及原厂 kickoff 的 HS/LP 状态；如需要，匹配原厂的 HS 发送或按包插入等待。抓取日志显示常规 timing-switch 与 compensation 的 wait 字节和 kickoff `ctrl_flags` 相同（`0x40` / `0x60`，`msg_flags=0x00`）；两者 DTBO 描述符中 `dsi_hs_mode` 与 `dsi_hs_sync2_mode` 的状态差异无法从本次日志直接观察，需结合厂商驱动源码确认。
+2. **【不成立/撤销，M40 复核】** 原建议“删除 `compensation_60/90/120/144/165_cmds` 末尾多余的 `04 FF 5A A5 00` 包”——DT 每个 compensation 块末尾均有该包（flags=0x20 CMD_DMA_SCHED，单独 kickoff 做 wait for te/blocking one frame），主线数组与 DT 和完整运行时逐字节一致，**不要删除**（Part 5 §1）。
+3. **【不明确安全，保持现状】** 评估移除 `oneplus_ad296_rate_multi()` 中每次切换后无条件追加的 `adfr-min-fps-5`，仅在显式 `adfr_min_fps` 控制或厂商等价状态机触发时发送；主线追加行为有源码注释明确为有意设计（1 Hz floor），抓取固定 `min_fps=目标`、未覆盖 `min_fps<目标`/ADFR，且 oplus_adfr 源码本地缺失，移除不具可验证安全性；需真机或厂商源码后再决定（Part 5 §2）。
+4. **【已修正标志语义】** 核实 `0x40` 不是 wait 字节而是 `MIPI_DSI_MSG_BATCH_COMMAND`、`0x20` 是 `MIPI_DSI_MSG_CMD_DMA_SCHED`，`post_wait_ms` 全 0；DT 声明 timing-switch=`dsi_hs_mode`、compensation=`dsi_hs_sync2_mode`（sync2 的 oplus 源码本地缺失）。主线 retained 走 LP 逐包、无 batch/DMA 调度；离线不证明改为 HS/批处理安全，保留为真机/驱动能力待验证项。
 5. **【已随文档合并完成】** 同步更新原 `notes/ad296-remaining-display.md`（现为 Part 2）第 2.2、3、4 节里已被本次抓取取代的疑问（compensation 与 timing-switch 是替代而非串联、165 Hz 走 compensation、`adfr-min-fps-5` 行为、发送模式）；Part 2 已加注指向 Part 4。
-6. 补充缺失抓取：165↔144 两个方向（含 `compensation_144`）、手动 `min_fps` 写入在各档位实际发出的 ADFR 命令序列、以及冷启动/亮屏首次进入各档的选择。
+6. 补充缺失抓取：165→144（`compensation_144` 与 DT 一致但无运行时抓取；144→165 已由 `rate-165` 覆盖）、各档冷启动首次进入、手动 `min_fps` 写入在各档位实际发出的 ADFR 命令序列、`min_fps<目标`/ADFR 动态降频，以及运行时实际使用的 120 timing 节点（`sdc_fhd_120` vs `oplus_fhd_120`）。
 
 ### 6. 验证与局限
 
@@ -495,24 +495,25 @@ SHA 为逐包 `[1 字节长度][payload]` 拼接后 sha256 的前 16 位十六�
 | 60/90/120/144 之间 | 目标 timing-switch | 目标 timing-switch（相同） |
 | 60/90/120/144 → 165 | AA601 rate 命令回退 | `compensation_165` |
 | 165 → 60/90/120 | 目标 timing-switch | 目标 compensation（60/90/120） |
-| 165 → 144 | 目标 timing-switch | `compensation_144`（未抓取，按规则推导） |
+| 165 → 144 | 目标 timing-switch | `compensation_144`（未抓取，按规则推导；与 DT 一致 99/377 B） |
 | 冷启动 120 | `timing_switch_120` | `timing_switch_120`（相同） |
 | 冷启动 165 | AA601 rate 命令回退 | `compensation_165` |
 
-165↔144 两个方向在抓取中缺失；按“任一侧为 165 Hz 用目标 compensation”规则实现，需真机确认。
+144→165 已由 `rate-165` 抓取覆盖；仅 165→144 缺失；各档冷启动首次进入也未抓取。按“任一侧为 165 Hz 用目标 compensation”规则实现，需真机确认。
 
 ### 3. 未改动项评估与建议
 
-#### 3.1 compensation 数组末尾多余的 `04 FF 5A A5 00`
+#### 3.1 compensation 数组末尾包与 DT/厂商一致（不是多余包，不得删除）
 
-- 厂商运行时下发的 compensation 序列末尾本身已有一包 `FF 5A A5 00` 页复位；当前驱动 `compensation_60/90/120/144/165_cmds` 都多出最后一包 `04 FF 5A A5 00`（4 字节，包数 +1、payload 字节 +4）。
-- 本次**未改动**：任务要求仅在“明确安全/正确”时改动，且 `compensation_144` 缺少 165→144 厂商抓取；另外改动后需要重新核对数组长度与逐包流。
-- 建议：作为独立补丁删除五个 compensation 数组末尾的额外包，并同步更新数组字节。风险较低（重复页复位通常幂等），但应先跑真机切换回归，尤其是进入/离开 165 Hz 的各方向，并在补抓 165→144 后确认 `compensation_144`。
+- M40 离线复核（Part 5 §1）：厂商 DT `dsi-panel-AD296-P-3-A0020-dsc-cmd.dtsi` 每个 compensation 块末尾均有两包 `FF 5A A5 00`：倒数第二包 flags=`0x00`，最后一包 flags=`0x20`（注释 `wait for te and blocking one frame`）。`0x20`=`MIPI_DSI_MSG_CMD_DMA_SCHED`；厂商运行时把最后一个 4 B 包作为单独 kickoff 发送（`ctrl_flags=0x160, msg_flags=0x20`）。
+- 主线 `compensation_60/90/120/144/165_cmds` 与 DT 逐字节完全一致（102/99/102/99/99 包、385/377/385/377/377 B，sha256[:16] 分别为 `6023a89c904cfd89`/`280ac541f469b0e2`/`e4c5c75bbc0812df`/`430346a75a7a4c52`/`a99ef7bd1558a4aa`）；与完整运行时序列（两个 kickoff 合计）逐字节一致。原抓取摘要与解码只统计了第一个 kickoff（101/98 包），漏掉第二个单包 kickoff，因而误判“多一包”。
+- 本次（0022 与 M40）**均未改动命令表**：不存在多余包，**不要执行删除**。真正差异是厂商把末包按 `CMD_DMA_SCHED` 单独 kickoff（DT `qcom,mdss-dsi-dma-schedule-line=<1>`、`window=<10>`），主线逐包普通发送、无 batch/DMA 调度；属于发送方式缺口，需真机/驱动能力评估。
 
 #### 3.2 每次切换后无条件追加 `adfr-min-fps-5`
 
 - 厂商抓取中正常速率切换均未出现 `adfr-min-fps-*` 命令；驱动当前在 60/90/120 Hz 目标切换后都会发送对应 `adfr-min-fps-5` 序列并把 `ctx->adfr_min_fps` 重置为 `5`（144/165 目标无此序列）。
 - 本次**未改动**：该序列会写入页 2d 的 `0x97`/`0xb1`/`0xa1`/`0xb2`/`0xbb` 等 ADFR 寄存器，移除可能改变 60/90/120 Hz 下的 ADFR 最低帧率行为；抓取未覆盖长时间 ADFR 动态降频，无法离线判定移除后显示是否等效。
+- M40 复核补充（Part 5 §2）：主线 `aa601.c:89-92` 注释明确 min-fps-5 追加是有意设计（静态画面降到 1 Hz，144/165 无 floor）；抓取固定 `min_fps=目标`、timing-switch 自身写页 2d min-fps index 0，手动写 `min_fps` 才触发 `adfr-min-fps-0`；抓取未覆盖 `min_fps<目标`/ADFR 动态降频/长时间静止画面，且 oplus_adfr 源码本地缺失，移除不具可验证安全性。
 - 建议：保持现状（避免引入未验证的 ADFR 行为变化），后续在真机上通过 `adfr_min_fps` sysfs 与 `dsi_log_switch` 对比开启/关闭该追加序列的实际面板状态，再决定是否移除。
 
 ### 4. 验证记录
@@ -522,17 +523,92 @@ SHA 为逐包 `[1 字节长度][payload]` 拼接后 sha256 的前 16 位十六�
   - `scripts/checkpatch.pl --no-tree` 检查生成的 0022 补丁：`total: 0 errors, 0 warnings, 67 lines checked`。
   - 在共享 `linux-perpetua` 树（当时 HEAD `3b0553505`；`0022` 已提交为当前 HEAD `55c180ba5`）上执行 `git apply --check` 通过（只读检查，未修改共享树）。
 - 补丁由临时副本中的完整提交经 `git format-patch` 生成，含 `Signed-off-by: AskaEth <i@yeij.top>`。
+- M40 离线复核（2026-12-25，只读，未改文件故未重跑编译/checkpatch）：以厂商 DT 与主线 `aa601.c` 数组逐包/字节/sha256 对账、并用抓取 dmesg 完整 kickoff 组合复算；结论为数组与 DT/完整运行时逐字节一致、`0022` 代码逻辑无需改动。完整证据见 Part 5。
 
 ### 5. 剩余风险与后续
 
 1. **真机未验证**：所有结论基于原厂 Android 抓取与离线编译；AD296 在主线内核上的实际切换、进入 165 Hz 与离开 165 Hz 的显示效果需真机回归。
-2. **发送模式/等待字节**：retained 切换仍在 `MIPI_DSI_MODE_LPM` 下逐包连续发送，未按原厂 kickoff 的 wait 字节插入延时；该问题与本次规则改动无关，沿用既有实现，仍需结合厂商源码或真机确认 HS/LP 与延时语义。
-3. **缺失抓取**：165↔144 两个方向、各档冷启动首次进入、手动 `min_fps` 写入在各档的 ADFR 命令序列仍缺失。
+2. **发送模式/等待字节**：`post_wait_ms` 全为 0，不存在 wait 延时差异（`0x40=BATCH_COMMAND`、`0x20=CMD_DMA_SCHED`）；真实差异是主线在 `MIPI_DSI_MODE_LPM` 下逐包发送，厂商为 HS FIFO 批处理 + 末包 `CMD_DMA_SCHED` 单独 kickoff（DT timing-switch=`dsi_hs_mode`、compensation=`dsi_hs_sync2_mode`）。未 offline 改动，需真机/驱动能力验证。
+3. **缺失抓取**：165→144（144→165 已由 `rate-165` 覆盖）、各档冷启动首次进入、手动 `min_fps` 写入在各档的 ADFR 命令序列、`min_fps<目标`/ADFR 动态降频、运行时实际选择的 120 timing 节点（`sdc_fhd_120` vs `oplus_fhd_120`）。
 4. **sysfs 语义**：`timing_switch_compensation` 由“开关 compensation 的唯一入口”变为“强制所有切换走 compensation 的调试覆盖”；默认值下行为改由厂商规则主导。本文 Part 2 §2.2 中关于该属性的旧描述已被本改动取代（Part 2 已加注说明）。
+
+## Part 5：`0022` 离线复核（M40，原 notes/display-refresh-rate-audit.md）
+
+> 合并说明：以下为 2026-12-25 M40 只读调研的完整记录，保留全部证据、源码行号、sha256 与未决项。其中 §6 列出的修订已落入上文 Part 3/4；本部分保留原始表述作为审计记录。
+
+### 范围与纪律
+- 全程只读：未修改、增加或删除仓库内任何文件；worktree wt-40 保持零提交、工作区干净。
+- 已读：本地 `.summary/PLK110-denial/android-refresh-capture/*`、`notes/display.md` Part 2–4、`patches/0022-ad296-refresh-rate-rules.patch`；WSL `$WORKSPACE/linux-perpetua`（分支 `plk110`，HEAD `55c180ba5`）；OnePlus OSS 参考树 `$WORKSPACE/refs/op15-modules`（HEAD `4c03af1`，含 `display-devicetree/oplus/panel/dsi-panel-AD296-P-3-A0020-*.dtsi` 与 `display-drivers/msm/dsi/*`）。
+- 未运行真机、未 push、未拉取网络对象。
+- 注意：任务上下文提到的 `notes/ad296-refresh-rate-capture.md` 与补丁信息中的 `notes/ad296-refresh-rate-impl.md` 均不存在，内容已合并进 `notes/display.md` Part 3/4。
+
+### 1. compensation 数组末尾 `04 FF 5A A5 00`：不是多余包，不能删除
+证据：
+- 厂商 DT `dsi-panel-AD296-P-3-A0020-dsc-cmd.dtsi` 每个 compensation 块末尾都有两包 `FF 5A A5 00`：倒数第二包 flags=0x00（如 120 Hz 第 186 行），最后一包 flags=0x20（第 188 行），中间注释为 `/* wait for te and blocking one frame */`。120/90/60/144/165 五个块一致（第 186/188、784/786、1388/1390、1986/1988、2408/2410 行）。
+- DT flags 含义来自厂商解析器 `vendor/qcom/opensource/display-drivers/msm/dsi/dsi_panel.c:2679,2682`：`data[3]` -> `msg.flags`，`data[4]` -> `post_wait_ms`；`dsi_panel.h:44-45`：`0x20 = MIPI_DSI_MSG_CMD_DMA_SCHED`，`0x40 = MIPI_DSI_MSG_BATCH_COMMAND`。
+- 主线数组（`panel-oneplus-infiniti-aa601.c:397-620`）与 DT 逐字节完全一致：compensation 60/90/120/144/165 = 102/99/102/99/99 包、385/377/385/377/377 B；按 `[len][payload]` 计算的 sha256[:16] 分别为 `6023a89c904cfd89` / `280ac541f469b0e2` / `e4c5c75bbc0812df` / `430346a75a7a4c52` / `a99ef7bd1558a4aa`。
+- 厂商运行时 compensation 实际是两个 kickoff（以 `trans-165-to-120-dmesg.txt:120-122` 为例）：先 101 包 `ctrl_flags=0x60, msg_flags=0x00`（60/120 为 101 包、90/165 为 98 包），再单发 1 包 4 B 的 `39 00 00 20 00 00 04 FF 5A A5 00`（`ctrl_flags=0x160, msg_flags=0x20`）。把第二 kickoff 计入后，运行时完整序列与主线数组完全一致：`trans-165-to-120` 102/385 sha `e4c5c75bbc0812df`、`rate-60-from165` 102/385 sha `6023a89c904cfd89`、`trans-165-to-90` 99/377 sha `280ac541f469b0e2`、`rate-165`（即 144→165）99/377 sha `a99ef7bd1558a4aa`；90/120/60/165 进入方向同样匹配。
+- 原抓取摘要和 `decoded-switch-commands.txt` 只统计了第一个 kickoff（101/98 包），漏掉第二个单包 kickoff，因而误判主线“多一包”。这是解码口径问题，不是数组多包。
+结论：**保留全部末尾包；不要执行 Part 3 §5 第 2 条或 Part 4 §3.1 的删除建议。** 真正差异是厂商把最后这包按 `CMD_DMA_SCHED` 单独 kickoff（DT 顶层 `qcom,mdss-dsi-dma-schedule-line=<1>`、`qcom,mdss-dsi-dma-schedule-window=<10>`，DT 第 22-23 行；厂商 `dsi_display.c:899-904` 映射为 `DSI_CTRL_CMD_CUSTOM_DMA_SCHED`），用于“wait for te and blocking one frame”。主线 `oneplus_ad296_seq_multi()`（`aa601.c:709-724`）逐包普通发送，无法表达 batch 和末包 DMA 调度；这属于发送方式缺口，需要真机/驱动能力评估，不能靠删包“对齐”。
+
+### 2. 每次切换后追加 `adfr-min-fps-5`
+证据：
+- 主线 `adfr_min_fps_5_60_120_cmds` / `_90_cmds`（`aa601.c:384-396`）与 DT 60/90/120 timing 的 `adfr-min-fps-5` 逐字节一致（6/18、7/21、6/18 B）；60/90/120 的 `adfr-min-fps-0..4` 寄存器值也与 DT 一致。
+- 主线 `oneplus_ad296_rate_multi()` 在 60/90/120 目标及所有 compensation 后追加 min-fps-5 并置 `ctx->adfr_min_fps=5`（`aa601.c:1233-1236`）。源码注释（`aa601.c:89-92`）明确这是有意设计：静态画面降到 1 Hz，144/165 无 floor。
+- 抓取中所有正常切换（settings 同时设 `min_refresh_rate=peak_refresh_rate=目标`，并写 `/sys/kernel/oplus_display/min_fps=目标`）均未出现 `adfr-min-fps-*` 命令；timing-switch 本身已写页 2d min-fps 寄存器（60: `83 01 00`、90: `85 00 00`、120: `83 00 00`、144: `87 00 00`，对应各 mapping table 的 index 0）。首次 60 抓取 `rate-60-dmesg.txt:36` 仅在手动写 min_fps 时出现 `adfr-min-fps-0-command`（3 包）。
+- 因此可确认：在这组“min_fps=目标刷新率”的抓取条件下，厂商由 timing-switch 写 min-fps 寄存器，ADFR 框架只在 min_fps 变化时发送 `adfr-min-fps-N`；未见 min-fps-5。但抓取**没有覆盖** `min_fps < 目标`、ADFR 动态降频、长时间静止画面等场景；且 `oplus_adfr.c`/`oplus_display_parse.c` 等 oplus 源码对象在本地 partial clone 中缺失（offline 禁止 lazy fetch），无法从源码确认厂商是否在其它状态发送 min-fps-5。
+结论：**移除 min-fps-5 无法离线证明安全，保持现状。** 可在 Part 4 记录：主线追加行为相对抓取到的切换序列存在差异（抓取条件固定的 min_fps=目标）；需要真机对比（开启/关闭追加序列、以及 min_fps 设低值）或取得厂商 oplus_adfr 源码后再决定。另注意 DT 还存在第六个节点 `timing@oplus_fhd_120`（h-sync-skew=2，min-fps-5 只有 3 包 `83 77 00`+页复位）；主线采用 `timing@sdc_fhd_120`（6 包），抓取日志无法区分运行时用了哪个 120 节点，但两者 timing-switch-command 相同。
+
+### 3. HS/LP 发送模式与 wait 字节
+证据：
+- qcom 描述头字节语义已由厂商源码确认：`dsi_panel.c:2679` `data[3]` 是 `msg.flags`，`:2682` `data[4]` 是 `post_wait_ms`。DT 中所有 compensation/timing-switch 包的 `post_wait_ms` 均为 0。**旧笔记把 `0x40` 当 wait 字节是误读：`0x40` 是 `MIPI_DSI_MSG_BATCH_COMMAND`，`0x20`（最后一包）是 `MIPI_DSI_MSG_CMD_DMA_SCHED`；不存在逐包延时。**
+- DT 状态声明（`dsi-panel-AD296-P-3-A0020-common.dtsi:280,294`）：`timing-switch-command-state = "dsi_hs_mode"`，`timing-switch-compensation-command-state = "dsi_hs_sync2_mode"`；ADFR min-fps 命令均为 `dsi_hs_mode`（`dsc-cmd.dtsi:3323-3328` 等）。
+- 厂商 `dsi_panel_tx_cmd_set()`（`dsi_panel.c:682-683,698-699`）只有 state == LP 才加 `MIPI_DSI_MSG_USE_LPM`；通用解析 `dsi_panel.c:2797-2799` 将 `dsi_hs_mode` 映射为 HS；`dsi_hs_sync2_mode` 由 `oplus_display_ops.panel_parse_cmd_sets_sub`（`dsi_panel.c:2806-2807`）处理，但该 oplus 源码不在本地 partial clone 中，精确 sync2 语义无法源码核实；不过其命名明确不是 LP。
+- 主线 retained 切换在 `oneplus_aa601_prepare()` 中强制 `MIPI_DSI_MODE_LPM`（`aa601.c:2091`）；`drm_mipi_dsi.c:456-457` 将其转为 `MIPI_DSI_MSG_USE_LPM`；msm host `dsi_host.c:2455-2456` 对非 LPM 才会 `dsi_set_tx_power_mode(0)`（HS），因此当前 retained 切换实际走 LP，且每个包独立传输，未做 FIFO batch；末包也没有 `CMD_DMA_SCHED`/DMA schedule line 语义。
+结论：**发送方式确有差异（厂商 HS + batch + 两次 kickoff；主线 LP 逐包），但离线无法证明改成 HS/批处理安全**（主线无 BATCH/CMD_DMA_SCHED 标志；改 mode 还牵涉 prepare 阶段 DSI host 状态）。保留为真机待验证项，不在 0022 改代码。
+
+### 4. 抓取覆盖补充
+- 原始抓取顺序 60→90→120→144→165 为顺序切换：`rate-165-dmesg.txt` 实际覆盖 **144→165**（已匹配 comp_165）。因此缺失的只是 **165→144** 方向；`compensation_144` 已与 DT 逐字节匹配（99/377 B），不再只是“推测去尾包”，但缺少运行时直接证据。
+- 缺失：165→144、各档冷启动首次进入、各档手动 min_fps 写入序列、min_fps 低于目标/ADFR 动态降频、运行时实际选择的 120 timing 节点。
+- `rate-60-dmesg.txt` 首次 60 抓取只有手动 min-fps-0 命令、无 timing-switch；60 Hz 切换证据用 `rate-60-from120`/`rate-60-from165`。
+
+### 5. 对 patch 0022 的建议
+- **代码逻辑无需改动，也没有“明确安全”的代码改动**：切换规则（源/目标涉及 165 即发目标 compensation，否则发目标 timing-switch；冷启动 prev=NULL；sysfs 调试覆盖；AA601/AC180 路径不变）与 DT/抓取证据一致。
+- 唯一明显过时的是提交信息段落（`patches/0022-ad296-refresh-rate-rules.patch:29-31`）：它说数组带“extra trailing page-reset packet”且记录在 `notes/ad296-refresh-rate-impl.md`（文件不存在）。建议后续 rebase/重发时仅改文字为：
+  `The compensation arrays match the vendor DT byte for byte, including the final page-reset packet that the vendor sends as a separate DMA-scheduled kickoff. The switch still appends adfr-min-fps-5 as before; both are left unchanged and recorded in notes/display.md Part 4 for a separate change.`
+- 不要删除任何 compensation 数组尾部包；不要 offline 改 HS/LP 或移除 min-fps-5。
+
+### 6. 建议的 notes/display.md 文本修订（本次因只读未落地）
+1) Part 2 §4 风险 1：把“部分包带 0x40/0x20 wait 字节、未插入延时”改为“qcom 头第 4 字节是 msg.flags 不是 wait：0x40=BATCH_COMMAND，0x20=CMD_DMA_SCHED；所有包 post_wait_ms=0；厂商为 FIFO 批处理+末包 DMA 调度 kickoff，主线逐包发送，详见 Part 4”。
+2) Part 2 §4 风险 2：补充“DT 明确 timing-switch=dsi_hs_mode、compensation=dsi_hs_sync2_mode（sync2 的 oplus 解析源码本地缺失）；主线 retained 仍为 LPM，差异见 Part 4”。
+3) Part 3 §3“其他观察”：改为“timing-switch 为一次 kickoff（ctrl_flags=0x60, msg_flags=0x00，各包 flags=0x40 为 BATCH_COMMAND，末包 flags=0x00）；compensation 为两次 kickoff：先 101/98 包（同上），再单包 4 B FF 5A A5 00（flags=0x20 CMD_DMA_SCHED，ctrl_flags=0x160），对应 DT 注释 wait for te and blocking one frame 与 dma-schedule-line=1/window=10。compensation 完整序列为 102/99/102/99/99 包、385/377/385/377/377 B（sha 6023.../280a.../e4c5.../4303.../a99e...）；原解码只计首个 kickoff，故曾误报多一包。所有包 post_wait_ms=0，无 wait 字节。”
+4) Part 3 §4.1：整段替换为“主线五个 compensation 数组与 DT 完全一致（含最后 flags=0x20 包），与完整运行时序列逐字节一致；不存在多余包、不要删除。compensation_144 与 DT 一致，但 165→144 无运行时抓取（144→165 由 rate-165 覆盖）。”
+5) Part 3 §4.2 第 2 条：补充“抓取固定 min_fps=目标，timing-switch 自身写 index 0；手动 min_fps 写入触发 adfr-min-fps-0。主线追加 min-fps-5（1 Hz floor）有源码注释明确为有意设计；抓取未覆盖 min_fps<目标/ADFR，移除不具可验证安全性。”
+6) Part 3 §4.3：改为“厂商 HS 批处理（0x40 BATCH_COMMAND，一次 FIFO kickoff）+ compensation 末包 0x20 CMD_DMA_SCHED 单独 kickoff（line 1/window 10）；DT 声明 timing-switch=dsi_hs_mode、compensation=dsi_hs_sync2_mode、adfr-min-fps=dsi_hs_mode；post_wait_ms 全 0。主线 retained 置 MIPI_DSI_MODE_LPM→USE_LPM→msm host 走 LP，逐包发送，无 BATCH/DMA 调度。旧笔记的‘wait 0x40/按 wait 延时’为误读；HS 改动需真机验证。”
+7) Part 3 §5 建议 2：标为“不成立/撤销（DT 与完整运行时均含末包）”；建议 3 标为“不明确安全，保持现状，待真机/厂商 oplus_adfr 源码”；建议 4 更新为上述 flags/HS 结论；建议 6 更新为“165→144、冷启动、手动 min_fps、min_fps<目标/ADFR；以及运行时 120 节点选择”。
+8) Part 4 §2：165→144 行改为“未抓取（按规则+DT 推导为 compensation_144，99/377 B 与 DT 一致）”；表下说明改为“144→165 已由 rate-165 抓取；仅 165→144 缺失；冷启动未抓取”。
+9) Part 4 §3.1：标题与正文改为“compensation 末尾包是 DT 最后一包（flags=0x20 CMD_DMA_SCHED，单独 kickoff 做 wait for te/blocking one frame）；主线数组与 DT/完整运行时逐字节一致，无多余包；不要删除。差异在于主线缺少 batch/DMA scheduling，需真机评估。”
+10) Part 4 §3.2：补充源码注释与抓取 min_fps=目标的限制；结论保持“未改动，需真机/源码确认”。
+11) Part 4 §5.2：改为“post_wait_ms 全为 0，无 wait 延时差异；真实差异是 LP 逐包 vs 厂商 HS FIFO 批处理+末包 CMD_DMA_SCHED；未 offline 改动，需真机验证。”
+12) Part 4 §5.3：改为“165→144、各档冷启动、各档手动 min_fps、min_fps<目标/ADFR；144→165 已抓取。”
+13) Part 4 §4 验证记录：补充本次离线复核（DT vs 主线逐字节/包数/字节/sha；dmesg 完整 kickoff 组合 vs 主线 sha；未改文件故未重跑编译/checkpatch）。
+
+### 7. 明确未能离线核实的项
+- `dsi_hs_sync2_mode` 的 oplus 解析/发送精确语义（oplus 源码对象缺失）；
+- 厂商 ADFR 状态机何时发送 min-fps-5（oplus_adfr 源码缺失；抓取只覆盖 min_fps=目标）；
+- 165→144 运行时行为、各档冷启动、min_fps 低值/ADFR 动态降频；
+- 主线改 HS/批处理/末包 DMA 调度后的面板实际行为；
+- 运行时实际使用的 120 timing 节点（`sdc_fhd_120` vs `oplus_fhd_120`）。
+
+### 8. 交付状态
+只读调研完成；未产生仓库文件/提交，未运行设备，未 push。以上修订文本可直接由后续写手落到 `notes/display.md`（及可选提交信息修正）。
+
+---
 
 ## 附录：刷新率命令逐包解码
 
 > 以下为原 `notes/ad296-refresh-rate-commands.txt` 的逐包解码输出（仅命令字节与抓取标签文件名）。
+> 注意：本附录只统计第一个 kickoff（compensation 为 98/101 包）；厂商完整 compensation 还包含紧随其后的第二个单包 4 B `04 FF 5A A5 00` kickoff（flags=0x20 CMD_DMA_SCHED），完整序列为 102/99/102/99/99 包（见 Part 3 §3、Part 4 §3.1 与 Part 5 §1）。原始抓取数据保留如下，未改写。
 
 ```text
 rate-60-from120-dmesg.txt: qcom,mdss-dsi-timing-switch-command, packets=7, bytes=21, sha=996c4c62ca03fd4c
@@ -568,3 +644,5 @@ trans-120-to-90-dmesg.txt: qcom,mdss-dsi-timing-switch-command, packets=6, bytes
 trans-90-to-60-dmesg.txt: qcom,mdss-dsi-timing-switch-command, packets=7, bytes=21, sha=996c4c62ca03fd4c
   FF 5A A5 00 | 60 00 | 7D 00 | FF 5A A5 2D | 83 01 00 | F2 01 | FF 5A A5 00
 ```
+
+---

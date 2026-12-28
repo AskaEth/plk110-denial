@@ -2,12 +2,12 @@
 
 最后更新：2026-12-25
 
-本文件合并原 `notes/touch-input.md`、`notes/peripherals.md`、`notes/color-calibration.md` 与 `notes/android-vendor-baseline.md`，保留全部审计证据、命令与隐私规则。
+本文件合并原 `notes/touch-input.md`、`notes/peripherals.md`、`notes/color-calibration.md`、`notes/android-vendor-baseline.md` 与 `notes/camera-lsc.md`，保留全部审计证据、命令与隐私规则。
 
 - **Part 1**：触摸、侧键、振动、红外、指纹等输入设备审计
 - **Part 2**：摄像头 / 传感器 / 充电 / 指纹 / USB-C 外设审计
 - **Part 3**：相机与显示原厂校色数据调查
-- **Part 4**：运行中 Android 厂商侧只读基线
+- **Part 4**：运行中 Android 厂商侧只读基线；**Part 5**：相机 EEPROM / LSC 离线解码（原 `notes/camera-lsc.md`，M41）
 
 ## Part 1：触摸与输入设备（原 notes/touch-input.md）
 
@@ -457,7 +457,7 @@ modinfo -F alias /usr/lib/modules/$(uname -r)/kernel/drivers/media/i2c/imx906.ko
 #### 1.2 相机
 
 - **persist 每机标定齐全但为私有/未文档化格式**：`/mnt/vendor/persist/camera/` 有 4 颗摄像头的 EEPROM 镜像（主/长焦各 32 767 B、超广角 16 383 B、前摄 8 447 B）及 `rear_*_camera_eeprom_data.bin` 镜像副本、AF/对焦 DAC、模组信息与二维码、LED、立体视觉/防抖、光谱与 ToF 等标定。原始文件与二维码/SN 都不得公开。
-  - EEPROM 头之后（四颗均在 `0xd0` 起）可识别出 17 列镜头阴影（LSC）节点：每节点 5 字节 = 4 个低 8 位 + 1 个高 2 位打包字节（4 路 10-bit，约 0–1023），首行/次行呈对称的亮度渐变；行间及后续还有多个标定块与分隔字节，完整布局与各光照分块仍需对照厂商 HAL 或实测确认。
+  - EEPROM 头之后（四颗均在 `0xd0` 起）可识别出 17 列镜头阴影（LSC）节点：每节点 5 字节 = 4 个低 8 位 + 1 个高 2 位打包字节（4 路 10-bit，约 0–1023），首行/次行呈对称的亮度渐变；`0xd0–0x524` 的完整 LSC 布局（13 行×17 列×4 通道 10-bit、MSB-first 打包、每 3 行 1 字节 `0xff` 页填充）、镜像映射与次级 13×17 u16 网格已在 Part 5（原 `notes/camera-lsc.md`）离线解码；4 通道 ↔ RGGB 对应、行列方向与光照分组等仍需对照厂商 HAL 或实测确认。
   - 主摄 QSC 在 `eeprom_infinitimain_eeprom.bin` 偏移 `0x2210`、长度 `0xc00`（3072 B），对应 DTBO `qsc_reg_addr = <0x2210>`、`qsc_data_size = <0xc00>`、`write_qsc_addr = <0x1000>`、`eeprom_slave_addr = <0xa0>`；主线 `imx906.c:67-69,1975-2004` 通过 DTS `qsc@2210` nvmem cell 读取并在 remosaic 模式写入 sensor `0x1000`（`imx906.c:1702-1705`）。其余三摄 DTBO 无 QSC 配置，主线 DTS 也只给主摄 `qsc` cell。QSC 是四合一像素灵敏度修正，**不是** CCM/白平衡表。
 - **模型级静态调色在 ODM**：`/odm/etc/camera/dng/ColorMatrix1/2_{infinitimain,infinititele,infinitiultrawide}.txt`（各 92 B，9 个浮点的 3×3 相机→XYZ D50 矩阵）、`ToneCurve_*`（256 对曲线点）、`D28HUESATMap_*`/`D65HUESATMap_*`（各 43 200 个数的色相/饱和度表）；`/odm/etc/camera/config/infiniti*`（JSON 调参，含 `SUPER_NIGHT_CCM`、`SUPER_NIGHT_GAMMA/GAMMAY`、`NIGHT_AI_PURERAW_ENABLE_LSC`、`SHADING_TABLE_FIX_NUM_PARAM` 等 104 项）；`CameraHWConfiguration.config`（项目 24831，预映射 `awb_parameter_infiniti*.bin` 等）；`/odm/lib64/camera/` 的 `awb_parameter_infiniti*.bin`（10–46 MB）、`com.qti.tuned.inf*.bin`（4–18 MB）、`lib{aec,af,pd}CustomParam_Cam*.bin` 等 Qualcomm/OPlus 二进制调参。
 - **DNG ColorMatrix 不能直接当 braun CCM**：它按 DNG 规范需要 `AsShotNeutral`/`ForwardMatrix` 的完整白平衡与标定流程；直接乘 XYZ→sRGB 得到的矩阵行和不为 1、非对角项过大（物理上不成立）。braun 的 `[[ccm]]` 需要白平衡后的相机 RGB→线性 sRGB 矩阵，应由实测或完整 DNG 流程推导。
@@ -534,10 +534,10 @@ QDCM 数据由 stock 的 `vendor.qti.hardware.display.color-service` / `libsdm-c
 
 | 文件 | 大小 | 格式/内容 | 主线可用性 |
 | --- | --- | --- | --- |
-| `eeprom_infinitimain_eeprom.bin` | 32 767 B | 模组头 + QR/SN + 多块标定；`0x2210` 起 0xc00 B QSC；`0xd0` 起为 4 通道 10-bit 打包的 17 列 LSC 行（见 §3.2） | 主摄 QSC 已由 `imx906.c` nvmem 读取；LSC 待解析/验证 |
-| `eeprom_infinititele_eeprom.bin` | 32 767 B | 同上结构（无 QSC）；含 LSC 与模组标定 | LSC 待解析；其余为私有 |
+| `eeprom_infinitimain_eeprom.bin` | 32 767 B | 模组头 + QR/SN + 多块标定；`0x2210` 起 0xc00 B QSC；`0xd0` 起为 4 通道 10-bit 打包的 17 列 LSC 行（见 §3.2、Part 5） | 主摄 QSC 已由 `imx906.c` nvmem 读取；LSC 与次级网格已离线解码（Part 5），待生成/验证 braun shading |
+| `eeprom_infinititele_eeprom.bin` | 32 767 B | 同上结构（无 QSC）；含 LSC 与模组标定 | LSC 已解码（Part 5）；其余为私有 |
 | `eeprom_infinitiultrawide_eeprom.bin` | 16 383 B | 同上结构（无 QSC） | 同上 |
-| `eeprom_infinitifront_eeprom.bin` | 8 447 B | 同上结构（无 QSC）；LSC 行在 `0xd0` 起连续可辨 | 同上 |
+| `eeprom_infinitifront_eeprom.bin` | 8 447 B | 同上结构（无 QSC）；LSC 行在 `0xd0` 起连续可辨 | LSC 已解码（Part 5）；其余为私有 |
 | `rear_camera_eeprom_data.bin`、`rear_second_camera_eeprom_data.bin`、`rear_third_camera_eeprom_data.bin`、`front_camera_eeprom_data.bin` | 32 767 / 16 383 / 32 767 / 8 447 B | 与上述 4 个 eeprom 文件头部/大小对应（镜像副本） | 同上 |
 | `Rear_camera_info.bin`、`Rear_second_camera_info.bin`、`Rear_third_camera_info.bin`、`Front_camera_info.bin` | 240 / 246 / 238 / 238 B | 文本键值：`SensorName`、`EepromName`、`SensorVersion`、`VCM Id`、`Lens Id`、`QrCode`、`Macro/Inf/Middle Position`、`EFL`、`Macro/Inf Distance` | `Macro/Inf Position` 可生成 braun `[focus] travel`（需按单位换算/方向验证）；`QrCode` 私有 |
 | `rear_camera_af_code.json`、`rear_second_camera_af_code.json`、`rear_third_camera_af_code.json` | 464 / 455 / 463 B | JSON：`mCameraId`（2/3/4）、`mModuleInfDac`、`mModuleMacroDac`、`mPhoneInfDac`、`mPhoneMacroDac`、重力/温度补偿、`mQrCode` | 对焦行程/温漂标定来源；设备私有，仅本机使用 |
@@ -565,7 +565,7 @@ QDCM 数据由 stock 的 `vendor.qti.hardware.display.color-service` / `libsdm-c
   value[c] = byte[c] | (((byte4 >> (6 - 2*c)) & 3) << 8)
   ```
 
-  原 LSB-first 公式（`>> (2*c)`）只在对称高字节时碰巧成立。按 MSB-first 解码后四颗摄像头 221 个节点均平滑对称、中心达 1023；完整布局、后续 13×17 u16 网格及未决问题见 [`camera-lsc.md`](camera-lsc.md)。**尚未确认**：4 通道 ↔ RGGB 对应、行列方向、u16 网格语义与光照分组；在对照 stock 效果/实测前不要按固定偏移生成 braun 标定文件。
+  原 LSB-first 公式（`>> (2*c)`）只在对称高字节时碰巧成立。按 MSB-first 解码后四颗摄像头 221 个节点均平滑对称、中心达 1023；完整布局、后续 13×17 u16 网格及未决问题见本文 Part 5（原 `notes/camera-lsc.md`）。**尚未确认**：4 通道 ↔ RGGB 对应、行列方向、u16 网格语义与光照分组；在对照 stock 效果/实测前不要按固定偏移生成 braun 标定文件。
 - 主摄 QSC：`eeprom_infinitimain_eeprom.bin[0x2210:0x2e10]`（3072 B）。`panel-dtbo/entry0.dts:21349-21692` 的 `qcom,eeprom0`/`cam-sensor0` 给出 `enable_qsc_write_in_advance=1`、`qsc_reg_addr=0x2210`、`eeprom_slave_addr=0xa0`、`qsc_data_size=0xc00`、`write_qsc_addr=0x1000`；`linux-perpetua/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts:1306-1342` 的 `eeprom@50` + `camera_main_qsc: qsc@2210` 与之对应。QSC 是 sensor 内部四像素灵敏度修正，不是色彩矩阵，已由主线 `imx906.c` 处理。
 - 其余标定块（AWB/CCM/PD/AF 等）在 EEPROM 后的位置与编码未在 vendor OSS 中定义；Qualcomm/OPlus 的 `libmmcamera_*`/`com.qti.sensormodule.*` 与 `awb_parameter_*` 二进制才是其消费方。
 
@@ -630,8 +630,8 @@ su -c 'xxd -s 0x2210 -l 16 /mnt/vendor/persist/camera/eeprom_infinitimain_eeprom
 # 解码一个 EEPROM LSC 节点（5 字节 → 4×10-bit；合成示例，实际从本地文件读取）
 python3 - <<'EOF'
 b = bytes([0x12, 0x34, 0x56, 0x78, 0x9b])   # 合成字节，非设备数据
-v = [b[i] + (((b[4] >> (2*i)) & 3) << 8) for i in range(4)]
-print(v)                                      # [786, 564, 342, 584]
+v = [b[i] | (((b[4] >> (6 - 2*i)) & 3) << 8) for i in range(4)]   # MSB-first（见 §3.2 / Part 5）
+print(v)                                      # [530, 308, 598, 888]
 EOF
 
 # 当前 stock 颜色模式/亮度映射（只读）
@@ -668,7 +668,7 @@ su -c 'dumpsys SurfaceFlinger | grep -i -A8 "color modes"'
 - **QDCM 生效模式未实测**：JSON 中 `DefaultSRGB`（当前 SF 显示 303）关闭了 GC/Gamut/IGC，而 `qdcm_sRGB`/`qdcm_P3` 开启；需在真机确认 stock 实际生效的表，避免把 `Common` 表当作与 stock 完全一致的默认伽马。
 - **DPU 能力限制**：主线 DPU 只支持 PCC+GC（`sm8750_dspp_sblk`），无 IGC/3D LUT/demura/LTM/APL；`GAMMA_LUT`/`CTM` 需由合成器或一个显式的 DRM 设置路径加载，当前仓库尚无自动加载服务（0024 只提供主机端解码/LUT 生成）。
 - **面板内部 gamma 占位**：DTBO 的 `oplus,dsi-panel-gamma-compensation-command` 全零，0004 的 `gamma_compensation` sysfs 不要开启；真正面板 gamma 校准可能要通过 DPU GC/实测完成。
-- **EEPROM 完整布局未公开**：LSC 只确认了 17 列、4×10-bit 打包格式与前几行；各光照组、行间分隔和后续 AWB/CCM/PD/AF 块未完全反解，需厂商 HAL 参考或逐项对照/实测，不能凭偏移直接产出 braun 文件。
+- **EEPROM 完整布局（部分已解码，其余仍未公开）**：LSC 的 `0xd0–0x524` 完整布局（13 行×17 列×4 通道 10-bit、MSB-first 打包、每 3 行 1 字节 `0xff` 页填充）、镜像映射、主摄 QSC 与次级 13×17 u16 网格已离线解码（见 Part 5，原 `notes/camera-lsc.md`）；4 通道 ↔ RGGB 对应、行列方向、u16 网格语义/光照分组，以及后续 AWB/CCM/PD/AF 等块仍未完全反解，需厂商 HAL 参考或逐项对照/实测，不能凭偏移直接产出 braun 文件。
 - **DNG ColorMatrix 不是 braun CCM**：缺少 `AsShotNeutral`/`ForwardMatrix`，直接换算结果非物理；不能作为现成 CCM 提交。
 - **未验证项**：本次只做静态/只读检查，未在 mainline 真机上加载 GC LUT 或写入 braun 校准；所有数值/格式需真机验证后再使用。
 
@@ -1233,3 +1233,90 @@ SPI 设备：`spi15.0=cetc,rsmc`、`spi16.0=oplus,kookong_ir_spi`（红外）、
   （只列了文件名）；未读取触摸/指纹固件二进制；未读取任何序列号/chipid/MAC/IMEI/面板 SN。
 - 未复制 dmesg；未读取 `/sys/firmware/devicetree` 下全部 overlay 节点（只核对关键节点/属性）。
 - 采样是单时间点快照（电池 45–46%，有线 120 W 档充电中，无线未充、无 DP 外接、无 USB 外设）。
+
+---
+
+## Part 5：相机 EEPROM / LSC 离线解码（M41，原 notes/camera-lsc.md）
+
+> 合并说明：以下为原 `notes/camera-lsc.md` 的完整只读调查内容（M41，2026-12-25）。原文件因只读纪律最初未直接提交，后作为独立笔记入库；本次整理并入 Part 5，保留全部偏移、格式、校验与未决问题。
+
+### Scope, inputs, method
+- Input: WSL $WORKSPACE/device-backup/backup/persist.img (128 MiB ext4), opened read-only with debugfs (no -w, no mount, no writes). Device not touched.
+- Dumped only the 4 camera EEPROM files + their 4 rear_*_camera_eeprom_data.bin / front_camera_eeprom_data.bin mirrors + 4 *_camera_info.bin into WSL /tmp/m41; all analysis done there; temp dir and Termux scripts deleted afterwards.
+- Privacy: no calibration values, QR strings, SNs, lens/VCM IDs, or raw dumps are reproduced in this report. Only offsets, sizes, counts, formats, structural ranges and qualitative statistics are recorded.
+- Repo state: worktree wt-41 at snapshot b1259ba, zero commits, clean working tree. Because M41 is read-only, notes/camera-lsc.md was NOT written to the repo; this report is the sanitized content intended for that note.
+
+### 0. File identity / mirrors
+- Sizes: main 32 767 B, tele 32 767 B, ultrawide 16 383 B, front 8 447 B.
+- Mirror mapping verified by SHA-256 equality (byte-identical): rear_camera_eeprom_data.bin = main, rear_second_camera_eeprom_data.bin = ultrawide, rear_third_camera_eeprom_data.bin = tele, front_camera_eeprom_data.bin = front.
+- *_camera_info.bin keys match the existing hardware.md table (Lens/VCM IDs private; values intentionally omitted).
+
+### 1. Common EEPROM layout (all four cameras)
+- 0x00–0xcf: module header (version/IDs/lens-VCM fields; private QR/module string around 0xb0). Unchanged/unparsed.
+- 0xd0–0x524: 10-bit LSC table, 13 rows × 17 columns × 4 channels (see §2).
+- 0x525: 0xff page pad; 0x526–0x527: 2-byte block trailer 01 XX (XX varies per camera; meaning unverified, likely checksum/ID — not solved).
+- 0x528–0x5ff: 0xff padding (except main, which has a metadata block at 0x530–0x541, see §3).
+- Main only: QSC region at 0x2210–0x2e0f (0xc00 B) is present and non-zero, matching DTBO qsc_reg_addr=0x2210 / qsc_data_size=0xc00 (notes/hardware.md:569; DT §3.2).
+- Remaining regions are further calibration blocks (see §4).
+
+### 2. 10-bit LSC block — fully decoded format (all four cameras)
+Offsets are identical for main/tele/ultrawide/front:
+- 13 rows, 17 nodes/row, each node 5 bytes = 4× low-8-bit channel bytes + 1 packed high-2-bit byte. Row = 17×5 = 85 bytes.
+- Row starts: 0xd0, 0x125, 0x17a, 0x1d0, 0x225, 0x27a, 0x2d0, 0x325, 0x37a, 0x3d0, 0x425, 0x47a, 0x4d0.
+- One 0xff pad byte after every 3 rows at 0x1cf, 0x2cf, 0x3cf, 0x4cf (3 rows = 255 B, padded to 256 B). This explains the previously mysterious "separator/interleaved" bytes in notes/hardware.md:568 — the rows are NOT interleaved with other blocks.
+- Corrected packing formula (MSB-first):
+  value[c] = node[c] | (((node[4] >> (6 - 2*c)) & 3) << 8)   # c = 0..3
+  The formula currently in notes/hardware.md:560-566 uses >> (2*c) (LSB-first). That only matches palindromic high bytes (0x00/0x55/0xaa/0xff) and misdecodes rows in main/tele when byte4 is e.g. 0x6a/0x14, causing asymmetry/jumps. With MSB-first, all 221 nodes decode smoothly and symmetrically in all four cameras.
+- Verified properties:
+  - All values in 0–1023; row profiles are smooth and horizontally mirrored (mean mirror error ≈0.2–2% of full scale).
+  - Vertical profile peaks at row 6 (vertical centre); rows 0 and 12 are darkest; main/tele/ultra/front reach 1023 at the optical centre.
+  - The 4 channels are nearly grayscale: per-camera channel means differ by only ≈1–3% (front ≈2%, main ≈1%, tele ≈3%, ultrawide ≈1%). No data-only basis to assign channels to RGGB; row top/bottom and column left/right directions also indistinguishable (data symmetric).
+  - Only one 10-bit LSC map exists per EEPROM (whole-file search found no second 10-bit LSC block).
+- Sanitized parser sketch (synthetic bytes, not device data):
+  def lsc_nodes(buf):
+      off = 0xd0
+      for r in range(13):
+          row = []
+          for c in range(17):
+              n = buf[off + 5*c : off + 5*c + 5]
+              row.append([n[ch] | (((n[4] >> (6 - 2*ch)) & 3) << 8) for ch in range(4)])
+          yield row
+          off += 85
+          if r in (2, 5, 8, 11):
+              off += 1   # 0xff page pad
+
+### 3. Secondary 13×17 u16 grids — gain-like inverse shading tables
+- Tele/ultrawide/front: block at 0x600 = 3×u16 header (10, 17, 13) (front uses 9, 17, 13) + two 13×17 u16 arrays (442 B each) + trailer 01 XX at 0x97a:
+  - grid A at 0x606, grid B at 0x7c0; trailer bytes 01 ec (tele), 01 6e (ultrawide), 01 59 (front).
+- Main:
+  - metadata block 0x530–0x541: u16 fields (10, 2, 17, 13, 4, 8, 6, 2) + trailer 01 3e; 0xff pad to 0x550.
+  - pair A at 0x550 / 0x70a (442 B each), trailer 01 39 at 0x8c4.
+  - pair B at 0x940 / 0xafa, trailer 01 ?? at 0xcb4 (run ends 0xcb6).
+  - pair C at 0x2fb6 / 0x3170 with header (10, 17, 13) at 0x2fb0, trailer 01 8e at 0x332a.
+- Properties:
+  - u16 values; minimum ≈256–258 at/near optical centre (row 6, col 8; tele minimum at row 5), max at corners/edges; edge/centre ratios range ≈1.4× (tele) to ≈6.4× (ultrawide).
+  - Strongly anti-correlated with the 10-bit LSC per camera (Pearson r ≈ −0.78 … −0.92), i.e. high where raw shading is low. Minimum ≈256 = 1.0 strongly suggests Q8.8 fixed-point LSC gain, but normalisation/consumer semantics are unconfirmed.
+  - Two arrays per block are near-identical for main/front (≈0.5–0.7% mean relative diff) but differ for tele (≈13%) and ultrawide (≈24%); possible meaning = two colour channels or two illuminants, not determinable offline.
+  - Main pair A and pair B are nearly identical to each other (≈0.45%, likely duplicate/copy), while pair C differs ≈6% from A/B (possibly a second illuminant).
+  - No colour-temperature tags or illuminant index found in these blocks/headers.
+- Interpretation for braun: geometry matches braun's fixed 17 columns × 13 rows = 221 nodes row-major corner-to-corner (phonewave/services/camera/braun/src/camera.rs:169-171, profile.rs:74-80, isp.rs:132-195). The u16 grids are plausible ready-made gain tables (divide by 256), and the 10-bit block is raw shading. However channel order (RGGB), orientation, illuminant grouping and whether stock uses the 10-bit vs u16 tables remain open — do not generate a device braun/<id>.toml yet.
+
+### 4. Other blocks observed (inventory, semantics not confirmed)
+- Small 8×6 u16 grids, header 04 00 08 00 06 00 (48 u16, 6 rows×8 cols, smooth/symmetric): main 0x3330, tele 0xa00, ultrawide 0x97c, front 0xa00.
+- Small 6×8 float32 grids, header 0a 00 08 00 06 00: main 0xd30, 0xe00, 0xed0, 0xfa0, 0x3990, 0x3a60 (little-endian); tele 0x6800 (little-endian); ultrawide 0x9e4 (big-endian — confirmed by 6×8 smoothness and trailer framing; module-vendor endianness difference). Front has no such header found.
+- Main 98-byte blocks 0x8d0 / 0xcc0: 48 u16 + 01 XX trailer, no header; smooth, semantic unknown (NOT 7×7 calibration; earlier 7×7 guess was misalignment).
+- Large unparsed blocks: main 0x1071+, 0x17d0, 0x1bb0, 0x2e20, 0x35a0, 0x3bc0, 0x4900, 0x5000; tele/ultra/front 0xb01+, 0x1300+, 0x1500+, 0x1960+ etc. Likely AWB/AF/PD/MTF/module data; consumer format not found in local vendor OSS (refs/op15-modules has only display drivers; no camera HAL parser).
+- 42-byte private text blocks exist (module text/QR); not reproduced.
+
+### 5. Corrections / follow-ups for existing notes
+- notes/hardware.md:460 & 560-568: fix packing formula to MSB-first; replace "rows interleaved with other blocks" with "0xff 256-byte page padding after every 3 rows"; note secondary 13×17 u16 grids. Filed as tower.finding (out-of-scope file, not edited here).
+- notes/hardware.md:533-543 file table and §3.4 shading note can reference this layout; no device values should be added there.
+
+### 6. Open questions
+1. 4-channel order vs RGGB, row/column orientation (symmetric data cannot resolve).
+2. Exact semantics of the 13×17 u16 grids (Q8.8 gain hypothesis): two arrays = channels vs illuminants vs duplicate; main's duplicate pair vs distinct pair C; colour-temperature mapping for braun [[shading]] ct.
+3. Whether stock HAL consumes the 10-bit LSC, the u16 grids, or both; which table/temperature is active in normal capture.
+4. Trailer 01 XX checksum/ID algorithm; header type IDs 9/10 and field meanings.
+5. Meaning of 8×6 u16 / float grids and ultrawide big-endian float anomaly; remaining large blocks (AWB/CCM/PD/AF/MTF).
+6. Tele/ultrawide pair divergence (13–24%) and main duplicate pair; possible per-module/vendor differences.
+7. Confirmation against stock HAL or controlled-light captures before any braun calibration file is generated.

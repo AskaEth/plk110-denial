@@ -6,7 +6,7 @@
 
 ## 1. 结论
 
-- **传感器家族已可确认：OPLUS UFF 屏下超声指纹，Goodix GUM 家族。** stock 运行基线属性为 `persist.vendor.fingerprint.sensor_type=ultrasonic`、`persist.vendor.fingerprint.fp_id=G_DOLPHIN_GUM_uff`、`persist.vendor.fingerprint.version=UFF V1.0.0.0`，Goodix 包版本 `oplus.fingerprint.gf.package.version=V03.04.00.16_08081722_BOE`（`notes/hardware.md:1035-1045`）；输入设备含 `oplus_fp_input`（`notes/hardware.md:1012`）。因此 `notes/hardware.md:31,116,294,350` 与 `HARDWARE_ADAPTATION.md:101,322` 的“传感器家族待确认”应更新。
+- **传感器家族已可确认：OPLUS UFF 屏下超声指纹，Goodix GUM 家族。** stock 运行基线属性为 `persist.vendor.fingerprint.sensor_type=ultrasonic`、`persist.vendor.fingerprint.fp_id=G_DOLPHIN_GUM_uff`、`persist.vendor.fingerprint.version=UFF V1.0.0.0`，Goodix 包版本 `oplus.fingerprint.gf.package.version=V03.04.00.16_08081722_BOE`（`notes/hardware.md:1035-1045`）；输入设备含 `oplus_fp_input`（`notes/hardware.md:1012`）。`notes/hardware.md:31,116,294,350` 与 `HARDWARE_ADAPTATION.md:101,322` 已更新为“已确认 Goodix GUM 超声”并链接本文件，本节即其依据。
 - **Linux/主线职责仅平台控制**：供电（`vreg_l9b_3p2` 3.2 V）、复位（TLMM82 active-low）、中断（TLMM99 active-high）和 misc `/dev/fingerprint_dev`；SPI/协议与 TA 在 QTEE 内（`notes/hardware.md:113-118,290-295`）。主线 DTS `oneplus,infiniti-fingerprint`，绑定 `oneplus,aston-fingerprint.yaml`，驱动 `oplus-uff-fp.c:267-330,371-372`，`CONFIG_OPLUS_UFF_FP=m`（`notes/hardware.md:292`）。
 - **超声不需要光学 illumination**：主线面板驱动不提供 `/dev/fp_illumination`（`notes/hardware.md:294`）；`fingerprint_cali.bin` 与 `fp_cali_serial_number.txt` 虽与 aston 光学 UFF 同名，但由上述 stock 属性与 persist/driver 证据判断为 UFF 通用标定封装，不改变超声结论。
 - **标定与出厂数据已在 persist 且离线可读**（内容私有，不导出）：`/fingerprint/fingerprint_cali.bin`、`fp_cali_serial_number.txt`、`fphistory.txt`；`/data/` 下有 Goodix OTP、标定及模板存储。只读挂载时由 `fingerprint` 包导入，不进仓库（`notes/hardware.md:355`）。
@@ -52,14 +52,12 @@
 1. **stock 只读提取（不改设备，不写仓库）**：`su -c 'getprop | grep -iE "fingerprint|uff"'`；`su -c 'ls -la /odm/firmware/uff_* /vendor/firmware/uff_* /vendor/lib64/hw/*fingerprint* /vendor/bin/*fp* /vendor/etc/init/*fingerprint* /odm/etc/fingerprint* 2>/dev/null'`；`su -c 'find /vendor /odm -iname "*uff*" -o -iname "*goodix*" -o -iname "*fingerprint*"'`。将所需 HAL 库/配置/TA 候选复制到 `$TMPDIR`，检查字符串（`Project`、`ultrasonic`、`G_DOLPHIN`、`GUM`、`uff_gx`、`goodix`）；只记录文件名/大小/哈希，不提交序列号/密钥/标定值。
 2. **补 phonewave tail（需写权限的后续任务）**：确认后新增 `devices/infiniti/boot/tail/fingerprint/sensor.conf`、`firmware/<family>/...` 签名 TA/固件（参照 `devices/nx809j` Goodix 超声与 `devices/rtwo`）、`denial/fingerprint.json`，并在 `phone.conf` 增加 `gatekeeper`/`secure-storage`/`keymint`；calibration 由 `fingerprint` 包只读导入 persist，不进仓库。
 3. **主线真机验证**：`ls -l /dev/fingerprint_dev`；`dmesg | grep -iE 'oplus-uff-fp|fingerprint|uff'`；确认 `vreg_l9b_3p2` 3.2 V 与 GPIO82/99；注意 IR 发射与指纹共用 L9B，需验证并发与上电时序（`notes/hardware.md:111`）；随后 `systemctl status fprintd`、`fprintd-list` 与录入/解锁。
-4. **文档同步**：将 `notes/hardware.md:31,116,294,350` 与 `HARDWARE_ADAPTATION.md:101,322` 的“传感器家族待确认”改为已确认 Goodix 超声，并链接本文件。
+4. **文档同步（已完成）**：`notes/hardware.md:31,116,294,350` 与 `HARDWARE_ADAPTATION.md:101,322` 已更新为已确认 Goodix 超声并链接本文件。
 
 ## 5. 隐私与清理
 
 - 未记录/未导出：面板序列号、`fp_cali_serial_number.txt` 内容、OTP/标定二进制内容、模板 ID、`data/<base64>` 目录名、`fphistory.txt` 行首设备前缀与模板名、MAC/IMEI/密钥。
 - 临时副本已删除（`$TMPDIR/fp43*`、`$TMPDIR/vb43`、`$TMPDIR/vb_rd.bin`）；仓库零改动、分支零 commit。
-
---- END READY-TO-COMMIT CONTENT ---
 
 ## Open questions
 1. Which phonewave worker (`goodix` vs `uff`) is the correct driver for Goodix GUM ultrasonic behind OPLUS UFF on infiniti? (needs phonewave source + stock HAL)
@@ -67,8 +65,6 @@
 3. Value of `Project=` and calibration directory in `sensor.conf`.
 4. Mark geometry for `denial/fingerprint.json`.
 5. `phone.conf` gatekeeper/secure-storage/keymint combination.
-
-Verification performed: only read-only inspection; no builds/tests run. `git status --short` in wt-43 empty, `git log -1` remains 8f71d80. Temporary extraction dirs removed.
 
 ## 6. 社区双系统参考实现（Akenari011/phonewave，devices/bixi Goodix GF3626）
 

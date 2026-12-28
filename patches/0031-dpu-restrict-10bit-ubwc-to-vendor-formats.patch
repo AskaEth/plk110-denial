@@ -1,0 +1,68 @@
+From b5536d0eb0e805602a2edde180be675b2b6178af Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 09:08:57 +0800
+Subject: [PATCH] drm/msm/dpu: Restrict 10-bit UBWC to vendor formats
+
+Denial scans out DRM_FORMAT_XRGB2101010 (XR30) with
+DRM_FORMAT_MOD_QCOM_COMPRESSED on the DSI panel. The vendor DPU format
+table has no UBWC entry for XRGB2101010 or ARGB2101010: its 10-bit UBWC
+formats are ABGR2101010 and XBGR2101010, while mainline advertises the
+opposite pair in qcom_compressed_supported_formats and maps the other
+two with the same channel element order in mdp_formats_ubwc.
+
+Replace the advertised 10-bit compressed formats with the vendor pair
+and drop the XRGB2101010/ARGB2101010 UBWC entries, so a modifier query
+for XR30 falls back to a linear scanout. This keeps UBWC available for
+the formats stock uses (ABGR/XBGR 10-bit and the 8-bit formats) and
+removes the unsupported compressed XR30 path seen in the M57 journal.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c |  4 ++--
+ drivers/gpu/drm/msm/disp/mdp_format.c     | 15 ++++-----------
+ 2 files changed, 6 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index e0c969a00..3f5a7f9ed 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -63,8 +63,8 @@ static const uint32_t qcom_compressed_supported_formats[] = {
+ 	DRM_FORMAT_ARGB8888,
+ 	DRM_FORMAT_XBGR8888,
+ 	DRM_FORMAT_XRGB8888,
+-	DRM_FORMAT_ARGB2101010,
+-	DRM_FORMAT_XRGB2101010,
++	DRM_FORMAT_ABGR2101010,
++	DRM_FORMAT_XBGR2101010,
+ 	DRM_FORMAT_BGR565,
+ 
+ 	DRM_FORMAT_NV12,
+diff --git a/drivers/gpu/drm/msm/disp/mdp_format.c b/drivers/gpu/drm/msm/disp/mdp_format.c
+index 33da569ea..897bada63 100644
+--- a/drivers/gpu/drm/msm/disp/mdp_format.c
++++ b/drivers/gpu/drm/msm/disp/mdp_format.c
+@@ -591,17 +591,10 @@ static const struct msm_format mdp_formats_ubwc[] = {
+ 		BPC8A, BPC8, BPC8, BPC8,
+ 		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+ 
+-	INTERLEAVED_RGBA_DX_FMT_TILED(XRGB2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	/* XRGB2101010 and ARGB2101010 purposely have the same color
+-	* ordering.  The hardware only supports ARGB2101010 UBWC
+-	* natively.
+-	*/
+-	INTERLEAVED_RGBA_DX_FMT_TILED(ARGB2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
++	/*
++	 * Vendor DPU exposes 10-bit UBWC for ABGR2101010 and XBGR2101010
++	 * only; XRGB2101010 and ARGB2101010 are linear.
++	 */
+ 
+ 	PSEUDO_YUV_FMT_TILED(NV12,
+ 		BPC8, BPC8, BPC8,
+-- 
+2.34.1
+

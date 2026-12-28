@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Sun, 28 Dec 2026 09:00:00 +0800
+Subject: [PATCH] image: install GeoClue for dmail location and weatherd
+
+dmail already ships /etc/geoclue/conf.d/90-dmail.conf and only serves
+/run/dmail/nmea.sock when group geoclue exists, and weatherd asks
+org.freedesktop.GeoClue2 for a city-level fix. The Denial rootfs image
+(denial-mobile-2026.12.20) has denial-portal, dmail and weatherd but no
+geoclue package, binary or geoclue group, so neither consumer can work.
+
+Add geoclue to the base package list so new images carry the service and
+group. Verify the Arch Linux ARM package name at image build time; no
+kernel change is involved.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ image/packages/base | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/image/packages/base b/image/packages/base
+index 62b96ee..19cd1ca 100644
+--- a/image/packages/base
++++ b/image/packages/base
+@@ -20,6 +20,9 @@ wireplumber
+ alsa-utils
+ polkit
+ upower
++# GeoClue turns dmail's NMEA fixes into a location source for apps and
++# weatherd (its socket needs the geoclue group); denial-portal is its agent.
++geoclue
+ denial
+ denial-flutter-engine
+ # The AppStream catalog: names and icons for the apps in Packages, Denial's
+-- 
+2.34.1

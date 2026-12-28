@@ -1,0 +1,289 @@
+From 18d2231eaf5f621c3508c1da9f40fbfeb4c42e0a Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 08:55:45 +0800
+Subject: [PATCH] infiniti: draft OPLUS UFF fingerprint userland and
+ persist-read-only tail
+
+The OnePlus 15 binds oneplus,infiniti-fingerprint to oplus-uff-fp and
+/dev/fingerprint_dev, the UFF worker ABI, but libfprint only matched
+oneplus,aston-fingerprint. Add the board to its id table.
+
+The UFF worker named the 12R project (23861), panel (BOE) and optical G7s
+sensor in the factory TA configuration; carry the tail sensor.conf
+Project=, Panel= and Sensor= values through the helper as worker options,
+with the 12R values as defaults. Make the split-ELF assembler accept
+--source and --output so the UFF apps assembled from the phone's own stock
+/odm/firmware blobs do not need the aston vault path.
+
+Add the draft infiniti sensor.conf for the uff worker (ultrasonic,
+Contact=touch, persist calibration read-only) and a run-persist.mount
+read-only drop-in so the stock persist partition stays read-only while
+Android shares the phone. phone.conf notes the private QTEE FS/GPFS storage
+choice; goodix-secure-storage, Gatekeeper and KeyMint stay off until the
+device path is verified.
+---
+ .../boot/tail/fingerprint/sensor.conf         | 26 +++++++++++++++
+ devices/infiniti/boot/tail/phone.conf         |  6 ++++
+ .../run-persist.mount.d/10-readonly.conf      |  5 +++
+ .../uff/build/assemble_firmware.py            | 10 ++++--
+ services/fingerprint/uff/helper/src/main.rs   | 33 +++++++++++++++++++
+ services/fingerprint/uff/libfprint/uff.c      |  2 ++
+ services/fingerprint/uff/uff-probe.c          | 23 ++++++++++---
+ services/fingerprint/uff/uff-service-worker.c | 19 +++++++++++
+ 8 files changed, 117 insertions(+), 7 deletions(-)
+ create mode 100644 devices/infiniti/boot/tail/fingerprint/sensor.conf
+ create mode 100644 devices/infiniti/boot/tail/systemd/system/run-persist.mount.d/10-readonly.conf
+
+diff --git a/devices/infiniti/boot/tail/fingerprint/sensor.conf b/devices/infiniti/boot/tail/fingerprint/sensor.conf
+new file mode 100644
+index 0000000..320effd
+--- /dev/null
++++ b/devices/infiniti/boot/tail/fingerprint/sensor.conf
+@@ -0,0 +1,26 @@
++# The OnePlus 15's fingerprint sensor, for the fingerprint-phonewave package:
++# fprintd's uff driver and the helper it starts read it. Paths are inside
++# this tail.
++# DRAFT: the signed uff_gx app and these metadata strings still need stock
++# verification; the kernel binds oneplus,infiniti-fingerprint to
++# oplus-uff-fp and /dev/fingerprint_dev, which is the uff worker's ABI.
++[Sensor]
++# The device ID fprintd stores with each print, and its name for the sensor.
++Id=infiniti-goodix-gum-uff
++Name=Goodix GUM ultrasonic behind OPLUS UFF (native, experimental)
++Templates=5
++Worker=uff
++# OPLUS UFF's uff_gx from stock /odm/firmware/uff_gx.*, assembled into one
++# file by services/fingerprint/uff/build/assemble_firmware.py.
++Firmware=firmware/uff/uff_gx.elf
++# The trusted app's factory init names the phone's project (oplusboot.prjname),
++# its panel vendor and its sensor id (persist.vendor.fingerprint.fp_id).
++Project=24831
++Panel=BOE
++Sensor=G_DOLPHIN_GUM_uff
++# Ultrasonic: no light, only the touchscreen's report of a finger on the mark.
++Contact=touch
++
++[Calibration]
++Partition=persist
++Files=fingerprint/fingerprint_cali.bin;fingerprint/fp_cali_serial_number.txt
+diff --git a/devices/infiniti/boot/tail/phone.conf b/devices/infiniti/boot/tail/phone.conf
+index 823e5fc..5ae90f8 100644
+--- a/devices/infiniti/boot/tail/phone.conf
++++ b/devices/infiniti/boot/tail/phone.conf
+@@ -2,3 +2,9 @@
+ # (image/README.md, "The kernel's modules").
+ sensors=adsp
+ runtime-pm-auto=a600000.usb,88e8000.phy
++# Fingerprint: the uff worker serves its own private QTEE FS/GPFS storage
++# (services/fingerprint/uff/uff-storage.h); persist is mounted read-only
++# below and the lock PIN uses phonewave-gatekeeper. Before enabling
++# secure-storage=goodix, gatekeeper=goodix or keymint=qcom:
++# goodix-secure-storage opens persist and /dev/bsg/0:0:0:49476, and with
++# persist read-only the phone can set no hardware PIN.
+diff --git a/devices/infiniti/boot/tail/systemd/system/run-persist.mount.d/10-readonly.conf b/devices/infiniti/boot/tail/systemd/system/run-persist.mount.d/10-readonly.conf
+new file mode 100644
+index 0000000..7bc959b
+--- /dev/null
++++ b/devices/infiniti/boot/tail/systemd/system/run-persist.mount.d/10-readonly.conf
+@@ -0,0 +1,5 @@
++# Keep the stock persist partition read-only while Android shares the
++# phone: fingerprint calibration is imported from it read-only, and the
++# worker's templates and other protected files stay on the Denial root.
++[Mount]
++Options=ro,noload,nosuid,nodev,noexec
+diff --git a/services/fingerprint/uff/build/assemble_firmware.py b/services/fingerprint/uff/build/assemble_firmware.py
+index 9bc8e7d..71d43f1 100644
+--- a/services/fingerprint/uff/build/assemble_firmware.py
++++ b/services/fingerprint/uff/build/assemble_firmware.py
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env python3
+ """Reassemble the acquired UFF split ELF without changing signed segments."""
+-import hashlib,json,os,struct
++import argparse,hashlib,json,os,struct
+ from pathlib import Path
+ VAULT=Path(os.environ.get('PHONEWAVE_VAULT','/mnt/development/denial-os/device-vault'))/'aston'
+ BUILD=Path(os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache')/'phonewave/aston/fingerprint/build'
+@@ -33,10 +33,14 @@ def assemble(directory,name):
+     return bytes(output),{n:hashlib.sha256(d).hexdigest() for _,d,n in segments}
+ 
+ def main():
+-    out=BUILD;out.mkdir(parents=True,exist_ok=True)
++    parser=argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--source',type=Path,default=VAULT/'firmware/factory/odm_b/vendor/firmware')
++    parser.add_argument('--output',type=Path,default=BUILD)
++    args=parser.parse_args()
++    out=args.output;out.mkdir(parents=True,exist_ok=True)
+     manifest={}
+     for name in ('uff_spi','uff_gx'):
+-        data,segments=assemble(VAULT/'firmware/factory/odm_b/vendor/firmware',name)
++        data,segments=assemble(args.source,name)
+         p=out/(name+'.elf')
+         if p.exists() and p.read_bytes()!=data:
+             raise ValueError('Refusing to overwrite changed firmware')
+diff --git a/services/fingerprint/uff/helper/src/main.rs b/services/fingerprint/uff/helper/src/main.rs
+index 605b7e3..fb994f9 100644
+--- a/services/fingerprint/uff/helper/src/main.rs
++++ b/services/fingerprint/uff/helper/src/main.rs
+@@ -112,6 +112,12 @@ struct Config {
+     /// The phone's project name for the trusted app (Project=), passed to
+     /// the worker as --project=.
+     project: Option<String>,
++    /// The panel vendor the trusted app's init names (Panel=), passed as
++    /// --panel=.
++    panel: Option<String>,
++    /// The sensor id the trusted app's init names (Sensor=), passed as
++    /// --sensor=.
++    sensor_id: Option<String>,
+     /// The sensor's circle for the contact children.
+     area: String,
+ }
+@@ -212,6 +218,21 @@ fn configuration() -> Result<Config> {
+         }),
+         "invalid sensor Project",
+     )?;
++    let ta_name = |key: &str| -> Result<Option<String>> {
++        let value = sensor.get(key);
++        require(
++            value.is_none_or(|p| {
++                !p.is_empty()
++                    && p.len() <= 31
++                    && p.bytes()
++                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
++            }),
++            "invalid sensor TA name",
++        )?;
++        Ok(value.cloned())
++    };
++    let panel = ta_name("Panel")?;
++    let sensor_id = ta_name("Sensor")?;
+     let templates = number(get("Templates")?)?;
+     require((1..=20).contains(&templates), "invalid sensor Templates")?;
+     Ok(Config {
+@@ -222,6 +243,8 @@ fn configuration() -> Result<Config> {
+         warm: matches!(sensor.get("Warm").map(String::as_str), Some("true")),
+         templates,
+         project,
++        panel,
++        sensor_id,
+         area,
+     })
+ }
+@@ -776,6 +799,12 @@ impl Bridge {
+         if let Some(project) = &self.config.project {
+             c.arg(format!("--project={project}"));
+         }
++        if let Some(panel) = &self.config.panel {
++            c.arg(format!("--panel={panel}"));
++        }
++        if let Some(sensor_id) = &self.config.sensor_id {
++            c.arg(format!("--sensor={sensor_id}"));
++        }
+         c.arg(&self.operation);
+         match &self.config.firmware {
+             Some(fw) => {
+@@ -1374,6 +1403,8 @@ mod tests {
+                 warm: warm_sensor,
+                 templates: 5,
+                 project: None,
++                panel: None,
++                sensor_id: None,
+                 area: "1264 2780 535 1928 195".into(),
+             },
+             operation,
+@@ -1535,6 +1566,8 @@ mod tests {
+                     warm: false,
+                     templates: 5,
+                     project: None,
++                    panel: None,
++                    sensor_id: None,
+                     area: String::new(),
+                 },
+                 op,
+diff --git a/services/fingerprint/uff/libfprint/uff.c b/services/fingerprint/uff/libfprint/uff.c
+index d0952d4..02575b9 100644
+--- a/services/fingerprint/uff/libfprint/uff.c
++++ b/services/fingerprint/uff/libfprint/uff.c
+@@ -118,6 +118,8 @@ static void resume_device (FpDevice *dev) { sleep_command (dev, FALSE); }
+ static const FpIdEntry id_table[] = {
+   { .udev_types = FPI_DEVICE_UDEV_SUBTYPE_PLATFORM,
+     .platform_driver = "oplus-uff-fp", .platform_compatible = "oneplus,aston-fingerprint" },
++  { .udev_types = FPI_DEVICE_UDEV_SUBTYPE_PLATFORM,
++    .platform_driver = "oplus-uff-fp", .platform_compatible = "oneplus,infiniti-fingerprint" },
+   { .udev_types = FPI_DEVICE_UDEV_SUBTYPE_PLATFORM,
+     .platform_driver = "tee-fp", .platform_compatible = "goodix,gum5228" },
+   { .udev_types = FPI_DEVICE_UDEV_SUBTYPE_PLATFORM,
+diff --git a/services/fingerprint/uff/uff-probe.c b/services/fingerprint/uff/uff-probe.c
+index 3934f51..2f7d30d 100644
+--- a/services/fingerprint/uff/uff-probe.c
++++ b/services/fingerprint/uff/uff-probe.c
+@@ -149,16 +149,31 @@ static int uff_command(struct qcomtee_object *root, struct qcomtee_object *app,
+     qcomtee_memory_object_release(memory);
+     return ret;
+ }
++/* Factory FingerprintTaConfig::init metadata. The 12R's values are the
++ * defaults; the worker overrides the project, panel and sensor names from the
++ * tail's sensor.conf where the signed app asks for a phone's own.
++ */
++static const char *factory_project="23861";
++static const char *factory_panel="BOE";
++static const char *factory_sensor="G_OPTICAL_G7s_uff";
++static int config_string(char *destination,size_t size,const char *value)
++{
++    size_t length=strlen(value);
++    if (!length || length>=size) return -1;
++    memset(destination,0,size);
++    memcpy(destination,value,length);
++    return 0;
++}
+ static int inspect_config(struct qcomtee_object *root,struct qcomtee_object *app)
+ {
+     uint32_t config[0xb0/4]={2,2100};
+     /* Factory FingerprintTaConfig::init, exact project/panel/sensor metadata.
+      * This sets volatile TA configuration; no template/storage commands run.
+      */
+-    memcpy((char *)config+0x30,"23861",6);
+-    memcpy((char *)config+0x50,"BOE",4);
+-    memcpy((char *)config+0x70,"G_OPTICAL_G7s_uff",17);
+-    memcpy((char *)config+0x90,"unlocked",9);
++    if (config_string((char *)config+0x30,0x20,factory_project) ||
++        config_string((char *)config+0x50,0x20,factory_panel) ||
++        config_string((char *)config+0x70,0x20,factory_sensor) ||
++        config_string((char *)config+0x90,0x20,"unlocked")) return -1;
+     if (uff_command(root,app,config,sizeof(config))) return -1;
+     const uint32_t keys[]={10,11,12,13,14,15,16,0x14,0x15,0x16,0x17};
+     for (size_t i=0;i<sizeof(keys)/sizeof(keys[0]);i++) {
+diff --git a/services/fingerprint/uff/uff-service-worker.c b/services/fingerprint/uff/uff-service-worker.c
+index 6970e7a..7403bcf 100644
+--- a/services/fingerprint/uff/uff-service-worker.c
++++ b/services/fingerprint/uff/uff-service-worker.c
+@@ -247,8 +247,27 @@ static int uff_standby_verify(struct qcomtee_object *root,struct qcomtee_object
+ 
+ #include "uff-resident.h"
+ 
++/* Options before the operation:
++ *   --project=NAME  the phone's project name (sensor.conf's Project=)
++ *   --panel=NAME    the panel vendor the trusted app's init names (Panel=)
++ *   --sensor=NAME   the sensor id the trusted app's init names (Sensor=)
++ */
++static int worker_options(int *argc,char ***argv)
++{
++    while (*argc>1 && !strncmp((*argv)[1],"--",2)) {
++        const char *option=(*argv)[1];
++        if (!strncmp(option,"--project=",10)) factory_project=option+10;
++        else if (!strncmp(option,"--panel=",8)) factory_panel=option+8;
++        else if (!strncmp(option,"--sensor=",9)) factory_sensor=option+9;
++        else return -1;
++        (*argv)[1]=(*argv)[0];(*argv)++;(*argc)--;
++    }
++    return 0;
++}
++
+ int main(int argc,char **argv)
+ {
++    if (worker_options(&argc,&argv)) return 2;
+     int serving=argc==3&&!strcmp(argv[1],"serve");
+     int deleting=argc==4&&!strcmp(argv[1],"delete");
+     if (geteuid()!=0 || (!deleting && argc!=3) || (!serving && strcmp(argv[1],"probe") && strcmp(argv[1],"open") && strcmp(argv[1],"list") && strcmp(argv[1],"check-enroll") && strcmp(argv[1],"enroll") && strcmp(argv[1],"verify") && strcmp(argv[1],"delete"))) return 2;
+-- 
+2.56.1
+

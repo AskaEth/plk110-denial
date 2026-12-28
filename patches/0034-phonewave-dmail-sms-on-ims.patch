@@ -1,0 +1,174 @@
+From ac487ea3a33c6c903a784f37f8db9aa3030117e4 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 08:56:31 +0800
+Subject: [PATCH] dmail: send SMS on IMS when IMS is registered
+
+WMS Raw Send always set TLV 0x13 (SMS on IMS) to 0, so an outgoing SMS
+stayed on GSM/UMTS even while IMS was registered. Pass the IMS
+registration state from the life through send and send_parts to Raw
+Send, and mark each part as SMS on IMS while registered. dmailctl's
+direct send keeps sending on GSM/UMTS.
+
+Add a unit test for the Raw Send request's TLV 0x13 and document the
+behaviour in DESIGN.md. Sending on a carrier whose IMS SMS service is
+not available still needs a live check; gate it on IMSA's SMS service
+status once that is exposed.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ services/modem/dmail/DESIGN.md           |  6 +++--
+ services/modem/dmail/src/bin/dmailctl.rs |  2 +-
+ services/modem/dmail/src/daemon.rs       | 18 ++++++++++---
+ services/modem/dmail/src/sms/wms.rs      | 34 ++++++++++++++++++++----
+ 4 files changed, 48 insertions(+), 12 deletions(-)
+
+diff --git a/services/modem/dmail/DESIGN.md b/services/modem/dmail/DESIGN.md
+index 54e9afc..033f2db 100644
+--- a/services/modem/dmail/DESIGN.md
++++ b/services/modem/dmail/DESIGN.md
+@@ -205,8 +205,10 @@ Receive:
+    reference and total. Parts still missing after 24 hours show as they are.
+ 
+ Send: GSM 7-bit when every character fits, else UCS-2. Long texts are split
+-with concatenation headers. The SMSC comes from the SIM. State goes
+-`sending`, then `sent` or `failed`, the cause in the journal.
++with concatenation headers. The SMSC comes from the SIM. While IMS is
++registered, Raw Send marks each message as SMS on IMS (TLV 0x13); otherwise
++it goes over GSM/UMTS. State goes `sending`, then `sent` or `failed`, the
++cause in the journal.
+ 
+ Delivery reports: off by default, `Messages1.SetDeliveryReports` turns them
+ on. Each report is an SMS from the network. When on:
+diff --git a/services/modem/dmail/src/bin/dmailctl.rs b/services/modem/dmail/src/bin/dmailctl.rs
+index 54d4353..8280777 100644
+--- a/services/modem/dmail/src/bin/dmailctl.rs
++++ b/services/modem/dmail/src/bin/dmailctl.rs
+@@ -534,7 +534,7 @@ async fn send(number: &str, text: &str) -> Result {
+         pdu::encode_submit(number, text, nanos as u8, false).map_err(|e| format!("{e:?}"))?;
+     let wms = client(service::WMS).await?;
+     for (part, n) in parts.iter().zip(1..) {
+-        match wms::raw_send(&wms, part).await? {
++        match wms::raw_send(&wms, part, false).await? {
+             (Ok(reference), _) => println!("part {n}/{}: sent, reference {reference}", parts.len()),
+             (Err(e), cause) => {
+                 return Err(format!("part {n}/{}: {e}, cause {cause:?}", parts.len()).into());
+diff --git a/services/modem/dmail/src/daemon.rs b/services/modem/dmail/src/daemon.rs
+index 71109c4..557073a 100644
+--- a/services/modem/dmail/src/daemon.rs
++++ b/services/modem/dmail/src/daemon.rs
+@@ -1797,12 +1797,14 @@ impl Life {
+             }
+             Command::Send(id) => {
+                 let report = d.settings.delivery_reports;
++                let on_ims = self.ims == Registration::Registered;
+                 let task = send(
+                     d.bus.clone(),
+                     d.store.clone(),
+                     self.m.wms.clone(),
+                     id,
+                     report,
++                    on_ims,
+                 );
+                 d.ex.spawn(task).detach();
+             }
+@@ -2098,8 +2100,15 @@ async fn settle(d: &Daemon<'_>, r: &pdu::StatusReport) {
+ }
+ 
+ /// Sends a stored outgoing message, part by part; with `report`, every part
+-/// asks for a status report.
+-async fn send(bus: Bus, store: Arc<Mutex<Store>>, wms: Rc<Client>, id: u64, report: bool) {
++/// asks for a status report, and `on_ims` marks the parts as SMS on IMS.
++async fn send(
++    bus: Bus,
++    store: Arc<Mutex<Store>>,
++    wms: Rc<Client>,
++    id: u64,
++    report: bool,
++    on_ims: bool,
++) {
+     let message = store.lock().unwrap().outgoing(id);
+     let parts = match message {
+         Ok(Some((peer, text))) => pdu::encode_submit(&peer, &text, (now() & 0xff) as u8, report)
+@@ -2108,7 +2117,7 @@ async fn send(bus: Bus, store: Arc<Mutex<Store>>, wms: Rc<Client>, id: u64, repo
+         Err(e) => Err(e.to_string()),
+     };
+     let sent = match parts {
+-        Ok(parts) => send_parts(&store, &wms, id, &parts, report).await,
++        Ok(parts) => send_parts(&store, &wms, id, &parts, report, on_ims).await,
+         Err(e) => Err(e),
+     };
+     let state = match sent {
+@@ -2132,9 +2141,10 @@ async fn send_parts(
+     id: u64,
+     parts: &[Vec<u8>],
+     report: bool,
++    on_ims: bool,
+ ) -> Result<(), String> {
+     for part in parts {
+-        match wms::raw_send(wms, part).await {
++        match wms::raw_send(wms, part, on_ims).await {
+             Ok((Ok(reference), _)) => {
+                 if report && let Err(e) = store.lock().unwrap().await_report(id, reference) {
+                     log(format!("SMS {id}: {e}"));
+diff --git a/services/modem/dmail/src/sms/wms.rs b/services/modem/dmail/src/sms/wms.rs
+index b4b89cc..d7f78eb 100644
+--- a/services/modem/dmail/src/sms/wms.rs
++++ b/services/modem/dmail/src/sms/wms.rs
+@@ -76,18 +76,29 @@ pub async fn ack(wms: &Client, transaction: u32, on_ims: bool) -> Result<(), Err
+     wms.call(msg, TIMEOUT).await.map(drop)
+ }
+ 
++/// The Raw Send request for one SMS-SUBMIT TPDU, with `on_ims` in TLV 0x13
++/// (SMS on IMS): true sends it over the registered IMS session, false keeps
++/// it on GSM/UMTS.
++pub fn raw_send_request(pdu: &[u8], on_ims: bool) -> Message {
++    let mut data = vec![FORMAT_GW_PP];
++    data.extend_from_slice(&(pdu.len() as u16).to_le_bytes());
++    data.extend_from_slice(pdu);
++    Message::request(RAW_SEND)
++        .with(0x01, data)
++        .with(0x13, [on_ims as u8])
++}
++
+ /// Sends one SMS-SUBMIT TPDU with its SMSC field in front. Returns the
+ /// outcome, the message reference on success, and the RP and TP causes the
+ /// modem reports on failure.
+ pub async fn raw_send(
+     wms: &Client,
+     pdu: &[u8],
++    on_ims: bool,
+ ) -> Result<(Result<u16, Error>, Option<(u16, u8)>), Error> {
+-    let mut data = vec![FORMAT_GW_PP];
+-    data.extend_from_slice(&(pdu.len() as u16).to_le_bytes());
+-    data.extend_from_slice(pdu);
+-    let msg = Message::request(RAW_SEND).with(0x01, data).with(0x13, [0]);
+-    let reply = wms.request(msg, SEND_TIMEOUT).await?;
++    let reply = wms
++        .request(raw_send_request(pdu, on_ims), SEND_TIMEOUT)
++        .await?;
+     let cause = match reply.tlv(0x12) {
+         Some(&[r0, r1, tp]) => Some((u16::from_le_bytes([r0, r1]), tp)),
+         _ => None,
+@@ -216,6 +227,19 @@ mod tests {
+         assert!(parse_event(&Message::request(EVENT_REPORT)).is_empty());
+     }
+ 
++    #[test]
++    fn raw_send_marks_sms_on_ims() {
++        let cs = raw_send_request(&[0x04, 0x0b, 0x91], false);
++        assert_eq!(cs.id, RAW_SEND);
++        assert_eq!(cs.tlv(0x13), Some(&[0u8][..]));
++        assert_eq!(
++            cs.tlv(0x01),
++            Some(&[FORMAT_GW_PP, 3, 0, 0x04, 0x0b, 0x91][..])
++        );
++        let ims = raw_send_request(&[0x04, 0x0b, 0x91], true);
++        assert_eq!(ims.tlv(0x13), Some(&[1u8][..]));
++    }
++
+     #[test]
+     fn parses_routes() {
+         let msg = Message::request(GET_ROUTES).with(0x01, [2, 0, 0, 0, 1, 1, 0, 1, 0xff, 3]);
+-- 
+2.34.1
+

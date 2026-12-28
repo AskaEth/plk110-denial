@@ -1,0 +1,84 @@
+From 5e1491b0be9cf38de75e3abe4fab119560869328 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 09:01:06 +0800
+Subject: [PATCH] infiniti: enable TFA9865 amplifier switches and parameterize
+ speaker SD line
+
+The TFA9865's virtual DAPM Amp switch defaults off (dapm_set_mixer_path_status sets connect = invert for a virtual control, and amp_switch has invert 0), so the Speaker UCM device needs Top/Bottom Amp Switch on before the amplifier path powers up. Add the switches, and expose the unconfirmed speaker data line as SPEAKER_SD_LINE (default SD_LINE_IDX_I2S_SD1) so the SD0 variant can be built with m4 -D.
+---
+ devices/infiniti/audio/topology/OnePlus-15.m4    | 11 +++++++++--
+ .../ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf | 16 +++++++++++++---
+ 2 files changed, 22 insertions(+), 5 deletions(-)
+
+diff --git a/devices/infiniti/audio/topology/OnePlus-15.m4 b/devices/infiniti/audio/topology/OnePlus-15.m4
+index 98f063f..c030f36 100644
+--- a/devices/infiniti/audio/topology/OnePlus-15.m4
++++ b/devices/infiniti/audio/topology/OnePlus-15.m4
+@@ -6,6 +6,12 @@ include(`audioreach/device-subgraph.m4')
+ include(`util/route.m4')
+ include(`util/mixer.m4')
+ include(`audioreach/tokens.m4')
++dnl The speakers' I2S data line is unconfirmed on the OnePlus 15 itself: SD1
++dnl is the Nubia NX809J's line on the same primary MI2S setup and the
++dnl default. Build with -D SPEAKER_SD_LINE=SD_LINE_IDX_I2S_SD0 to try the
++dnl other line; the voice profile's [rx] i2s line must match (SD1 is 2,
++dnl SD0 is 1 in audio/voice.toml).
++ifdef(`SPEAKER_SD_LINE',,`define(`SPEAKER_SD_LINE', `SD_LINE_IDX_I2S_SD1')')
+ dnl
+ dnl OnePlus 15 (infiniti, Kaanapali): the ADSP audio graphs, as
+ dnl qcom/kaanapali/OnePlus-15-tplg.bin. Built as the README says, with
+@@ -73,10 +79,11 @@ dnl back end is 32-bit stereo at 48 kHz. The device tree's speaker pinctrl
+ dnl (speaker_mi2s_active) drives i2s0_sck/ws on gpio122/125 and both data
+ dnl lines i2s0_data0/data1 (gpio123/124), the same setup as the Nubia NX809J,
+ dnl whose topology uses SD1; the line to use is unconfirmed on the OnePlus
+-dnl 15 itself. Sub-graph 0x4006, modules 0x6060-0x6061.
++dnl 15 itself (SPEAKER_SD_LINE, default SD1). Sub-graph 0x4006, modules
++dnl 0x6060-0x6061.
+ DEVICE_SG_ADD(audioreach/subgraph-device-i2s-playback.m4, `Primary', PRIMARY_MI2S_RX,
+ 	`S32_LE', 48000, 48000, 2, 2,
+-	LPAIF_INTF_TYPE_LPAIF, I2S_INTF_TYPE_PRIMARY, SD_LINE_IDX_I2S_SD1, DATA_FORMAT_FIXED_POINT,
++	LPAIF_INTF_TYPE_LPAIF, I2S_INTF_TYPE_PRIMARY, SPEAKER_SD_LINE, DATA_FORMAT_FIXED_POINT,
+ 	0x00004006, 0x00004006, 0x00006060, `PRIMARY_MI2S_RX')
+ dnl Headset (RX_CODEC_DMA_RX_0): logger, MFC, codec DMA sink, on the RX macro
+ dnl port 0 of the RX/TX interface, which feeds the WCD9395 headphone
+diff --git a/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
+index e1195e9..8a01229 100644
+--- a/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
++++ b/services/audio/ucm/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
+@@ -20,9 +20,11 @@
+ #   "MultiMedia3 Mixer TX_CODEC_DMA_TX_3"            analog microphones routing
+ #   "MultiMedia3 Mixer VA_CODEC_DMA_TX_0"            digital microphones routing
+ #
+-# The TFA9865's "Top/Bottom Amp Input" slot select and "Top/Bottom Mode" are
+-# set in the Speaker device; "Top/Bottom Playback Volume" stays at the
+-# driver's default until the board's speaker level is verified.
++# The TFA9865's "Top/Bottom Amp Switch" enables the amplifier's DAPM path
++# (the virtual switch defaults off), and "Top/Bottom Amp Input" and
++# "Top/Bottom Mode" select the slot and receiver tuning. They are set in the
++# Speaker device; "Top/Bottom Playback Volume" stays at the driver's default
++# until the board's speaker level is verified.
+ 
+ # The external display has its own stream, MultiMedia2 (hw,1), routed to
+ # DISPLAY_PORT_RX_0 for as long as the verb is on: PipeWire opens every
+@@ -100,6 +102,10 @@ SectionDevice."Speaker" {
+         # The ADSP's stream gain stays at unity; PipeWire sets the volume
+         # in software.
+         cset "name='stream0.vol_ctrl0 MultiMedia1 Playback Volu' 8192"
++        # The virtual Amp switches default off: the amplifier's DAPM path is
++        # disconnected until they are on.
++        cset "name='Top Amp Switch' 1"
++        cset "name='Bottom Amp Switch' 1"
+         # The two amplifiers share the left and right slots: top left, bottom
+         # right, as stock's channels 0/1. Reset the mode a call may have left.
+         cset "name='Top Amp Input' Left"
+@@ -107,6 +113,10 @@ SectionDevice."Speaker" {
+         cset "name='Top Mode' Speaker"
+         cset "name='Bottom Mode' Speaker"
+     ]
++    DisableSequence [
++        cset "name='Top Amp Switch' 0"
++        cset "name='Bottom Amp Switch' 0"
++    ]
+     Value {
+         PlaybackPriority 100
+         PlaybackPCM "hw:${CardId},0"
