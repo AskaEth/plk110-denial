@@ -1,0 +1,832 @@
+{
+ "sda": {
+  "count": 32,
+  "entries": [
+   {
+    "name": "ssd",
+    "type": "2c86e742-745e-4fdd-bfd8-b6a7ac638772",
+    "attr": 0
+   },
+   {
+    "name": "persist",
+    "type": "6c95e238-e343-4ba8-b489-8681ed22ad0b",
+    "attr": 0
+   },
+   {
+    "name": "misc",
+    "type": "82acc91f-357c-4a68-9c8f-689e1b1a23a1",
+    "attr": 0
+   },
+   {
+    "name": "keystore",
+    "type": "de7d4029-0f5b-41c8-ae7e-f6c023a02b33",
+    "attr": 0
+   },
+   {
+    "name": "frp",
+    "type": "91b72d4d-71e0-4cbf-9b8e-236381cff17a",
+    "attr": 0
+   },
+   {
+    "name": "vbmeta_system_a",
+    "type": "fe3ab853-5b66-4d4a-bf85-8d90af1c2c4a",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "vbmeta_system_b",
+    "type": "1344859d-3a6a-4c14-a316-9e696b3a5400",
+    "attr": 1223571723761221632
+   },
+   {
+    "name": "vbmeta_vendor_a",
+    "type": "fe3ab853-5b66-4d4a-bf85-8d90af1c2c4a",
+    "attr": 1125899906842624
+   },
+   {
+    "name": "vbmeta_vendor_b",
+    "type": "5a33b410-cd1f-4987-a6f3-1e6282a671d1",
+    "attr": 0
+   },
+   {
+    "name": "metadata",
+    "type": "988a98c9-2910-4123-aaec-1cf6b1bc28f9",
+    "attr": 0
+   },
+   {
+    "name": "rawdump",
+    "type": "66c9b323-f7fc-48b6-bf96-6f32e335a428",
+    "attr": 0
+   },
+   {
+    "name": "splash_odm",
+    "type": "0f067530-c185-41b8-ae6e-81fb2c3dd282",
+    "attr": 0
+   },
+   {
+    "name": "hybridswap",
+    "type": "19bd2752-dbde-477e-ab4e-4e5f8246ffc1",
+    "attr": 0
+   },
+   {
+    "name": "super",
+    "type": "89a12de1-5e41-4cb3-8b4c-b1441eb5da38",
+    "attr": 0
+   },
+   {
+    "name": "userdata",
+    "type": "1b81e7e6-f50d-419b-a739-2aeef8da3335",
+    "attr": 0
+   }
+  ]
+ },
+ "sdb": {
+  "count": 32,
+  "entries": [
+   {
+    "name": "xbl_a",
+    "type": "dea0ba2c-cbdd-4805-b4f9-f428251c3e98",
+    "attr": 1208090600042135552
+   },
+   {
+    "name": "xbl_config_a",
+    "type": "5a325ae4-4276-b66d-0add-3494df27706a",
+    "attr": 55169095435288576
+   },
+   {
+    "name": "multiimgqti_a",
+    "type": "846c6f05-eb46-4c0a-a1a3-3648ef3f9d0e",
+    "attr": 1208090600042135552
+   },
+   {
+    "name": "multiimgoem_a",
+    "type": "e126a436-757e-42d0-8d19-0f362f7a62b8",
+    "attr": 1208090600042135552
+   },
+   {
+    "name": "apdp",
+    "type": "e6e98da2-e22a-4d12-ab33-169e7deaa507",
+    "attr": 0
+   },
+   {
+    "name": "tme_seq_patch_a",
+    "type": "9542df23-692d-4505-a2ad-ede82ad0b2c2",
+    "attr": 55169095435288576
+   },
+   {
+    "name": "tme_fw_a",
+    "type": "b8df5b14-9304-442c-aaa3-10cfb51b38ce",
+    "attr": 55169095435288576
+   },
+   {
+    "name": "tme_config_a",
+    "type": "a50bf003-b224-4dd8-881a-2fcc64274267",
+    "attr": 1125899906842624
+   },
+   {
+    "name": "xbl_ac_config_a",
+    "type": "ab3c2889-7afc-4db3-8c3f-b31829e769fc",
+    "attr": 55169095435288576
+   },
+   {
+    "name": "last_parti",
+    "type": "47c35e20-4268-449a-aec7-d309109dcf70",
+    "attr": 1152921504606846976
+   }
+  ]
+ },
+ "sdc": {
+  "count": 32,
+  "entries": [
+   {
+    "name": "xbl_b",
+    "type": "dea0ba2c-cbdd-4805-b4f9-f428251c3e98",
+    "attr": 1206964700135292928
+   },
+   {
+    "name": "xbl_config_b",
+    "type": "5a325ae4-4276-b66d-0add-3494df27706a",
+    "attr": 54043195528445952
+   },
+   {
+    "name": "multiimgqti_b",
+    "type": "846c6f05-eb46-4c0a-a1a3-3648ef3f9d0e",
+    "attr": 1206964700135292928
+   },
+   {
+    "name": "multiimgoem_b",
+    "type": "e126a436-757e-42d0-8d19-0f362f7a62b8",
+    "attr": 1206964700135292928
+   },
+   {
+    "name": "apdpb",
+    "type": "e6e98da2-e22a-4d12-ab33-169e7deaa507",
+    "attr": 0
+   },
+   {
+    "name": "tme_seq_patch_b",
+    "type": "9542df23-692d-4505-a2ad-ede82ad0b2c2",
+    "attr": 54043195528445952
+   },
+   {
+    "name": "tme_fw_b",
+    "type": "b8df5b14-9304-442c-aaa3-10cfb51b38ce",
+    "attr": 54043195528445952
+   },
+   {
+    "name": "tme_config_b",
+    "type": "a50bf003-b224-4dd8-881a-2fcc64274267",
+    "attr": 0
+   },
+   {
+    "name": "xbl_ac_config_b",
+    "type": "ab3c2889-7afc-4db3-8c3f-b31829e769fc",
+    "attr": 54043195528445952
+   },
+   {
+    "name": "last_parti",
+    "type": "2d804b33-cc29-4986-9c81-8265d36c83f4",
+    "attr": 1152921504606846976
+   }
+  ]
+ },
+ "sdd": {
+  "count": 32,
+  "entries": [
+   {
+    "name": "ALIGN_TO_128K_1",
+    "type": "fde1604b-d68b-4bd4-973d-962ae7a1ed88",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "cdt",
+    "type": "a19f205f-ccd8-4b6d-8f1e-2d9bc24cffb1",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "ddr",
+    "type": "20a0c19c-286a-42fa-9ce7-f64c3226a794",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "engineering_cdt_a",
+    "type": "21a0c19c-287a-42fa-91e7-f64c3226a894",
+    "attr": 1154047404513689600
+   },
+   {
+    "name": "ocdt",
+    "type": "517c596d-dee5-48b9-a2e9-cdf20ee71d8a",
+    "attr": 0
+   },
+   {
+    "name": "dinfo",
+    "type": "e02d0037-81ec-43d1-abe0-222de46599be",
+    "attr": 0
+   },
+   {
+    "name": "engineering_cdt_b",
+    "type": "b4184eda-2088-4863-a18f-9576f717adf3",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "last_parti",
+    "type": "e2ade594-9416-4c92-8bc8-e8172468f7a3",
+    "attr": 1152921504606846976
+   }
+  ]
+ },
+ "sde": {
+  "count": 128,
+  "entries": [
+   {
+    "name": "uefi_a",
+    "type": "400ffdcd-22e0-47e7-9a23-f16ed9382388",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "aop_a",
+    "type": "d69e90a5-4cab-0071-f6df-ab977f141a7f",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "aop_config_a",
+    "type": "3d12f234-c882-4b46-a20c-17d52c8fc03d",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "tz_a",
+    "type": "a053aa7f-40b8-4b1c-ba08-2f68ac71a4f4",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "hyp_a",
+    "type": "e1a6a689-0c8d-4cc6-b4e8-55a4320fbd8a",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "modem_a",
+    "type": "cd6cdfab-b3f7-46c6-bffe-1a1d2b8b7ba0",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "bluetooth_a",
+    "type": "6cb747f1-c2ef-4092-add0-ca39f79c7af4",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "abl_a",
+    "type": "bd6928a1-4ce0-a038-4f3a-1495e3eddffb",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "dsp_a",
+    "type": "7efe5010-2a1a-4a1a-b8bc-990257813512",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "keymaster_a",
+    "type": "a11d2a7c-d82a-4c2f-8a01-1805240e6626",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "spuservice_a",
+    "type": "7184c01f-26d7-409f-8a49-eae8ec949a7c",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "boot_a",
+    "type": "20117f86-e985-4357-b9ee-374bc1d8487d",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "devcfg_a",
+    "type": "f65d4b16-343d-4e25-aafc-be99b6556a6d",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "qupfw_a",
+    "type": "21d1219f-2ed1-4ab4-930a-41a16ae75f7f",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "vbmeta_a",
+    "type": "4b7a15d6-322c-42ac-8110-88b7da0c5d77",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "dtbo_a",
+    "type": "24d0d418-d31d-4d8d-ac2c-4d4305188450",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "uefisecapp_a",
+    "type": "be8a7e08-1b7a-4cae-993a-d5b7fb55b3c2",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "imagefv_a",
+    "type": "17911177-c9e6-4372-933c-804b678e666f",
+    "attr": 35747322042253313
+   },
+   {
+    "name": "shrm_a",
+    "type": "cb74ca22-2f0d-4b82-a1d6-c4213f348d73",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "qtvm_dtbo_a",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1125899906842624
+   },
+   {
+    "name": "cpucp_a",
+    "type": "1e8615bd-6d8c-41ad-b3ea-50e8bf40e43f",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "featenabler_a",
+    "type": "741813d2-8c87-4465-8c69-032c771ccce7",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "vendor_boot_a",
+    "type": "6d286a7f-9f1e-46b3-acf4-96a0591fe66f",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "qmcs",
+    "type": "358740b1-34bd-4e4c-9656-3454f0a8fdd9",
+    "attr": 0
+   },
+   {
+    "name": "qweslicstore_a",
+    "type": "7bab3c93-5f73-4d02-b8cb-5b9f899d29a8",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "oplus_sec_a",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1125899906842624
+   },
+   {
+    "name": "recovery_a",
+    "type": "d504d6db-fa92-4853-b59e-c7f292e2ea19",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "splash_a",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "xbl_ramdump_a",
+    "type": "0382f197-e41f-4e84-b18b-0b564aead875",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "init_boot_a",
+    "type": "e5b0f3f7-6606-43da-bce1-84dc0a239ddd",
+    "attr": 35747322042253312
+   },
+   {
+    "name": "cpucp_dtb_a",
+    "type": "6c6018bc-4fbe-40c5-b148-4bcb1db23748",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "pvmfw_a",
+    "type": "f26e5b94-3eec-489e-bdda-0ffe33ab82a8",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "soccp_a",
+    "type": "e654e00b-f88a-452a-bb07-3e5f6ff94927",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "soccp_debug_a",
+    "type": "95825ee7-01dd-4a7c-a9ee-8c37b997fec4",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "soccp_dcd_a",
+    "type": "d67cc91f-b88a-43fa-9b3a-12ef5a1892dc",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "pvmfw_signed_a",
+    "type": "3969e4ea-da68-40b2-b679-ebff10d64aff",
+    "attr": 1154047404513689600
+   },
+   {
+    "name": "pdp_a",
+    "type": "4d65ef4c-6b68-4563-80b5-2b079a9e649b",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "pdp_cdb_a",
+    "type": "39f567c2-cbaa-4378-a88a-f1912512ce10",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "tz_ac_config_a",
+    "type": "7437f5b5-215f-4e08-927a-f49f53cc1f5d",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "hyp_ac_config_a",
+    "type": "05e0ca06-3f20-49c4-8b82-ac560268f2ae",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "dcp_a",
+    "type": "17159dd5-23da-4370-914e-958e732d6d2d",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "tz_qti_config_a",
+    "type": "71af1e14-ae35-4184-8ea2-7809235bf8d7",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "secretkeeper_a",
+    "type": "fff96a78-c4d2-4715-8bb9-72395a5c3286",
+    "attr": 1188668826649100288
+   },
+   {
+    "name": "oplus_storagefw_a",
+    "type": "6f6c4124-9abc-4157-ac3b-c54e90493359",
+    "attr": 1154047404513689600
+   },
+   {
+    "name": "uefi_b",
+    "type": "9f234b5b-0efb-4313-8e4c-0af1f605536b",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "aop_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "aop_config_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "tz_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "hyp_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "modem_b",
+    "type": "08e98e12-0acf-4d3f-b881-e7a2d87949df",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "bluetooth_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "abl_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "dsp_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "keymaster_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "spuservice_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "boot_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 11821949021847552
+   },
+   {
+    "name": "devcfg_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "qupfw_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "vbmeta_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "dtbo_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "uefisecapp_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "imagefv_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928705
+   },
+   {
+    "name": "shrm_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "qtvm_dtbo_b",
+    "type": "98b4fe01-5351-4f0e-b80e-9c3dc8676717",
+    "attr": 0
+   },
+   {
+    "name": "cpucp_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "featenabler_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "vendor_boot_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "qweslicstore_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "oplus_sec_b",
+    "type": "e11dda6a-651b-4ab4-b8c5-30b352b472e2",
+    "attr": 0
+   },
+   {
+    "name": "recovery_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "splash_b",
+    "type": "ad99f201-dc71-4e30-9630-e19eef553d1b",
+    "attr": 70650219154374656
+   },
+   {
+    "name": "xbl_ramdump_b",
+    "type": "c3e58b09-abcb-42ea-9f0c-3fa453fa892e",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "init_boot_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "cpucp_dtb_b",
+    "type": "57213a2b-39de-4184-97de-645d37913e4e",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "pvmfw_b",
+    "type": "6e5554c2-eaf7-4e75-bf14-ba2e3cc13d3c",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "soccp_b",
+    "type": "b842fdd7-8ed5-4daa-a755-d0b43fff21e6",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "soccp_debug_b",
+    "type": "88ce4b5f-616e-4549-b875-565dad984951",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "soccp_dcd_b",
+    "type": "bf795a2c-f2ea-4110-85ea-95cc43fe1532",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "pvmfw_signed_b",
+    "type": "dce2e6ca-ea9c-4c4e-9729-179086be8733",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "pdp_b",
+    "type": "23bc2066-6df0-4869-b84d-84b6247e3c53",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "pdp_cdb_b",
+    "type": "c49242aa-4c04-43c5-9e81-817af9c23ad5",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "tz_ac_config_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "hyp_ac_config_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "dcp_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "tz_qti_config_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 16607023625928704
+   },
+   {
+    "name": "secretkeeper_b",
+    "type": "77036cd4-03d5-42bb-8ed1-37e5a88baa34",
+    "attr": 1169528528232775680
+   },
+   {
+    "name": "oplus_storagefw_b",
+    "type": "841c9dbe-9b78-4e46-b474-304d09c1629f",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "efisp",
+    "type": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "devinfo",
+    "type": "65addcf4-0c5c-4d9a-ac2d-d90b5cbfcd03",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "toolsfv",
+    "type": "97745aba-135a-44c3-9adc-05616173c24c",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "logfs",
+    "type": "bc0330eb-3410-4951-a617-03898dbe3372",
+    "attr": 0
+   },
+   {
+    "name": "storsec",
+    "type": "02db45fe-ad1b-4cb6-aecc-0042c637defa",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "uefivarstore",
+    "type": "165bd6bc-9250-4ac8-95a7-a93f4a440066",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "secdata",
+    "type": "76cfc7ef-039d-4e2c-b81e-4dd8c2cb2a93",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "mdcompress",
+    "type": "c6a5a9f5-86cd-4bea-a2ca-6c58644b0da8",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "connsec",
+    "type": "6a716f7c-b68a-4977-9afe-452be73594a6",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "tzsc",
+    "type": "478dea49-abe9-4391-85df-bf4bc2eb08f6",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "spunvm",
+    "type": "e42e2b4c-33b0-429b-b1ef-d341c547022c",
+    "attr": 0
+   },
+   {
+    "name": "xbl_sc_test_mode",
+    "type": "91fdd2b9-8ed3-4176-bc42-260f2e34d04a",
+    "attr": 0
+   },
+   {
+    "name": "xbl_sc_logs",
+    "type": "f7eecb66-781a-439a-8955-70e12ed4a7a0",
+    "attr": 0
+   },
+   {
+    "name": "dpm",
+    "type": "a7a4f43a-888f-4913-8c2b-e1bc64bce08f",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "apdp_full",
+    "type": "114d49de-67be-41b8-a4c2-d1109681fbde",
+    "attr": 0
+   },
+   {
+    "name": "last_parti",
+    "type": "df06677c-2f0b-425a-914e-8b7b7b80d70f",
+    "attr": 1152921504606846976
+   }
+  ]
+ },
+ "sdf": {
+  "count": 32,
+  "entries": [
+   {
+    "name": "ALIGN_TO_128K_2",
+    "type": "6891a3b7-0ccc-4705-bb53-2673cac193bd",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "oplusreserve1",
+    "type": "cc5060f0-6081-4acc-b5ae-12ce5e5fd82a",
+    "attr": 0
+   },
+   {
+    "name": "oplusreserve2",
+    "type": "918d1b9c-3c56-46b9-8073-ad5d829c79e3",
+    "attr": 0
+   },
+   {
+    "name": "oplusreserve3",
+    "type": "3c94aa5b-f387-417b-8ac8-f45f20024666",
+    "attr": 0
+   },
+   {
+    "name": "oplusreserve5",
+    "type": "56ff8b14-4a2e-4f8d-9d49-ddb4990961b3",
+    "attr": 0
+   },
+   {
+    "name": "modemst1",
+    "type": "ebbeadaf-22c9-e33b-8f5d-0e81686a68cb",
+    "attr": 0
+   },
+   {
+    "name": "modemst2",
+    "type": "0a288b1f-22c9-e33b-8f5d-0e81686a68cb",
+    "attr": 0
+   },
+   {
+    "name": "fsg",
+    "type": "638ff8e2-22c9-e33b-8f5d-0e81686a68cb",
+    "attr": 1152921504606846976
+   },
+   {
+    "name": "fsc",
+    "type": "57b90a16-22c9-e33b-8f5d-0e81686a68cb",
+    "attr": 0
+   },
+   {
+    "name": "mdm1oemnvbktmp",
+    "type": "ebbeadae-22c9-e33b-8f5d-0e81686a68cc",
+    "attr": 0
+   },
+   {
+    "name": "DRIVER",
+    "type": "004a6838-062a-44df-8152-4f340c052256",
+    "attr": 0
+   },
+   {
+    "name": "ompdt",
+    "type": "b22f9ed0-f3b2-d96c-f44d-a2f40b0b1465",
+    "attr": 0
+   },
+   {
+    "name": "fs_bkup",
+    "type": "69fd221a-0c2f-46a1-aaef-63d364675004",
+    "attr": 0
+   },
+   {
+    "name": "last_parti",
+    "type": "d000b03b-7927-4f56-a20c-3c4e6c6cfeed",
+    "attr": 1152921504606846976
+   }
+  ]
+ }
+}

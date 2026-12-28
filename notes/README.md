@@ -80,6 +80,7 @@
 | [`offline-validation.md`](offline-validation.md) | 离线验证记录：HEAD `3b0553505` 与本地 boot 镜像的 devices/check、DTB、tail、checkpatch 快照 | 2026-12-25 | **历史快照**（结论以 `HARDWARE_ADAPTATION.md` 与 `display.md` Part 4/5 为准） |
 | [`patch-hygiene.md`](patch-hygiene.md) | 补丁卫生检查记录：`0001`/`0002`/`0003`/`0005` checkpatch 清理与应用性验证 | 2026-12-24 | 历史快照 |
 | [`upstream-pr-plan.md`](upstream-pr-plan.md) | 上游 PR 准备度评估：上游基线、重复项、拆分/变基要求、PR 分组与检查清单 | 2026-12-25 | 当前计划（待提交） |
+| [`slot-switcher.md`](slot-switcher.md) | 切槽专用最小 Linux recovery：PLK110 GPT 槽位属性 + UFS boot LUN 机制、静态 initramfs、离线测试与 `recovery_b` 测试/回滚步骤 | 2026-12-28 | 当前记录（离线验证通过，待实机） |
 
 ### 重定向文件（兼容外部链接）
 
