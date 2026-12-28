@@ -2,16 +2,31 @@
 
 最后更新：2026-12-28
 
-> 状态：**离线研究与离线测试完成，尚未在真机写入或刷入任何分区**。
-> 真机测试需等待评审确认后由用户执行；本文第 4 节给出精确的 `recovery_b` 刷入与回滚步骤。
+> 状态：**M70 镜像已在真机 `recovery_b` 实测一次并发生故障；当前活动槽 A 已由
+> `fastboot set-active` 恢复，Android 可正常启动。M71 核心修复已合并（tip `ac1d084`），包含
+> SSD 持久化日志、dry-run 优先测试流程（含只读 BLU 预检）与 GPT+UFS 一致性加固；在新的
+> dry-run 镜像真机验证通过前，禁止再次刷入/测试写槽镜像**。
+> 真机测试须按本文第 4 节的顺序执行：先刷 **dry-run 镜像**验证初始化与日志，确认无写入且
+> GPT/UFS 状态一致后，才允许刷写启用（write-enabled）镜像。
 > 本工具只写槽位元数据（GPT 条目中的类型 GUID 与槽位属性字节，以及 UFS `BOOT_LU_EN` 属性），
-> 不写 `boot_a/b`、`init_boot_a/b`、`recovery_a`、`persist`、`modemst`、`frp` 或任何文件系统数据。
+> 不写 `boot_a/b`、`init_boot_a/b`、`recovery_a`、`persist`、`modemst`、`frp` 或任何文件系统数据
+> （唯一写入的文件系统数据是 SSD 上 `denial` 分区的 `/var/log/slot-switcher.log` 追加日志）。
 >
 > **R1 评审修正（2026-12-28）**：(1) 修复 `load_disk_from_fd` 对真机 32 条目 LUN 备份条目
 > 位于 `alt_lba - 4`（3 个填充扇区）的兼容性，加入 32/128 混合几何夹具与已提交真机回放脚本；
 > (2) 启动 LUN 恢复失败改为 `CRITICAL`/不重启；(3) 更正 `misc` 非零字节记录（20 个非零字节，
 > 仍无 AOSP bootloader_control，结论不变）；(4) 构建镜像与 `SHA256SUMS` 已提交到
 > `slot-switcher/releases/` 并记录可复现构建环境。
+>
+> **M71 事故修复（2026-12-28，已合并 tip `ac1d084`）**：
+> (1) 真机 B 槽 `recovery_b` 故障记录见 §0.1；
+> (2) 新增 SSD `PARTNAME=denial` 上的 `/var/log/slot-switcher.log` 持久化日志（追加 + fsync +
+> 回读校验，无 SSD 时降级为仅控制台）与读取方法；(3) 构建拆分为
+> `recovery-slot-switch-dryrun.img`（写禁用、不重启）与 `recovery-slot-switch-write.img`
+> （写启用），见 §2.5；(4) 新增 GPT 活动槽与 UFS `boot_lun_enabled` 的一致性前置校验
+> （dry-run 镜像同样执行只读预检，失败输出 `RESULT: DRY-RUN VALIDATION FAILED` 且零写入停机）、
+> BLU 回读/回滚验证与“状态不确定即停机不重启”规则。当前镜像哈希已与主分支
+> `releases/SHA256SUMS` 一致，见 §0.2/§4.2/§4.3。
 
 ## 0. 交付物与摘要
 
@@ -25,12 +40,15 @@
 | `tests/run_tests.py` | 离线测试：合成 PLK110 GPT 布局（含真机混合 32/128 条目几何与备份条目填充）、host/qemu-aarch64/镜像内 init 全流程、故障/回滚/字节差异校验 |
 | `tests/plk110_gpt_metadata.json` | 从真机 GPT 只读转储提取并匿名化的 PLK110 分区表元数据（sda–sdf 各盘真实条目数 32/32/32/32/128/32、分区名、类型 GUID、槽位属性；唯一 GUID 由固定种子生成） |
 | `tests/replay_real_gpt.py` | 使用真机只读 8 扇区 head/tail 转储与真实备份头 `partition_entry_lba` 的真实 GPT 回放脚本 |
-| `releases/recovery-slot-switch.img` | **已提交**的构建镜像（323,584 字节，79 页 × 4096；远小于 100 MiB `recovery` 分区） |
-| `releases/SHA256SUMS` | 镜像校验和：`bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534  recovery-slot-switch.img` |
+| `releases/recovery-slot-switch.img` | **M70 旧镜像（已在真机 `recovery_b` 触发事故，禁止再用于写槽测试）**：323,584 字节，79 页 × 4096；仅作事故对照与离线回放保留 |
+| `releases/SHA256SUMS` | M70 旧镜像校验和：`bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534  recovery-slot-switch.img` |
+| `releases/recovery-slot-switch-dryrun.img`（M71 已合并 tip `ac1d084`） | dry-run 专用镜像：编译期写禁用（`SLOTSWITCHER_DRYRUN_IMAGE=1`），做检测/校验/计划/只读 BLU 预检/备份与日志，不写 GPT/UFS、不重启；SHA-256 `e90ccba7018978b353254d4d7d4d2d9e6371e5065e7a0f79bbde06b0305dfa7e` |
+| `releases/recovery-slot-switch-write.img`（M71 已合并 tip `ac1d084`） | 写启用镜像（`SLOTSWITCHER_WRITE_IMAGE=1`）；仅在 dry-run 镜像真机验证通过后才允许刷入；SHA-256 `6a3dbda96e3879c0221692e753bafa640d04c5c147172d6b5c81db2c91eb002a` |
 
 构建产物同时保留在构建工作区发布目录 `releases/local-slot-switcher/`；仓库内 `releases/` 已提交镜像与
 `SHA256SUMS`（该文件被仓库根 `.gitignore` 的 `*.img` 匹配，使用 `git add -f` 显式纳入版本控制）。
-两次干净重复构建得到相同 SHA-256：`bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534`。
+M70 两次干净重复构建得到相同 SHA-256：`bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534`。
+M71 新镜像哈希已与主分支 `releases/SHA256SUMS`（M71 已合并 tip `ac1d084`）一致；不要用旧镜像哈希代替。
 
 核心结论：
 
@@ -50,6 +68,90 @@
    旧成员槽位字节仅清 active 位（`& ~0x04`，保留其余位）；其他 14 对（如
    `vbmeta_vendor`、`engineering_cdt`、`oplus_sec`、`qtvm_dtbo`、`xbl` 等）保持不动，
    与 HAL 完全一致。主/备 GPT 条目数组与头部 CRC 均重算并回读校验。
+
+### 0.1 真机事故记录（M70 镜像，2026-12-28）
+
+用户真机操作与原话（故障及恢复过程）：
+
+- 起始状态：活动槽 **B**（`boot_b` 为 Denial Linux 7.4 内核），`recovery_b` 刷入 M70 镜像
+  `recovery-slot-switch.img`（SHA-256 `bf5fb7b6…4d534`）。
+- 进入 recovery 后现象原话：“从 b 槽位进 rec 之后黑一下之后开机卡第一屏。”
+  即先短暂黑屏，随后设备卡在第一屏（开机 logo/首屏），无法进入系统或恢复环境。
+- 用户改用 fastboot 切换活动槽到 A（`fastboot set-active=a`）后，Android 恢复正常启动。
+
+故障恢复后的只读观测（仅供参考，不能据此推断故障发生时的状态）：
+
+- `fastboot set-active=a` 恢复后：当前活动槽为 A，`UFS boot_lun_enabled` 只读 sysfs 为
+  `0x00000001`（与槽 A 对应值 1 一致）。该值反映的是**恢复之后**的状态，
+  **不能推断故障时的 BLU 状态**（故障时活动槽为 B，理论上应期待 2，但当时无日志可证明实际值）。
+- **故障当时没有留下任何持久化日志**：M70 版本日志仅输出到 `/dev/console`、tty、`/dev/kmsg` 与最佳努力
+  `/dev/fb0`；黑屏/未初始化显示时这些输出无法在重启后取回，因此无法确认 `/init` 执行到了哪一步、
+  是否已写 GPT、是否已写 UFS BLU，以及 GPT 与 BLU 是否处于不一致状态。
+
+事故后确认/落地的工程结论：
+
+1. **禁止在写槽路径未验证前再次刷入旧 M70 镜像**；下一步必须先使用 dry-run 镜像证明
+   `/init` 能在真机启动、识别并记录槽位与 BLU 读数、完成只读校验与备份，并留下持久日志
+   （BLU 与当前槽的一致性由 dry-run 镜像的只读预检与写启用镜像的写前预检强制校验，
+   不满足即零写入停机）。
+2. **持久日志是排障前提**：所有阶段/决策/计划/错误必须追加到外置 SSD `denial` 分区的
+   `/var/log/slot-switcher.log`（fsync + 回读校验），重启后可从 Denial 或 Android（`su` 只读挂载）读取。
+3. **GPT 活动槽与 UFS `BOOT_LU_EN` 必须作为一个整体保持一致**：任何一侧写失败、回读失败、
+   值解析失败或回滚后无法同时验证 GPT 与 BLU 回到一致的当前槽时，必须输出 `CRITICAL`
+   并停机保持当前屏幕，**不得重启**（避免在未知/不匹配状态重启导致 bootloader 卡首屏）。
+4. 故障的具体根因仍属**待验证假设**（候选：BLU 写入/回读与 GPT 写入顺序，或失败回滚路径遗留
+   GPT/BLU 不一致；内核/面板初始化导致 `/dev/fb0` 不可见使过程无法观察）。M70 已使用
+   `strtoul(buf, &end, 0)` 解析 sysfs 数值，十六进制解析不是可能根因；M71 对解析失败/负值/尾随字符
+   与“无验证源”的拒绝属于健壮性加固。独立只读分析见
+   [`notes/slot-switcher-incident-analysis.md`](slot-switcher-incident-analysis.md)。
+
+### 0.2 M71 核心修复摘要（已合并 tip `ac1d084`，以当前主分支代码为准）
+
+- **持久化日志**：启动早期流式扫描全部 `/sys/class/block/*/uevent` 条目（`ac1d084` 修复：不再有 64
+  条目上限，PLK110 有 166+ 块设备；若多个条目同名 `denial` 则按条目名典序最小确定选取）中
+  `PARTNAME=denial` 的分区（等待最多 `slotswitcher.logwait` 默认 5 秒，可在 cmdline 调整 0–30 秒），以 ext4 读写挂载到
+  `/mnt/denial` 后创建/追加 `/mnt/denial/var/log/slot-switcher.log`（Denial 根文件系统中即
+  `/var/log/slot-switcher.log`）。每行带 `[boottime秒.毫秒]` 时间戳，写入后 `fsync` 并回读比对；
+  任一步失败则停止后续文件日志（标记 `WARNING: persistent log write/readback failed`），
+  不影响切槽逻辑；未找到 SSD/分区时记录 `console-only` 并继续。每次退出（重启或停机）前
+  `sync` 并卸载挂载点。
+- **双镜像构建**：
+  - `recovery-slot-switch-dryrun.img`：`SLOTSWITCHER_DRYRUN_IMAGE=1`，强制 dry-run 并锁定
+    （cmdline 无法改为写启用），执行槽位检测、GPT 校验、目标分区校验、计划差异、**只读 BLU
+    预检**（`preflight_boot_lun`，读取 sysfs 与/或 BSG `READ_ATTR` 但不写 BLU）、只读备份
+    （`/slot-backup`）和全部日志，**不写任何 GPT/UFS 字节、不重启**：
+    - BLU 读数存在且与当前活动槽一致（A=1、B=2）：输出
+      `RESULT: DRY-RUN OK before=… target=…; planned … pairs on … disk(s); backup verified; no writes` 后停机；
+    - BLU 非法/不可读/与当前槽不符，或 BSG 不可用/`READ_ATTR` 失败：输出
+      `ERROR: UFS boot LUN preflight failed; dry-run validation failed (no GPT/UFS writes)` 与
+      `RESULT: DRY-RUN VALIDATION FAILED before=… target=…; UFS boot LUN preflight failed; planned …; backup verified; no writes`，
+      同样**零 GPT/UFS 写入、不改 BLU、不重启**并停机。
+  - `recovery-slot-switch-write.img`：`SLOTSWITCHER_WRITE_IMAGE=1`，写启用；仍支持
+    `--dry-run` 与 cmdline `slotswitcher.dryrun=1` 做一次性演练。
+- **GPT+UFS BLU 一致性加固**：
+  - 写前预检（`preflight_boot_lun`）：必须能从 sysfs 与/或 BSG `READ_ATTR`（或测试用
+    `--boot-lun-file`）读到当前 BLU，且读到值必须等于当前活动槽对应值（A=1、B=2）；
+    沿用 `strtoul(..., 0)` 兼容 `0x00000001` 形式的十六进制 sysfs 输出并加强非法值/负值/尾随字符校验；
+    读不到、解析非法、无验证源或与当前槽不符时，**在任何 GPT/UFS 写入之前拒绝**。
+    dry-run 与写启用镜像在执行 GPT/UFS 写入前都会运行该预检：dry-run 为只读检查，失败时标记
+    `RESULT: DRY-RUN VALIDATION FAILED` 并零写入停机；写启用镜像失败时输出 `RESULT: REFUSED;
+    active slot unchanged; NOT rebooting` 并零写入停机。
+  - 写入顺序：GPT 主/备条目与头写入 → 回读逐字节校验 → 磁盘活动槽复核 →
+    写 UFS BLU → BSG `READ_ATTR` 回读校验 → sysfs `boot_lun_enabled` 回读校验 →
+    再次复核 GPT 活动槽与 BLU 一致 → 才允许 `reboot`。
+  - 回滚：任何失败进入回滚路径，恢复所有已修改磁盘的原始 GPT 并逐字节回读验证活动槽回到当前槽；
+    若 BLU 已被触碰则写回当前槽值并验证；**只有 GPT 与 BLU 都验证回到当前槽的一致状态时**才输出
+    `RESULT: REFUSED ... old slot restored and verified (GPT+BLU); NOT rebooting` 并停机；
+    任一验证失败输出 `CRITICAL: rollback incomplete or GPT/BLU state uncertain; NOT rebooting` 并停机。
+  - 校验/备份阶段失败（尚未写入）：输出 `RESULT: REFUSED; active slot unchanged; NOT rebooting` 并停机，
+    不再像 M70 那样自动重启旧槽（便于保留屏幕/PID1 现场并通过日志排查）。
+- **测试**：后续任务 M72 增加 GPT/BLU 不一致、十六进制 sysfs 解析、BLU 写/回读失败、回滚失败停机、
+  dry-run 零写入与持久日志相关回归测试。
+- **镜像与分支状态**：M71 已合并到主分支，tip `ac1d084`（`slot-switcher: stream all block devices
+  for denial log, validate BLU in dry-run`，含 `e877193` 持久化日志/dry-run 镜像/BLU 加固）；
+  当前主分支 `Project/PLK110-denial/slot-switcher/releases/SHA256SUMS` 为：
+  - `recovery-slot-switch-dryrun.img`：SHA-256 `e90ccba7018978b353254d4d7d4d2d9e6371e5065e7a0f79bbde06b0305dfa7e`
+  - `recovery-slot-switch-write.img`：SHA-256 `6a3dbda96e3879c0221692e753bafa640d04c5c147172d6b5c81db2c91eb002a`
 
 ## 1. 机制研究结论与证据
 
@@ -211,9 +313,12 @@ HAL 列表中写的是 `tme_cfg` 而设备 GPT 名为 `tme_config`，因此 `tme
 
 ```sh
 cd Project/PLK110-denial/slot-switcher
-./build.sh --output <输出目录>              # 构建镜像 + 静态校验
-./build.sh --output <输出目录> --clean --test   # 同时运行完整离线测试（host + qemu-aarch64 + 镜像内 init）
+./build.sh --output <输出目录>              # 构建 dryrun + write 两个镜像 + 静态校验
+./build.sh --output <输出目录> --clean --test   # 同时运行完整离线测试（host + qemu-aarch64 + 两镜像）
 ```
+
+M71 起 `build.sh` 一次生成 `recovery-slot-switch-dryrun.img` 与 `recovery-slot-switch-write.img`
+并写入同一 `SHA256SUMS`；M70 的单镜像 `recovery-slot-switch.img` 仅保留作事故对照。
 
 - 交叉编译器：`aarch64-linux-gnu-gcc`（可用 `CC_AARCH64` 覆盖）；host 测试用 `cc`（`CC_HOST`）。
 - 编译选项：`-O2 -static -s -Wall -Wextra -Wno-format-truncation -Wl,--build-id=none`；
@@ -251,7 +356,9 @@ dr-xr-xr-x  sys
 
 ### 2.3 运行流程与安全设计
 
-`/init` 是 PID1，直接运行（不依赖 Android init/ueventd/binder）：
+`/init` 是 PID1，直接运行（不依赖 Android init/ueventd/binder）。
+以下 1–15 条为 M70 基线流程；M71 的增量变更（SSD 持久日志、写前 BLU 预检、
+失败/回滚后一律停机不重启、dry-run 镜像写锁定、GPT+BLU 双验证）见 §2.5，冲突处以 §2.5 为准：
 
 1. 挂载 `devtmpfs`/`proc`/`sysfs`（已挂载则忽略）；打开输出到 `/dev/console`、`/dev/tty0`、
    `/dev/tty1`、`/dev/ttyMSM0`、`/dev/ttyS0`、`/dev/ttyGS0`、`/dev/kmsg`（去重）。
@@ -282,12 +389,17 @@ dr-xr-xr-x  sys
    - 按 GPT 找到 `misc` 分区，保存完整原始 `misc.bin`（PLK110 为 1 MiB；只读，不修改 misc）；
    - `manifest.txt` 记录当前/目标槽、各盘总扇区/扇区大小/头 CRC/head/tail 偏移、长度与 CRC32、
      misc 偏移/大小/CRC32；
-   - 每个备份文件写后 `fsync` 并重新读取逐字节校验；任一失败则拒绝切换、不写任何 GPT、回退旧槽重启。
+   - 每个备份文件写后 `fsync` 并重新读取逐字节校验；任一失败则拒绝切换、不写任何 GPT，
+     M71 起停机（`RESULT: REFUSED ... NOT rebooting`），不再自动重启旧槽。
    另外内存中始终保留修改前的头/条目副本，用于写后异常自动恢复。
 9. 倒计时（默认 5 秒，自动切换，无需按键；每次计时 1 秒刷新日志/屏幕）；倒计时前不做任何写入，
    所有块设备仍为只读 fd。可用内核 cmdline 调整：`slotswitcher.delay=0..30`、
    `slotswitcher.target=a|b`、`slotswitcher.dryrun=1`、`slotswitcher.nofb=1`、
-   `slotswitcher.force=1`。
+   `slotswitcher.force=1`、`slotswitcher.logwait=0..30`。
+   M71 起在写入前增加 `preflight_boot_lun` 只读校验（sysfs/BSG 读取并解析当前 BLU，必须与当前槽一致），
+   不通过时写启用镜像零写入拒绝（`RESULT: REFUSED`），dry-run 镜像输出
+   `RESULT: DRY-RUN VALIDATION FAILED ...; no writes` 并停机；dry-run 预检一致时在备份校验后输出
+   `RESULT: DRY-RUN OK ...; no writes` 并停机，不进入写入与倒计时。
 10. 倒计时结束后仅对需要修改的磁盘（实测为 `sda`、`sde`）以 `O_RDWR` 重新打开；其余磁盘保持只读。
     写入顺序：先备份条目数组与备份头并 `fsync`，再主条目数组与主头并 `fsync`。
 11. 回读校验：逐字节比较主/备头与主/备条目数组，并从磁盘原始位置重新读取 `boot_a/boot_b`
@@ -296,19 +408,22 @@ dr-xr-xr-x  sys
     由 devtmpfs 创建），回退 `/dev/ufs-bsg0`、`/dev/bsg/ufs-bsg`、`/dev/ufs-bsg`，
     以及从 `/sys/class/bsg/ufs-bsg*` 读取 major:minor 后 `mknod`；发送 SG_IO
     `struct sg_io_v4` + `struct ufs_bsg_request`（UPIU Query WRITE_ATTR，func 0x81，opcode 0x4，
-    idn 0x00，value 1/2）；成功后读取 sysfs `boot_lun_enabled` 回读核对（属性不存在时接受 SG_IO 成功状态并记录）。
-    失败则尝试把 UFS LUN 恢复为当前槽值并把 GPT 恢复为原始字节：若恢复 UFS LUN 成功，
-    按失败策略回滚 GPT 后重启旧槽；若恢复 UFS LUN 也失败（包括写入已生效但回读不一致的情况），
-    输出 `CRITICAL: ... boot LUN state is uncertain`，恢复 GPT 后**不重启**（停机保留错误信息），
+    idn 0x00，value 1/2）；成功后除 BSG `READ_ATTR` 外还读取 sysfs `boot_lun_enabled` 回读核对
+    （十六进制如 `0x00000001` 按整数解析；两者任一可用且不匹配目标值即失败，均不可用即无法验证而失败）。
+    失败则尝试把 UFS LUN 恢复为当前槽值并把 GPT 恢复为原始字节；
+    M71 起即使恢复成功也不自动重启，而是停机保留屏幕/日志现场。
+    若恢复 UFS LUN 也失败（包括写入已生效但回读不一致的情况），
+    输出 `CRITICAL: ... rollback incomplete or GPT/BLU state uncertain`，恢复 GPT 后**不重启**（停机保留错误信息），
     避免在启动 LUN 与 GPT 活动槽可能不匹配的状态下重启。
-13. 最终 `sync()` 后 `reboot(RB_AUTOBOOT)`；日志输出 `RESULT: OK before=… after=…`。
-14. 失败策略：
-    - 校验/备份阶段失败：未做任何写入，输出 `RESULT: REFUSED; active slot unchanged; rebooting old slot`
-      并重启旧槽（`--no-reboot` 测试模式仅返回非 0）。
-    - 写入后回读/活动槽复核/启动 LUN 失败：从内存快照恢复原始 GPT 并回读验证；
-      若 UFS 启动 LUN 恢复成功且 GPT 恢复验证成功，则
-      `RESULT: REFUSED … old slot restored; rebooting unchanged` 并重启旧槽；
-      GPT 恢复验证失败或 UFS 启动 LUN 恢复失败（状态不确定）则输出 `CRITICAL` 并停在当前屏幕
+13. 最终同时复核 GPT 活动槽与 UFS BLU 均为目标槽、输出 `consistency final: GPT active=…, UFS boot_lun_enabled=… OK`
+    与 `RESULT: OK before=… after=…; active slot switched; rebooting`，`sync()` 后 `reboot(RB_AUTOBOOT)`。
+14. 失败策略（M71 起所有失败路径均不自动重启）：
+    - 校验/备份/预检阶段失败：未做任何写入，输出 `RESULT: REFUSED; active slot unchanged; NOT rebooting`
+      并停机（`--no-reboot` 测试模式返回非 0）。
+    - 写入后回读/活动槽复核/启动 LUN 失败：从内存快照恢复原始 GPT 并回读验证，必要时恢复 BLU；
+      只有 GPT 与 BLU 都验证回到当前槽一致状态时，输出
+      `RESULT: REFUSED … old slot restored and verified (GPT+BLU); NOT rebooting` 并停机；
+      GPT 恢复验证失败或 UFS 启动 LUN 恢复/验证失败（状态不确定）则输出 `CRITICAL` 并停在当前屏幕
       （不重启，避免在未知状态重启）。
 15. 循环/重复切换保护：
     - 每次启动只执行一次切换尝试，写后强制从磁盘复核活动槽确实变为目标槽，否则回滚；
@@ -320,18 +435,100 @@ dr-xr-xr-x  sys
       可用 `slotswitcher.target=` 指定或人工退出。控制台/屏幕输出清晰的 before/after/result。
 16. A 槽只读：全程不写 `boot_a/boot_b/init_boot_a/b/init_boot_b/recovery_a/recovery_b/system/userdata/persist/...`
     的分区数据；对 `boot_<slot>`/`init_boot_<slot>` 只做只读头部检查；`misc.bin` 仅只读备份；
-    只写 GPT 元数据条目（40 对）及其 CRC，以及 UFS `BOOT_LU_EN` 属性。
+    只写 GPT 元数据条目（40 对）及其 CRC，以及 UFS `BOOT_LU_EN` 属性；M71 额外向 SSD
+    `PARTNAME=denial` 分区内的 `/var/log/slot-switcher.log` 追加日志（唯一写入的文件系统数据）。
 
 ### 2.4 调试/测试选项
 
 `slot-switch [--sysroot DIR] [--delay N] [--target a|b|toggle] [--dry-run] [--no-reboot]
-[--no-fb] [--no-boot-lun] [--boot-lun-file FILE] [--simulate-readback-fail] [--force]`
+[--no-fb] [--no-boot-lun] [--boot-lun-file FILE] [--log-wait SECONDS]
+[--persist-log-file FILE] [--simulate-readback-fail] [--simulate-boot-lun-fail N]
+[--simulate-boot-lun-readback-fail] [--force]`
 
 这些选项仅用于离线测试/调试；正常 initramfs 启动不传参数，默认行为为 5 秒倒计时后自动切换并重启。
+M71 cmdline 可调项：`slotswitcher.delay=0..30`、`slotswitcher.target=a|b`、
+`slotswitcher.dryrun=1`（写启用镜像可用；dry-run 镜像编译期锁定）、`slotswitcher.nofb=1`、
+`slotswitcher.force=1`、`slotswitcher.logwait=0..30`（等待 `PARTNAME=denial` 秒数）。
+
+### 2.5 持久化日志、dry-run 镜像与 GPT+UFS 一致性规则（M71）
+
+**持久化日志路径与格式**
+
+- 运行位置：外置 SSD 上 GPT `PARTNAME=denial` 的 ext4 分区（Denial 根文件系统）内的
+  `/var/log/slot-switcher.log`；init 内挂载点为 `/mnt/denial`。
+- 每行格式：`[<boottime 秒>.<毫秒>] <日志行>`，覆盖 `=== slot-switch run start ===`、
+  镜像模式（`DRY-RUN (write-disabled)` / `WRITE-ENABLED`）、cmdline、磁盘扫描、当前/目标槽、
+  校验结果、每对分区计划（旧/新槽位字节与 GUID 交换）、每盘 CRC 变化、BLU 前后值、
+  备份 manifest、倒计时、写入/回读/回滚/最终 `RESULT:` 行。
+- 无 SSD 或分区不可用时日志降级为仅控制台，并记录
+  `persistent log: no PARTNAME=denial partition found; console-only`（不影响切槽）。
+
+**如何读取持久日志**
+
+1. 在 Denial 系统内（SSD 根挂载后）：
+   ```sh
+   cat /var/log/slot-switcher.log
+   tail -n 200 /var/log/slot-switcher.log
+   ```
+2. 在 Android（已 root，`su`）中，先只读定位 `PARTNAME=denial` 分区（通常为外置 SSD 的
+   `/dev/block/sdX4`，不同插入顺序的 `sdX` 会变化，必须按 sysfs 查找，不要硬编码）：
+   ```sh
+   su -c 'for b in /sys/class/block/sd*; do
+            grep -qx "PARTNAME=denial" "$b/uevent" 2>/dev/null && echo "$b $(cat $b/dev)"
+          done'
+   # 例：/sys/class/block/sdg4 5:4 -> 设备节点 /dev/block/sdg4（以实际查找结果为准）
+   ```
+   然后**只读**挂载到 `/data/local/tmp` 下临时目录读取（读完立即卸载；不要从 Android 以读写方式挂载）：
+   ```sh
+   su -c 'mkdir -p /data/local/tmp/denial_ro && \
+          mount -t ext4 -o ro,noload /dev/block/sdg4 /data/local/tmp/denial_ro && \
+          cat /data/local/tmp/denial_ro/var/log/slot-switcher.log; \
+          umount /data/local/tmp/denial_ro'
+   ```
+   若 Android 的 vold 已挂载外置存储导致挂载失败，先确认挂载点（`su -c 'mount | grep sdg4'`）并从
+   对应挂载路径读取，或先通过系统设置“弹出”该外置存储后再按上面命令只读挂载；始终只读。
+3. 若 SSD 未插入或是写槽前的黑屏现场：屏幕/串口/`/dev/kmsg` 可能没有输出，这正是必须依赖持久日志的
+   原因；若日志文件完全不存在，说明 init 未运行到 `persist_init()` 或 SSD 未枚举，需先排查刷入/启动路径。
+4. M70 事故当时没有持久日志，旧 `/slot-backup/` 也只在内存盘、重启后丢失；后续测试前保留主机侧
+   只读备份（见 §4.1）。
+
+**dry-run 优先流程（强制）**
+
+1. 先刷 dry-run 镜像到 `recovery_b`，从活动槽 B 进入该 recovery，确认日志出现、槽位识别/目标校验/
+   计划/只读 BLU 预检/备份都通过，且日志明确显示 `UFS boot_lun_enabled before (sysfs): 2`、
+   `UFS BSG READ_ATTR boot_lun_enabled before: 2`、
+   `UFS boot LUN preflight OK: current=2 (slot b), target mapping known`、
+   `plan: UFS boot_lun_enabled 2 (slot b) -> 1 (slot a)`，没有任何 BLU `WARNING`/`unavailable` 行，
+   并明确显示 `dry-run: no GPT/UFS writes performed; no reboot` 与
+   `RESULT: DRY-RUN OK before=b target=a; planned 40 pairs on 2 disk(s); backup verified; no writes`；
+   设备停机（不重启），fastboot/Android 检查 `current-slot` 仍为 `b`、`UFS boot_lun_enabled`
+   仍为槽 B 对应值 2（或至少与进入前一致）。
+   dry-run 镜像同样执行只读 BLU 预检（`preflight_boot_lun`，不写 BLU）：若 BLU 非法/不可读/与当前槽
+   不符，或 BSG 不可用/`READ_ATTR` 失败，则输出 `RESULT: DRY-RUN VALIDATION FAILED ...; no writes`
+   且同样零 GPT/UFS 写入、不重启并停机；出现 `VALIDATION FAILED` 或缺上述 BLU 预期行即判定
+   dry-run **未通过**。
+2. 读取 `/var/log/slot-switcher.log` 确认上述内容后，才允许刷写 write-enabled 镜像做真实切换测试。
+3. dry-run 镜像编译期锁定写禁用，cmdline 不能解锁；写启用镜像也可用 `--dry-run` 或
+   `slotswitcher.dryrun=1` 临时演练。
+
+**安全不变量（违反即拒绝或停机，不重启）**
+
+| 不变量 | 行为 |
+| --- | --- |
+| 写入前 GPT 与 UFS `boot_lun_enabled` 必须都表示当前活动槽（A=1，B=2），且两者可读、可解析 | 预检失败：输出 `RESULT: REFUSED; active slot unchanged; NOT rebooting`，零写入停机 |
+| sysfs `boot_lun_enabled` 文本必须按整数解析（接受 `0x00000001` 等十六进制形式、拒绝非法/负值） | 解析失败或与当前槽不符：拒绝，零写入停机 |
+| 写 GPT 后逐字节回读主/备条目与头，且磁盘 `boot_a/boot_b` active 位确认切到目标槽 | 任一失败：恢复原始 GPT 并回读验证，按回滚路径处理 |
+| 写 UFS BLU 后必须通过 BSG `READ_ATTR` 与/或 sysfs 回读确认等于目标值，并再次复核 GPT 活动槽 | 任一失败：回滚 GPT 与 BLU 到当前槽并双向验证 |
+| 回滚后必须同时验证 GPT 活动槽与 BLU 都回到当前槽 | 任一验证失败/无验证源：`CRITICAL`，停机保持屏幕，**禁止重启** |
+| 未完成全部验证前不得 `reboot` | 所有失败路径均停机或仅在整个切换被完整验证后重启 |
+| dry-run 模式（含只读 BLU 预检）不得写 GPT/UFS、不得改 BLU | 预检一致：只读校验与备份后停机，日志记录 `RESULT: DRY-RUN OK ...; no writes`；BLU 非法/不可读/不匹配或 BSG 不可用/`READ_ATTR` 失败：日志记录 `RESULT: DRY-RUN VALIDATION FAILED ...; no writes` 并停机；两种情形均零写入、不重启 |
 
 ## 3. 离线测试与证据
 
 ### 3.1 合成 PLK110 布局全流程测试
+
+（以下为 M70 基线测试记录；M71 已在源码与两镜像中合并 GPT/BLU 预检、dry-run 镜像零写入、
+持久日志与回滚失败停机逻辑，新增回归用例由 M72 补充后以新测试结果为准。）
 
 测试数据 `tests/plk110_gpt_metadata.json` 来自真机 GPT 只读转储的分区名/类型 GUID/属性字节
 （唯一 GUID 与 LBA 在夹具中规范化/匿名化；`boot_a/b` 跨度 100,663,296 字节，
@@ -357,7 +554,8 @@ dr-xr-xr-x  sys
 - 启动槽与 GPT 活动槽不一致、切换后 bootconfig 仍为旧槽（拒绝而非盲目回切）、
   显式目标等于当前槽（幂等 no-op）；
 - 写后启动 LUN 设置失败且恢复失败 → `CRITICAL` 标记启动 LUN 状态不确定、GPT 字节级恢复且不重启
-  （`RESULT: REFUSED` 不出现）；启动 LUN 恢复成功路径按回滚后旧槽重启处理；
+  （`RESULT: REFUSED` 不出现）；M71 起启动 LUN 恢复成功且 GPT/BLU 均验证回到当前槽一致状态 →
+  `RESULT: REFUSED ... old slot restored and verified (GPT+BLU); NOT rebooting` 并停机；
 - 模拟回读失败 → GPT 字节级恢复并返回失败；
 - 镜像校验：v4 头、`kernel_size=0`、`header_size=1584`、`os_version=0xc75d263c`、
   `signature_size=0`、页对齐、≤100 MiB、cpio 中 `init` 0755 且为静态 aarch64 ELF、
@@ -407,7 +605,7 @@ python3 tests/replay_real_gpt.py --dumps <dumps> --binary <slot-switch 可执行
 - 两次干净构建 SHA-256 相同：
   `bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534`；
   仓库内已提交 `slot-switcher/releases/recovery-slot-switch.img` 与 `SHA256SUMS`。
-- 可复现构建环境（WSL）：`cyrene-wsl`，Ubuntu 22.04.5 LTS，Linux
+- 可复现构建环境（Linux x86_64 主机/WSL）：Ubuntu 22.04.5 LTS，Linux
   6.6.114.1-microsoft-standard-WSL2 x86_64；`aarch64-linux-gnu-gcc (Ubuntu
   11.4.0-1ubuntu1~22.04.4) 11.4.0`（包 `gcc-aarch64-linux-gnu
   4:11.2.0-1ubuntu1`、`libc6-dev-arm64-cross 2.35-0ubuntu1cross3`、
@@ -423,17 +621,19 @@ python3 tests/replay_real_gpt.py --dumps <dumps> --binary <slot-switch 可执行
 | 要求 | 实现/测试 |
 | --- | --- |
 | 优先 TWRP 已验证机制，不猜偏移 | 采用 TWRP 调用的 QTI boot HAL 同一套算法；反汇编/源码/镜像证据见 §1.2–1.3；真实 GPT 转储回放见 §3.2 |
-| 写前备份完整原始槽位元数据到备份文件并校验；只改必要字段；重算 CRC；写后回读；异常拒绝并回旧槽 | 写前生成 `/slot-backup/`（各 LUN GPT head/tail 原始字节 + 完整 `misc.bin` + manifest，逐文件回读校验）；内存双份原始快照；只改 40 对的类型 GUID/偏移 54；主备条目与头 CRC 重算；写后逐字节回读并复核活动槽；失败恢复/拒绝并重启旧槽（恢复失败则停住不重启）；测试覆盖备份内容/回滚精确恢复 |
+| 写前备份完整原始槽位元数据到备份文件并校验；只改必要字段；重算 CRC；写后回读；异常拒绝并回旧槽 | 写前生成 `/slot-backup/`（各 LUN GPT head/tail 原始字节 + 完整 `misc.bin` + manifest，逐文件回读校验）；内存双份原始快照；只改 40 对的类型 GUID/偏移 54；主备条目与头 CRC 重算；写后逐字节回读并复核活动槽；失败恢复/拒绝（M71 起所有失败路径均停机不重启）；测试覆盖备份内容/回滚精确恢复 |
+| M71 事故修复：dry-run 优先、SSD 持久日志、GPT+UFS 一致性停机 | 已合并 tip `ac1d084`；双镜像（dry-run 编译期写禁用、write-enabled）；流式扫描 `/sys/class/block` 找 `PARTNAME=denial` 并在其 `/var/log/slot-switcher.log` 追加+fsync+回读；写前 BLU 预检（dry-run 同样执行只读预检，失败输出 `RESULT: DRY-RUN VALIDATION FAILED` 且零写入停机）+十六进制 sysfs 解析；写后 GPT/BLU 双向回读+最终一致性检查；任一状态不确定输出 `CRITICAL` 并停机不重启；详见 §0.2/§2.5 |
 | 切换前验证目标 `boot_<slot>`/`init_boot_<slot>` 存在、大小 100663296/8388608、合法 ANDROID! 头 | `validate_target_partition()` 严格检查大小、魔数、v4/header_size、kernel/ramdisk 边界、init_boot kernel_size=0；测试覆盖错误魔数/头部版本/init_boot/大小 |
 | 单次/循环保护；幂等；前后槽位与结果日志 | 单次尝试+磁盘复核活动槽；目标 unbootable 默认拒绝；启动槽/GPT 不一致拒绝；显式目标已活动为 no-op；日志 `before/after/RESULT`；不写无关分区持久标记（说明见 §2.3/§5） |
 | 不额外改 priority/tries/successful；保留其他分区；A 槽严格只读 | 目标槽字节严格 `0x3F`，旧成员仅 `&~0x04`（HAL 同款）；只改 HAL 列表内 40 对；其他 14 对和非对条目逐字节断言未变；全程只读打开，倒计时后仅对修改盘重开 `O_RDWR`；不写任何分区数据（`misc` 只读备份） |
 | 离线测试覆盖损坏 CRC/错误魔数/截断/主备不一致/目标无效/已切换/字节差异 | 18 用例（host+qemu）+ 镜像内 init 测试 + 已提交 `replay_real_gpt.py` 真实 GPT 转储回放，见 §3.1–3.2 |
 
-## 4. 真机 B 槽刷入与回滚步骤（待评审后执行）
+## 4. 真机 B 槽刷入与回滚步骤（dry-run 优先；仅在评审/用户确认后）
 
-> 以下步骤**尚未执行**；仅在评审通过、用户确认后进行。全程不要写 `recovery_a`、
-> `boot_a`、`init_boot_a`、`persist`、`modemst1/2`、`frp`、用户数据或分区表/GPT 以外的数据。
-> 牢记 `persist` 红线（只读，绝不写入/擦除/备份回写）。
+> M70 的 `recovery-slot-switch.img` 已在真机 `recovery_b` 触发事故（§0.1），**不得再用于写槽测试**。
+> 新流程必须严格按 **dry-run 镜像 → 读取持久日志确认 → write-enabled 镜像** 的顺序执行。
+> 全程不要写 `recovery_a`（保持 TWRP/stock 不动）、`boot_a`、`init_boot_a`、`persist`、
+> `modemst1/2`、`frp`、用户数据或分区表/GPT 以外的数据。牢记 `persist` 红线（只读，绝不写入/擦除/备份回写）。
 
 ### 4.1 前置检查与只读备份（在 host/已有 root 环境执行）
 
@@ -446,8 +646,11 @@ fastboot getvar partition-size:recovery_b
 # 2) 确认 B 槽 vbmeta 为 flags=3（关闭校验）且 bootloader 已解锁；
 #    未关闭 vbmeta 校验时不要刷入本未签名镜像。
 
-# 3) 只读备份当前 recovery_b 镜像（100MiB）与槽位元数据原始区域（su，只读）
-#    <outdir> 放在外部存储/WSL 临时目录；完成后记录 sha256sum。
+# 3) 只读记录当前 UFS boot_lun_enabled（槽 A 应为 0x00000001，槽 B 应为 0x00000002）
+su -c 'cat /sys/devices/platform/soc/1d84000.ufshc/attributes/boot_lun_enabled'
+
+# 4) 只读备份当前 recovery_b 镜像（100MiB）与槽位元数据原始区域（su，只读）
+#    <outdir> 放在外部存储或在主机/临时目录；完成后记录 sha256sum。
 su -c 'dd if=/dev/block/by-name/recovery_b of=<outdir>/recovery_b-stock.img bs=1M'
 su -c 'dd if=/dev/block/by-name/misc of=<outdir>/misc.img bs=1M'
 for d in sda sdb sdc sdd sde sdf; do
@@ -459,40 +662,81 @@ done
 sha256sum <outdir>/* > <outdir>/SHA256SUMS
 ```
 
-（本工具的运行时备份在 `/slot-backup/`（rootfs 内存盘），重启后不保留；上述 host 侧文件才是重启后的恢复底稿。）
+（本工具的运行时备份在 `/slot-backup/`（rootfs 内存盘），重启后不保留；上述主机侧文件才是重启后的恢复底稿。）
 
-### 4.2 刷入 recovery_b
+### 4.2 第一步：刷入并运行 dry-run 镜像（必须先通过）
+
+镜像：`recovery-slot-switch-dryrun.img`。SHA-256：`e90ccba7018978b353254d4d7d4d2d9e6371e5065e7a0f79bbde06b0305dfa7e`
+（来自 M71 已合并 tip `ac1d084`，与主分支 `releases/SHA256SUMS` 一致；不要用 M70 旧镜像的 `bf5fb7b6…4d534` 代替）。
+确认 SSD（`PARTNAME=denial`）已接好，以便写入持久日志。
 
 ```sh
-sha256sum recovery-slot-switch.img
-# 应为 bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534
-fastboot flash recovery_b recovery-slot-switch.img
-fastboot getvar current-slot      # 仍应为刷入前的槽位，刷 recovery 不改活动槽
+sha256sum recovery-slot-switch-dryrun.img   # 应为 e90ccba7…5dfa7e，并与 releases/SHA256SUMS 一致
+fastboot flash recovery_b recovery-slot-switch-dryrun.img
+fastboot getvar current-slot      # 刷入前应为 b（若当前是 a，先用 TWRP/fastboot 切到 b 做 B→A dry-run）
 ```
 
-只刷 `recovery_b`（本工具在 B 槽 Denial 内核下启动；`recovery_a` 保持 TWRP/stock 不动）。
-不要写 `recovery_a`/`boot_a`/`init_boot_a`。
-
-### 4.3 真机测试流程与预期结果
-
-1. 让设备处于 **活动槽 B**（使用现有可用方式：TWRP 的 Set Boot Slot 或 fastboot
-   `--set-active=b`；切换后 `fastboot getvar current-slot` 应为 `b`）。
-2. 进入 recovery（按键组合；此时 bootloader 将 `recovery_b` ramdisk 与 `boot_b` 的 Denial 内核组合）。
-3. 预期控制台/屏幕/kmsg 日志（串口可能默认关闭；屏幕可能因面板驱动未初始化而黑屏，均不影响逻辑）：
-   - `PLK110 slot-switch recovery (kernel …)`
-   - `current slot: b (...; GPT active boot_b)`，`target slot: a (toggle)`
+1. 确认设备处于 **活动槽 B**（`fastboot getvar current-slot` 为 `b`），进入 recovery
+   （按键组合；bootloader 将 `recovery_b` ramdisk 与 `boot_b` 的 Denial 内核组合）。
+2. dry-run 镜像**不会写 GPT/UFS，也不会重启**；屏幕可能短暂黑屏或卡住，这是预期，设备会停在该 recovery。
+   不要立即强制重启，先完成日志读取。
+3. 读取持久日志（见 §2.5 的读取方法），**通过标准**要求日志包含：
+   - `=== slot-switch run start ... ===`、`image mode: DRY-RUN (write-disabled)`
+   - `persistent log: found PARTNAME=denial ...` 与 `persistent log: appending .../var/log/slot-switcher.log`
+   - `PLK110 slot-switch recovery (kernel ...)`、`current slot: b (...; GPT active boot_b)`、`target slot: a (toggle)`
    - `target boot_a: size=100663296 ANDROID! v4 ...`、`target init_boot_a: size=8388608 ANDROID! v4 ...`
-   - `sda: 1 pairs updated; ...`、`sde: 39 pairs updated; ...`
-   - `backup: /slot-backup (… files, manifest crc32=0x…)`
-   - 倒计时 5 秒（`Switching active slot b -> a in 5 s (auto)` …）
+   - `plan:` 每对分区槽位字节与 GUID 交换、`sda: 1 pairs updated ...`、`sde: 39 pairs updated ...`
+   - **必须出现** `UFS boot_lun_enabled before (sysfs): 2`、
+     `UFS BSG READ_ATTR boot_lun_enabled before: 2`、
+     `UFS boot LUN preflight OK: current=2 (slot b), target mapping known` 与
+     `plan: UFS boot_lun_enabled 2 (slot b) -> 1 (slot a)`，且**没有任何** BLU 相关的
+     `WARNING: UFS boot_lun_enabled` 或 `unavailable or invalid` 行
+   - `backup: /slot-backup (... files, manifest crc32=0x...)`
+   - `dry-run: no GPT/UFS writes performed; no reboot`
+   - `RESULT: DRY-RUN OK before=b target=a; planned 40 pairs on 2 disk(s); backup verified; no writes`
+   - `Stopped without switching; power-button reboot returns the current slot.`
+   注意：dry-run 镜像同样运行只读 `preflight_boot_lun`（不写 BLU）；若 BLU 非法/不可读/与当前槽
+   不符或 BSG 不可用/`READ_ATTR` 失败，则输出 `ERROR: UFS boot LUN preflight failed; dry-run
+   validation failed (no GPT/UFS writes)` 与 `RESULT: DRY-RUN VALIDATION FAILED before=b target=a;
+   UFS boot LUN preflight failed; planned 40 pairs on 2 disk(s); backup verified; no writes` 后停机，
+   仍为零 GPT/UFS 写入且不重启。上述 BLU 预期行缺失、出现 BLU 警告或 `RESULT: DRY-RUN
+   VALIDATION FAILED` 均判定 dry-run **未通过**。
+4. 退出 recovery（长按电源键重启或 fastboot reboot），确认状态**完全未变**：
+   ```sh
+   fastboot getvar current-slot          # 仍为 b
+   su -c 'cat /sys/devices/platform/soc/1d84000.ufshc/attributes/boot_lun_enabled'   # 仍为 0x00000002
+   ```
+   若日志缺失、缺少上述 BLU 预期行、出现 `RESULT: DRY-RUN VALIDATION FAILED`、出现 BLU
+   `WARNING`/`unavailable or invalid`、出现 `ERROR:`/`REFUSED`/`CRITICAL`、或
+   `current-slot`/`boot_lun_enabled` 有变化，**停止测试**，保留日志与 `<outdir>` 备份，报告问题后
+   再决定下一步；仅在全部通过后才进入 §4.3。
+
+### 4.3 第二步：写启用镜像测试（仅在 dry-run 全部通过后）
+
+镜像：`recovery-slot-switch-write.img`。SHA-256：`6a3dbda96e3879c0221692e753bafa640d04c5c147172d6b5c81db2c91eb002a`
+（来自 M71 已合并 tip `ac1d084`，与主分支 `releases/SHA256SUMS` 一致）。
+仅在 §4.2 的日志（含 BLU 预期行与无 BLU 警告）及零变更验证全部通过后才允许刷入：
+
+```sh
+sha256sum recovery-slot-switch-write.img    # 应为 6a3dbda9…b002a，并与 releases/SHA256SUMS 一致
+fastboot flash recovery_b recovery-slot-switch-write.img
+fastboot getvar current-slot                # 应为 b
+```
+
+1. 从活动槽 B 进入 recovery；预期持久日志（与屏幕/kmsg 同步）：
+   - `image mode: WRITE-ENABLED`
+   - 当前槽/目标槽、目标分区校验、`plan:` 与 CRC 变化、`backup: /slot-backup ...`
+   - `UFS boot_lun_enabled before (sysfs): 2`、`UFS boot LUN preflight OK: current=2 (slot b), target mapping known`
+   - 倒计时 5 秒（`Switching active slot b -> a in 5 s (auto)` …，可用 `slotswitcher.delay=` 调整）
    - `GPT write verified on 2 disk(s)`、`disk active slot verified: before=b after=a ...`
-   - `UFS boot_lun_enabled before: 2`、`UFS boot LUN set to 1 (slot a)`
-   - `RESULT: OK before=b after=a; active slot switched; rebooting`
-4. 设备自动重启，应进入活动槽 A（Android/CrDroid，使用 `boot_a` 内核），确认能正常开机/进系统；
-   进入系统或 fastboot 后核对 `current-slot=a`（或 `/proc/bootconfig` 中 `_a`）。
-   若屏幕黑屏：等 10 秒左右应自动重启；若未自动重启，长按电源键强制重启（不会产生额外写入，因为
-   校验/备份/写入/回读任一失败都会停在错误或已回滚状态）。
-5. 若需要从 A 再切回 B：`recovery_a` 未被修改（保持 TWRP/stock），用现有 TWRP 的 Set Boot Slot
+   - `UFS boot LUN set to 1 (slot a)`、`UFS boot_lun_enabled readback: 1`（或 sysfs/BSG 回读）
+   - `consistency final: GPT active=a, UFS boot_lun_enabled=1 (slot a) OK`
+   - `slot switch verified: b -> a`、`RESULT: OK before=b after=a; active slot switched; rebooting`
+2. 设备自动重启进入活动槽 A（Android/CrDroid，使用 `boot_a` 内核），确认正常开机；
+   进入系统/fastboot 后核对 `current-slot=a`、`boot_lun_enabled=0x00000001`。
+3. 若未按预期重启或黑屏：先读取持久日志判断停在哪个阶段；不要反复强制重启或重复刷写。
+   若日志出现 `CRITICAL` 表示 GPT/BLU 状态不确定，应保持停机状态并按 §4.4 用已知备份恢复。
+4. 若需要从 A 再切回 B：`recovery_a` 未被修改（保持 TWRP/stock），用现有 TWRP 的 Set Boot Slot
    或 fastboot `--set-active=b` 即可；本镜像只在 `recovery_b` 作为 B→A 恢复入口使用。
 
 ### 4.4 回滚
@@ -502,33 +746,48 @@ fastboot getvar current-slot      # 仍应为刷入前的槽位，刷 recovery �
    sha256sum <outdir>/recovery_b-stock.img
    fastboot flash recovery_b <outdir>/recovery_b-stock.img
    ```
+   `recovery_a` 全程未改动（仍为 TWRP/stock），不需要也不应该重刷。
 2. **活动槽回滚**：若切槽后停在错误槽且需要立刻回到原槽：
-   - 首选现有已验证方式：TWRP 的 Set Boot Slot 或 `fastboot --set-active=a`（若 fastboot 支持）；
-     切换后 `fastboot getvar current-slot` 复核。
+   - 已真机验证有效的方式：`fastboot set-active=a`（M70 事故后即用此命令回到槽 A 并正常启动 Android）；
+     或现有 TWRP 的 Set Boot Slot。切换后 `fastboot getvar current-slot` 复核。
+   - 同时检查 `boot_lun_enabled` 与活动槽对应关系（A=1/B=2）；若不一致，先读取 `/var/log/slot-switcher.log`
+     确认工具是否已进入 `CRITICAL` 停机路径，再决定使用 bootloader/TWRP 重新设置活动槽或 EDL 恢复。
    - 若需要恢复原始 GPT 元数据：用 §4.1 备份的 `<outdir>/<dev>-head.bin` /
      `<dev>-tail.bin` 通过已有 EDL/`phone-edl`/9008 流程按原偏移写回（head 写磁盘偏移 0，
      tail 写偏移 `(total/8 - 8) * 4096` 字节；具体偏移/CRC 已记录在 `<outdir>/SHA256SUMS` 与
-     GPT 头中；不要在无备份/无验证情况下操作）。也可在 EDl 中读取/比对原始 `misc.img`。
-   - 本工具运行时备份 `/slot-backup/` 仅在当前 recovery 生命周期内有效，不能作为重启后的唯一底稿。
+     GPT 头中；不要在无备份/无验证情况下操作）。也可在 EDL 中读取/比对原始 `misc.img`。
+   - 本工具运行时备份 `/slot-backup/` 仅在当前 recovery 生命周期内有效，不能作为重启后的唯一底稿；
+     持久日志 `/var/log/slot-switcher.log` 保留在 SSD 上可供事后分析。
 3. 分区数据（`boot_a/b`、`init_boot_a/b`、`recovery_a`、`userdata`、`persist`）未被本工具修改，
    无需恢复；若曾用其他工具改动过，按原有备份恢复。
 
 ### 4.5 风险与注意事项
 
+- **dry-run 优先是硬性门槛**：未通过 §4.2 的 dry-run 真机验证前，不得刷入/运行 write-enabled 镜像，
+  也不得再使用 M70 的 `recovery-slot-switch.img`。
 - **未签名/无 AVB**：本镜像 header 为 v4 `kernel_size=0`，无 AVB footer/vbmeta；
   必须保持 bootloader 解锁且 B 槽 vbmeta `flags=3`（关闭校验），与 TWRP/Denial 流程一致。
-- **首次真机验证重点**：`UFS boot_lun_enabled` 在 Denial 内核下经 `/dev/bsg/ufs-bsg0` 的
-  `SG_IO` 写入是否成功（日志会显示 before/after 与 sysfs 回读）；若失败会自动回滚 GPT 并重启旧槽。
+- **持久日志依赖外置 SSD `denial` 分区**：测试前确认 SSD 已插入且 `PARTNAME=denial` 可被内核枚举；
+  SSD 缺失时日志仅输出到控制台，黑屏现场将再次无法回溯。
+- **GPT+UFS 一致性**：任何 GPT/BLU 写入、回读或回滚验证失败都会停机不重启（`CRITICAL`），
+  不会再在状态不确定时自动重启；遇到该状态请保留现场并读取日志。
 - **屏幕可能黑屏**：Denial 内核配置 `# CONFIG_FRAMEBUFFER_CONSOLE is not set`，且面板驱动未初始化时
-  `/dev/fb0` 可能不可用；本工具已做最佳努力 fbdev 文本渲染，但切槽正确性不依赖显示/触控。
+  `/dev/fb0` 可能不可用；本工具已做最佳努力 fbdev 文本渲染，但切槽正确性不依赖显示/触控，
+  排障以持久日志为准。
 - **循环保护限制**：未向 `misc` 或无关分区写持久标记；若反复按键进入同一 recovery 且目标槽有效，
-  每次进入会切一次。目标槽被标 unbootable、启动槽与 GPT 不一致、或目标镜像/大小/头非法时均拒绝并回旧槽。
+  每次进入会切一次。目标槽被标 unbootable、启动槽与 GPT 不一致、BLU 与当前槽不一致、
+  或目标镜像/大小/头非法时均拒绝且停机。
 - 真机测试前请不要同时刷 `recovery_a`，不要在未确认 vbmeta 状态时测试；完成后记录
-  `current-slot`、实际日志/现象与回滚结果。
+  `current-slot`、`boot_lun_enabled`、持久日志内容与回滚结果。
 
 ## 5. 后续
 
-- [ ] 评审确认后，按 §4 在真机执行 `recovery_b` 首次测试并记录 `UFS boot_lun_enabled`/槽位变化/启动结果。
+- [x] M71 核心修复已合并到主分支（tip `ac1d084`）；§0/§4.2/§4.3 中记录的 dry-run/write 镜像
+      SHA-256 已按主分支 `releases/SHA256SUMS` 同步为 `e90ccba7…5dfa7e` / `6a3dbda9…b002a`
+      （`ac1d084` 重建镜像后的最终哈希）。
+- [ ] 评审确认后，按 §4.2 先在真机 `recovery_b` 执行 **dry-run 镜像**测试，读取 SSD 持久日志并确认
+      `current-slot`/`boot_lun_enabled` 未变化。
+- [ ] 仅当 dry-run 通过后，按 §4.3 执行 write-enabled 镜像测试，记录 GPT/UFS 回读、启动结果与回滚情况。
 - [ ] 真机若显示可用，可检查 fbdev 文本渲染效果；不可用也可接受（不影响切槽）。
 - [ ] 若后续需要跨重启防重复切换的持久闭锁，可在评审后选择专门的持久存储方案（当前有意不写无关分区）。
 - [ ] 若真机发现 bootloader 对 recovery 的 AVB 校验策略与 TWRP 不同，再评估是否需要关闭 vbmeta 或使用

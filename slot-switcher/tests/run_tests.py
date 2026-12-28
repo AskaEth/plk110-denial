@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import json
 import os
+import platform
 import shutil
 import struct
 import subprocess
@@ -544,15 +545,103 @@ def test_real_geometry(binary, tmp, label):
 
 def test_dry_run(binary, tmp, label):
     root, attr = make_sysroot(os.path.join(tmp, "dry"))
+    orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
+            for dev in ALL_DISKS}
+    orig_meta = {dev: parse_gpt(os.path.join(root, "dev", dev))[1]
+                 for dev in ALL_DISKS}
+    exp_backup = backup_expected(root, orig_meta, orig)
     before = disk_snapshot(root)
+    attr_before = open(attr).read()
     r = run_binary(binary, root, attr, ["--dry-run"])
     assert r.returncode == 0, (label, r.returncode, r.stdout, r.stderr)
     assert "dry-run" in r.stdout
-    assert not os.path.exists(os.path.join(root, "slot-backup")), (
-        "dry-run created backup directory")
+    assert "RESULT: DRY-RUN OK" in r.stdout, r.stdout
+    assert "dry-run: no GPT/UFS writes performed; no reboot" in r.stdout, (
+        r.stdout)
+    assert "Rebooting" not in r.stdout, r.stdout
+    assert "plan: sda pair " in r.stdout and "plan: sde pair " in r.stdout, (
+        r.stdout)
+    assert "plan: UFS boot_lun_enabled 1 (slot a) -> 2 (slot b)" in r.stdout, (
+        r.stdout)
+    check_backup(root, exp_backup, "a", "b")
     assert disk_snapshot(root) == before, "dry-run modified disks"
+    assert open(attr).read() == attr_before, "dry-run modified boot LUN"
     assert bootlun_val(attr) == 1
-    print("PASS %s: dry-run leaves all GPTs untouched" % label)
+    print("PASS %s: dry-run logs plan+backup, leaves GPT/BLU untouched, "
+          "no reboot" % label)
+
+
+def test_dry_run_blu_validation_failure(binary, tmp, label):
+    cases = [
+        ("mismatch", "0x00000002\n", "state inconsistent"),
+        ("invalid", "0xZZ\n", "invalid boot_lun_enabled"),
+    ]
+    for name, text, expected in cases:
+        root, attr = make_sysroot(os.path.join(tmp, "dryfail-" + name))
+        write_text(attr, text)
+        orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
+                for dev in ALL_DISKS}
+        orig_meta = {dev: parse_gpt(os.path.join(root, "dev", dev))[1]
+                     for dev in ALL_DISKS}
+        exp_backup = backup_expected(root, orig_meta, orig)
+        before = disk_snapshot(root)
+        attr_before = open(attr).read()
+        r = run_binary(binary, root, attr, ["--dry-run"])
+        assert r.returncode != 0, (
+            label, name, "dry-run validation failure returned 0",
+            r.stdout)
+        assert "RESULT: DRY-RUN VALIDATION FAILED" in r.stdout, r.stdout
+        assert "RESULT: DRY-RUN OK" not in r.stdout, r.stdout
+        assert ("dry-run: validation failed; no GPT/UFS writes performed; "
+                "no reboot") in r.stdout, r.stdout
+        assert "preflight failed; dry-run validation failed" in r.stdout, (
+            r.stdout)
+        assert expected in r.stdout, (label, name, expected, r.stdout)
+        assert "Rebooting" not in r.stdout, r.stdout
+        assert "slot switch verified" not in r.stdout, r.stdout
+        check_backup(root, exp_backup, "a", "b")
+        assert disk_snapshot(root) == before, (
+            label, name, "dry-run validation failure modified disks")
+        assert open(attr).read() == attr_before, (
+            label, name, "dry-run validation failure modified boot LUN")
+    print("PASS %s: dry-run BLU mismatch/invalid -> VALIDATION FAILED, "
+          "zero writes, no reboot" % label)
+
+
+def check_dryrun_validation_failure(cmd, tmp, tag, label):
+    cases = [
+        ("mismatch", "0x00000002\n", "state inconsistent"),
+        ("invalid", "0xZZ\n", "invalid boot_lun_enabled"),
+    ]
+    for name, text, expected in cases:
+        root, attr = make_sysroot(os.path.join(tmp, tag + "-" + name))
+        write_text(attr, text)
+        orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
+                for dev in ALL_DISKS}
+        orig_meta = {dev: parse_gpt(os.path.join(root, "dev", dev))[1]
+                     for dev in ALL_DISKS}
+        exp_backup = backup_expected(root, orig_meta, orig)
+        before = disk_snapshot(root)
+        attr_before = open(attr).read()
+        r = run_binary(list(cmd), root, attr)
+        assert r.returncode != 0, (
+            label, tag, name, "dry-run validation failure returned 0",
+            r.stdout)
+        assert "image mode: DRY-RUN (write-disabled)" in r.stdout, r.stdout
+        assert "RESULT: DRY-RUN VALIDATION FAILED" in r.stdout, r.stdout
+        assert "RESULT: DRY-RUN OK" not in r.stdout, r.stdout
+        assert ("dry-run: validation failed; no GPT/UFS writes performed; "
+                "no reboot") in r.stdout, r.stdout
+        assert "preflight failed; dry-run validation failed" in r.stdout, (
+            r.stdout)
+        assert expected in r.stdout, (label, tag, name, expected, r.stdout)
+        assert "Rebooting" not in r.stdout, r.stdout
+        assert "slot switch verified" not in r.stdout, r.stdout
+        check_backup(root, exp_backup, "a", "b")
+        assert disk_snapshot(root) == before, (
+            label, tag, name, "dry-run validation failure modified disks")
+        assert open(attr).read() == attr_before, (
+            label, tag, name, "dry-run validation failure modified boot LUN")
 
 
 def test_corrupt_gpt(binary, tmp, label):
@@ -774,8 +863,9 @@ def test_boot_lun_failure_rollback(binary, tmp, label):
     # Target set failed and reverting to the old boot LUN also fails on this
     # path: outcome must be CRITICAL/no reboot rather than claiming unchanged.
     assert "CRITICAL: UFS boot LUN revert to 1 failed; boot LUN state is uncertain" in r.stdout, r.stdout
-    assert "CRITICAL: GPT restored but UFS boot LUN state is uncertain; NOT rebooting" in r.stdout, r.stdout
+    assert "CRITICAL: rollback incomplete or GPT/BLU state uncertain; NOT rebooting" in r.stdout, r.stdout
     assert "RESULT: REFUSED" not in r.stdout, r.stdout
+    assert "Rebooting" not in r.stdout, r.stdout
     assert disk_snapshot(root) == before, "rollback did not restore disks"
     assert bootlun_val(attr) == 1
     print("PASS %s: boot LUN failure rolls back GPT; failed LUN revert is "
@@ -834,7 +924,7 @@ def elf_is_static_aarch64(data):
     return True
 
 
-def test_image(image_path, tmp, qemu):
+def verify_image_and_extract(image_path, tmp):
     img = open(image_path, "rb").read()
     assert img[:8] == b"ANDROID!", "image magic"
     ksize, rsize = struct.unpack_from("<II", img, 8)
@@ -857,34 +947,102 @@ def test_image(image_path, tmp, qemu):
     assert elf_is_static_aarch64(init_bytes), "init is not static aarch64"
     for d in ("dev", "proc", "sys"):
         assert d in files, "missing directory %s" % d
-    init_path = os.path.join(tmp, "init-from-image")
+    init_path = os.path.join(tmp, "init-" + os.path.basename(image_path))
     open(init_path, "wb").write(init_bytes)
     os.chmod(init_path, 0o755)
-    # Run the init unpacked from the image under qemu on a fresh fixture.
+    sha = hashlib.sha256(img).hexdigest()
+    return init_path, rsize, len(img), sha
+
+
+def test_image(image_path, tmp, qemu_cmd):
+    init_path, rsize, total, sha = verify_image_and_extract(image_path, tmp)
+    # Run the init unpacked from the image on a fresh fixture.
     root, attr = make_sysroot(os.path.join(tmp, "image-run"))
     orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
             for dev in ALL_DISKS}
     orig_meta = {dev: parse_gpt(os.path.join(root, "dev", dev))[1]
                  for dev in ALL_DISKS}
-    r = run_binary([qemu, init_path], root, attr)
+    r = run_binary(list(qemu_cmd) + [init_path], root, attr)
     assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert "image mode: WRITE-ENABLED" in r.stdout, r.stdout
     assert "slot switch verified: a -> b" in r.stdout, r.stdout
     check_switch(r.stdout, root, "a", "b", orig, orig_meta)
-    sha = hashlib.sha256(img).hexdigest()
     print("PASS image: header v4 kernel_size=0 ramdisk=%d total=%d "
-          "sha256=%s; init unpacked+qemu toggle ok" %
-          (rsize, len(img), sha))
+          "sha256=%s; write image init toggle ok" %
+          (rsize, total, sha))
+
+
+def test_dryrun_binary(binary_cmd, tmp, label):
+    root, attr = make_sysroot(os.path.join(tmp, "dryrun-binary"))
+    orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
+            for dev in ALL_DISKS}
+    orig_meta = {dev: parse_gpt(os.path.join(root, "dev", dev))[1]
+                 for dev in ALL_DISKS}
+    exp_backup = backup_expected(root, orig_meta, orig)
+    before = disk_snapshot(root)
+    attr_before = open(attr).read()
+    r = run_binary(list(binary_cmd), root, attr)
+    assert r.returncode == 0, (label, r.returncode, r.stdout, r.stderr)
+    assert "image mode: DRY-RUN (write-disabled)" in r.stdout, r.stdout
+    assert "RESULT: DRY-RUN OK" in r.stdout, r.stdout
+    assert "dry-run: no GPT/UFS writes performed; no reboot" in r.stdout, (
+        r.stdout)
+    assert "Rebooting" not in r.stdout, r.stdout
+    assert "slot switch verified" not in r.stdout, r.stdout
+    assert disk_snapshot(root) == before, "dry-run binary modified disks"
+    assert open(attr).read() == attr_before, "dry-run binary modified boot LUN"
+    assert bootlun_val(attr) == 1
+    check_backup(root, exp_backup, "a", "b")
+    check_dryrun_validation_failure(list(binary_cmd), tmp, "dryrun-binary",
+                                    label)
+    print("PASS %s: dry-run-only binary refuses writes, does not reboot, "
+          "rejects inconsistent BLU in dry-run" % label)
+
+
+def test_dryrun_image(image_path, tmp, qemu_cmd):
+    label = "dryrun-image"
+    init_path, rsize, total, sha = verify_image_and_extract(image_path, tmp)
+    root, attr = make_sysroot(os.path.join(tmp, "dryrun-image-run"))
+    orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
+            for dev in ALL_DISKS}
+    orig_meta = {dev: parse_gpt(os.path.join(root, "dev", dev))[1]
+                 for dev in ALL_DISKS}
+    exp_backup = backup_expected(root, orig_meta, orig)
+    before = disk_snapshot(root)
+    attr_before = open(attr).read()
+    r = run_binary(list(qemu_cmd) + [init_path], root, attr)
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert "image mode: DRY-RUN (write-disabled)" in r.stdout, r.stdout
+    assert "RESULT: DRY-RUN OK" in r.stdout, r.stdout
+    assert "dry-run: no GPT/UFS writes performed; no reboot" in r.stdout, (
+        r.stdout)
+    assert "Rebooting" not in r.stdout, r.stdout
+    assert "slot switch verified" not in r.stdout, r.stdout
+    assert disk_snapshot(root) == before, "dry-run image modified disks"
+    assert open(attr).read() == attr_before, "dry-run image modified boot LUN"
+    assert bootlun_val(attr) == 1
+    check_backup(root, exp_backup, "a", "b")
+    check_dryrun_validation_failure(list(qemu_cmd) + [init_path], tmp,
+                                    "dryrun-image", label)
+    print("PASS dry-run image: header v4 kernel_size=0 ramdisk=%d total=%d "
+          "sha256=%s; init logs plan+backup without writes/reboot and "
+          "rejects inconsistent BLU in dry-run" %
+          (rsize, total, sha))
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", help="native x86_64 test binary")
-    ap.add_argument("--arm64", help="static aarch64 binary")
+    ap.add_argument("--host", help="native host test binary")
+    ap.add_argument("--arm64", help="static aarch64 write-enabled binary")
+    ap.add_argument("--dryrun-binary", help="write-disabled dry-run binary")
     ap.add_argument("--qemu", default="qemu-aarch64-static")
-    ap.add_argument("--image", help="recovery-slot-switch.img to verify")
+    ap.add_argument("--image", help="write-enabled recovery image to verify")
+    ap.add_argument("--dryrun-image", help="dry-run recovery image to verify")
     args = ap.parse_args()
-    if not any([args.host, args.arm64, args.image]):
-        ap.error("provide --host, --arm64 and/or --image")
+    if not any([args.host, args.arm64, args.dryrun_binary, args.image,
+                args.dryrun_image]):
+        ap.error("provide --host, --arm64, --dryrun-binary, --image and/or "
+                 "--dryrun-image")
     tmp = tempfile.mkdtemp(prefix="slot-switch-test-",
                            dir=os.environ.get("TMPDIR"))
     try:
@@ -892,6 +1050,7 @@ def main():
             test_toggle_and_back,
             test_real_geometry,
             test_dry_run,
+            test_dry_run_blu_validation_failure,
             test_corrupt_gpt,
             test_wrong_magic,
             test_truncated_disk,
@@ -908,14 +1067,25 @@ def main():
             test_boot_lun_failure_rollback,
             test_readback_failure_rollback,
         ]
+        if args.qemu and shutil.which(args.qemu):
+            qemu_cmd = [args.qemu]
+        elif platform.machine().lower() in ("aarch64", "arm64"):
+            qemu_cmd = []
+        else:
+            qemu_cmd = [args.qemu]
         if args.host:
             for fn in tests:
                 fn([args.host], tmp, "host")
         if args.arm64:
             for fn in tests:
-                fn([args.qemu, args.arm64], tmp, "qemu-arm64")
+                fn(qemu_cmd + [args.arm64], tmp, "arm64")
+        if args.dryrun_binary:
+            test_dryrun_binary(qemu_cmd + [args.dryrun_binary], tmp,
+                               "dryrun-binary")
         if args.image:
-            test_image(args.image, tmp, args.qemu)
+            test_image(args.image, tmp, qemu_cmd)
+        if args.dryrun_image:
+            test_dryrun_image(args.dryrun_image, tmp, qemu_cmd)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

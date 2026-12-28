@@ -11,7 +11,14 @@
  * Only depends on the Linux kernel: static binary, raw syscalls/ioctls, no
  * Android userspace, no display/touch requirement. Console output goes to
  * /dev/console, tty0, serial ttys and /dev/kmsg; a best-effort framebuffer
- * text renderer draws to /dev/fb0 when available.
+ * text renderer draws to /dev/fb0 when available. Every log line is also
+ * appended (with fsync + read-back) to /var/log/slot-switcher.log on the
+ * external SSD ext4 partition named "denial" (PARTNAME=denial) when present,
+ * so black-screen failures remain diagnosable across reboots.
+ *
+ * The default build is write-enabled and supports --dry-run; the dedicated
+ * dry-run image is compiled with -DSLOTSWITCHER_DRYRUN_IMAGE=1: it never
+ * writes GPT/UFS state and never reboots.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -110,8 +117,16 @@ static const char *const ufs_boot_lun_ptns[] = {
 #define UTP_UPIU_QUERY_REQ 0x16
 #define QUERY_REQ_FUNC_STD_READ 0x01
 #define QUERY_REQ_FUNC_STD_WRITE 0x81
+#define QUERY_REQ_OP_READ_ATTR 0x3
 #define QUERY_REQ_OP_WRITE_ATTR 0x4
 #define QUERY_ATTR_IDN_BOOT_LU_EN 0x00
+
+#ifndef SLOTSWITCHER_DRYRUN_IMAGE
+#define SLOTSWITCHER_DRYRUN_IMAGE 0
+#endif
+#ifndef SLOTSWITCHER_WRITE_IMAGE
+#define SLOTSWITCHER_WRITE_IMAGE 0
+#endif
 
 #define BOOT_LUN_A_ID 1
 #define BOOT_LUN_B_ID 2
@@ -126,13 +141,19 @@ static const char *const ufs_boot_lun_ptns[] = {
 static char g_root[PATH_MAX];
 static int g_delay = 5;
 static int g_target_opt = 0; /* 0=toggle, 'a', 'b' */
-static bool g_dry_run;
+static bool g_dry_run = SLOTSWITCHER_DRYRUN_IMAGE ? true : false;
+static bool g_dryrun_locked = SLOTSWITCHER_DRYRUN_IMAGE ? true : false;
 static bool g_no_reboot;
 static bool g_no_fb;
 static bool g_no_boot_lun;
 static bool g_simulate_readback_fail;
 static bool g_force;
+static int g_log_wait = 5;
+static int g_simulate_boot_lun_fail = 0; /* 1=target only, 2=all */
+static bool g_simulate_boot_lun_readback_fail;
+static bool g_boot_lun_sim_failed_once;
 static char g_boot_lun_file[PATH_MAX];
+static char g_persist_log_file[PATH_MAX];
 
 static void path_at(const char *rel, char *buf, size_t n)
 {
@@ -144,6 +165,14 @@ static void path_at(const char *rel, char *buf, size_t n)
 static int log_fds[16];
 static int log_nfds;
 static int kmsg_fd = -1;
+
+/* Persistent log file on the external Denial ext4 partition. */
+static int persist_fd = -1;
+static bool persist_mounted;
+static bool persist_write_failed;
+static char persist_mount_dir[PATH_MAX];
+
+static void persist_write_line(const char *line);
 
 static char screen_lines[MAX_SCREEN_LINES][192];
 static int screen_n;
@@ -395,6 +424,7 @@ static void log_line(const char *fmt, ...)
 			(void)wr;
 		}
 	}
+	persist_write_line(buf);
 
 	if (screen_n < MAX_SCREEN_LINES) {
 		snprintf(screen_lines[screen_n], sizeof(screen_lines[0]), "%s",
@@ -419,6 +449,233 @@ static void sleep_seconds(int sec)
 	struct timespec ts = { .tv_sec = sec, .tv_nsec = 0 };
 	while (nanosleep(&ts, &ts) < 0 && errno == EINTR)
 		;
+}
+
+/* ------------------------------------------------------------------ */
+/* Persistent logging on the external SSD "denial" ext4 partition */
+static void persist_write_line(const char *line)
+{
+	if (persist_fd < 0 || persist_write_failed)
+		return;
+	struct timespec ts = { 0, 0 };
+	(void)clock_gettime(CLOCK_BOOTTIME, &ts);
+	char out[768];
+	int n = snprintf(out, sizeof(out), "[%ld.%03ld] %s\n",
+			 (long)ts.tv_sec, (long)(ts.tv_nsec / 1000000), line);
+	if (n < 0)
+		return;
+	if ((size_t)n >= sizeof(out)) {
+		n = (int)sizeof(out) - 1;
+		out[n - 1] = '\n';
+	}
+	off_t off = lseek(persist_fd, 0, SEEK_END);
+	if (off < 0) {
+		persist_write_failed = true;
+		return;
+	}
+	size_t done = 0;
+	while (done < (size_t)n) {
+		ssize_t wr = write(persist_fd, out + done, (size_t)n - done);
+		if (wr < 0) {
+			if (errno == EINTR)
+				continue;
+			persist_write_failed = true;
+			return;
+		}
+		if (wr == 0) {
+			persist_write_failed = true;
+			return;
+		}
+		done += (size_t)wr;
+	}
+	if (fsync(persist_fd) != 0) {
+		persist_write_failed = true;
+		return;
+	}
+	char rb[768];
+	ssize_t rd = pread(persist_fd, rb, (size_t)n, off);
+	if (rd != n || memcmp(rb, out, (size_t)n) != 0) {
+		persist_write_failed = true;
+		return;
+	}
+	(void)rd;
+}
+
+/* Find a block partition whose sysfs uevent contains PARTNAME=denial.
+ * Stream every /sys/class/block entry (PLK110 has 166+ block devices) and
+ * deterministically pick the lexicographically smallest matching entry name
+ * if more than one partition is named "denial". */
+static bool persist_find_denial(char *devname, size_t devlen,
+				char *uevent_path, size_t ueventlen)
+{
+	char dirpath[PATH_MAX];
+	path_at("/sys/class/block", dirpath, sizeof(dirpath));
+	DIR *dir = opendir(dirpath);
+	if (!dir)
+		return false;
+	bool found = false;
+	char best_name[256] = "";
+	char best_dev[64] = "";
+	char best_uevent[PATH_MAX] = "";
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char upath[PATH_MAX];
+		snprintf(upath, sizeof(upath), "%s/%s/uevent", dirpath,
+			 de->d_name);
+		int fd = open(upath, O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+		char buf[1024];
+		ssize_t r = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		if (r <= 0)
+			continue;
+		buf[r] = '\0';
+		char found_dev[64] = "";
+		bool match = false;
+		char *line = buf;
+		while (line && *line) {
+			char *nl = strchr(line, '\n');
+			if (nl)
+				*nl = '\0';
+			if (strcmp(line, "PARTNAME=denial") == 0)
+				match = true;
+			else if (strncmp(line, "DEVNAME=", 8) == 0)
+				snprintf(found_dev, sizeof(found_dev), "%s",
+					 line + 8);
+			if (!nl)
+				break;
+			line = nl + 1;
+		}
+		if (!match)
+			continue;
+		if (found && strcmp(de->d_name, best_name) >= 0)
+			continue;
+		found = true;
+		snprintf(best_name, sizeof(best_name), "%s", de->d_name);
+		if (found_dev[0] == '\0')
+			snprintf(found_dev, sizeof(found_dev), "%s", de->d_name);
+		snprintf(best_dev, sizeof(best_dev), "%s", found_dev);
+		snprintf(best_uevent, sizeof(best_uevent), "%s", upath);
+	}
+	closedir(dir);
+	if (!found)
+		return false;
+	snprintf(devname, devlen, "%s", best_dev);
+	snprintf(uevent_path, ueventlen, "%s", best_uevent);
+	return true;
+}
+
+static void persist_init(void)
+{
+	if (g_persist_log_file[0] != '\0') {
+		int fd = open(g_persist_log_file,
+			      O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+		if (fd < 0) {
+			log_line("persistent log: cannot open %s: %s; console-only",
+				 g_persist_log_file, strerror(errno));
+			return;
+		}
+		persist_fd = fd;
+		off_t end = lseek(fd, 0, SEEK_END);
+		log_line("persistent log: appending %s (offset=%lld)",
+			 g_persist_log_file, (long long)(end > 0 ? end : 0));
+		return;
+	}
+	char devname[64] = "";
+	char uevent[PATH_MAX] = "";
+	bool found = persist_find_denial(devname, sizeof(devname), uevent,
+					 sizeof(uevent));
+	if (!found && g_root[0] == '\0' && g_log_wait > 0) {
+		for (int s = g_log_wait; s > 0 && !found; s--) {
+			log_line("persistent log: waiting for PARTNAME=denial (%d s)",
+				 s);
+			sleep_seconds(1);
+			found = persist_find_denial(devname, sizeof(devname),
+						    uevent, sizeof(uevent));
+		}
+	}
+	if (!found) {
+		log_line("persistent log: no PARTNAME=denial partition found; console-only");
+		return;
+	}
+	log_line("persistent log: found PARTNAME=denial on /dev/%s (%s)", devname,
+		 uevent);
+	char devpath[PATH_MAX];
+	snprintf(devpath, sizeof(devpath), "%s/dev/%s", g_root, devname);
+	char mountdir[PATH_MAX];
+	if (g_root[0] != '\0') {
+		/* Test sysroot mode: never call mount(2); use <root>/mnt/denial. */
+		snprintf(mountdir, sizeof(mountdir), "%s/mnt/denial", g_root);
+		struct stat st;
+		if (stat(mountdir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+			log_line("persistent log: test mountpoint %s missing; console-only",
+				 mountdir);
+			return;
+		}
+	} else {
+		snprintf(mountdir, sizeof(mountdir), "/mnt/denial");
+		mkdir("/mnt", 0755);
+		mkdir(mountdir, 0755);
+		if (access(devpath, F_OK) != 0) {
+			log_line("persistent log: block device %s missing; console-only",
+				 devpath);
+			return;
+		}
+		if (mount(devpath, mountdir, "ext4", 0, "") != 0) {
+			log_line("persistent log: mount %s on %s failed: %s; console-only",
+				 devpath, mountdir, strerror(errno));
+			return;
+		}
+		persist_mounted = true;
+		snprintf(persist_mount_dir, sizeof(persist_mount_dir), "%s",
+			 mountdir);
+	}
+	char sub[PATH_MAX];
+	snprintf(sub, sizeof(sub), "%s/var", mountdir);
+	mkdir(sub, 0755);
+	snprintf(sub, sizeof(sub), "%s/var/log", mountdir);
+	mkdir(sub, 0755);
+	char logpath[PATH_MAX];
+	snprintf(logpath, sizeof(logpath), "%s/var/log/slot-switcher.log",
+		 mountdir);
+	int fd = open(logpath, O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+	if (fd < 0) {
+		log_line("persistent log: cannot open %s: %s; console-only", logpath,
+			 strerror(errno));
+		if (persist_mounted) {
+			umount(persist_mount_dir);
+			persist_mounted = false;
+		}
+		return;
+	}
+	persist_fd = fd;
+	off_t end = lseek(fd, 0, SEEK_END);
+	log_line("persistent log: appending %s (offset=%lld)", logpath,
+		 (long long)(end > 0 ? end : 0));
+}
+
+static void persist_shutdown(void)
+{
+	if (persist_fd >= 0) {
+		fsync(persist_fd);
+		close(persist_fd);
+		persist_fd = -1;
+	}
+	if (persist_write_failed)
+		log_line("WARNING: persistent log write/readback failed; later lines are console-only");
+	persist_write_failed = false;
+	if (persist_mounted) {
+		sync();
+		if (umount(persist_mount_dir) != 0)
+			log_line("WARNING: umount %s failed: %s", persist_mount_dir,
+				 strerror(errno));
+		else
+			log_line("persistent log unmounted cleanly");
+		persist_mounted = false;
+	}
 }
 
 static uint32_t get_le32(const void *p)
@@ -1689,6 +1946,44 @@ static bool find_boot_lun_sysfs(char *out, size_t outlen)
 	return found;
 }
 
+static int parse_boot_lun_text(const char *buf, int *val)
+{
+	while (*buf == ' ' || *buf == '\t' || *buf == '\r' || *buf == '\n')
+		buf++;
+	if (*buf == '\0' || *buf == '-')
+		return -1;
+	errno = 0;
+	char *end = NULL;
+	unsigned long v = strtoul(buf, &end, 0);
+	if (end == buf || errno == ERANGE || v > 0x7fffffffUL)
+		return -1;
+	while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+		end++;
+	if (*end != '\0')
+		return -1;
+	*val = (int)v;
+	return 0;
+}
+
+static int read_boot_lun_file_value(const char *path, int *val)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	char buf[64];
+	ssize_t r = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (r <= 0)
+		return -1;
+	buf[r] = '\0';
+	if (parse_boot_lun_text(buf, val) != 0) {
+		log_line("ERROR: invalid boot_lun_enabled value in %s: '%s'",
+			 path, buf);
+		return -1;
+	}
+	return 0;
+}
+
 static int read_boot_lun_sysfs(int *val)
 {
 	char path[PATH_MAX];
@@ -1703,15 +1998,15 @@ static int read_boot_lun_sysfs(int *val)
 	if (r <= 0)
 		return -1;
 	buf[r] = '\0';
-	char *end = NULL;
-	unsigned long v = strtoul(buf, &end, 0);
-	if (end == buf)
+	if (parse_boot_lun_text(buf, val) != 0) {
+		log_line("ERROR: invalid boot_lun_enabled sysfs value: '%s'", buf);
 		return -1;
-	*val = (int)v;
+	}
 	return 0;
 }
 
-static int ufs_query_write_attr(int fd, uint8_t idn, uint32_t value)
+static int ufs_query_attr(int fd, uint8_t idn, bool write, uint32_t value,
+			  uint32_t *out)
 {
 	struct ufs_bsg_request req;
 	struct ufs_bsg_reply rsp;
@@ -1719,18 +2014,20 @@ static int ufs_query_write_attr(int fd, uint8_t idn, uint32_t value)
 	memset(&req, 0, sizeof(req));
 	memset(&rsp, 0, sizeof(rsp));
 	memset(&io, 0, sizeof(io));
+	uint8_t func = write ? QUERY_REQ_FUNC_STD_WRITE : QUERY_REQ_FUNC_STD_READ;
 	req.msgcode = UTP_UPIU_QUERY_REQ;
-	req.upiu_req.header.dword_0 = htobe32((uint32_t)UTP_UPIU_QUERY_REQ << 24);
-	req.upiu_req.header.dword_1 =
-		htobe32((uint32_t)QUERY_REQ_FUNC_STD_WRITE << 16);
+	req.upiu_req.header.dword_0 =
+		htobe32((uint32_t)UTP_UPIU_QUERY_REQ << 24);
+	req.upiu_req.header.dword_1 = htobe32((uint32_t)func << 16);
 	req.upiu_req.header.dword_2 = 0;
-	req.upiu_req.qr.opcode = QUERY_REQ_OP_WRITE_ATTR;
+	req.upiu_req.qr.opcode = write ? QUERY_REQ_OP_WRITE_ATTR
+				       : QUERY_REQ_OP_READ_ATTR;
 	req.upiu_req.qr.idn = idn;
 	req.upiu_req.qr.index = 0;
 	req.upiu_req.qr.selector = 0;
 	req.upiu_req.qr.reserved_osf = 0;
 	req.upiu_req.qr.length = 0;
-	req.upiu_req.qr.value = htobe32(value);
+	req.upiu_req.qr.value = write ? htobe32(value) : 0;
 	req.upiu_req.qr.reserved[0] = 0;
 	req.upiu_req.qr.reserved[1] = 0;
 
@@ -1745,26 +2042,30 @@ static int ufs_query_write_attr(int fd, uint8_t idn, uint32_t value)
 
 	int ret = ioctl(fd, SG_IO, &io);
 	if (ret < 0) {
-		log_line("UFS BSG ioctl failed: %s", strerror(errno));
+		log_line("UFS BSG %s ioctl failed: %s",
+			 write ? "WRITE_ATTR" : "READ_ATTR", strerror(errno));
 		return -1;
 	}
 	if (io.info || io.driver_status || io.transport_status ||
 	    io.device_status) {
-		log_line("UFS BSG error: info=0x%x driver=0x%x transport=0x%x device=0x%x",
-			 io.info, io.driver_status, io.transport_status,
-			 io.device_status);
+		log_line("UFS BSG %s error: info=0x%x driver=0x%x transport=0x%x device=0x%x",
+			 write ? "WRITE_ATTR" : "READ_ATTR", io.info,
+			 io.driver_status, io.transport_status, io.device_status);
 		return -1;
 	}
 	if (rsp.result != 0) {
-		log_line("UFS query failed: result=0x%x", rsp.result);
+		log_line("UFS query %s failed: result=0x%x",
+			 write ? "WRITE_ATTR" : "READ_ATTR", (unsigned)rsp.result);
 		return -1;
 	}
 	uint8_t *rh = (uint8_t *)&rsp.upiu_rsp.header;
-	if (rh[6] != 0) {
-		log_line("UFS query response=0x%02x status=0x%02x", rh[6],
-			 rh[7]);
+	if (rh[6] != 0 || rh[7] != 0) {
+		log_line("UFS query %s response=0x%02x status=0x%02x",
+			 write ? "WRITE_ATTR" : "READ_ATTR", rh[6], rh[7]);
 		return -1;
 	}
+	if (out)
+		*out = be32toh(rsp.upiu_rsp.qr.value);
 	return 0;
 }
 
@@ -1829,8 +2130,43 @@ static int try_open_bsg(void)
 	return fd;
 }
 
+static int bsg_read_boot_lun(int fd, int *val)
+{
+	uint32_t v = 0;
+	if (ufs_query_attr(fd, QUERY_ATTR_IDN_BOOT_LU_EN, false, 0, &v) != 0)
+		return -1;
+	*val = (int)v;
+	return 0;
+}
+
+static int read_boot_lun_bsg(int *val)
+{
+	int fd = try_open_bsg();
+	if (fd < 0)
+		return -1;
+	int rc = bsg_read_boot_lun(fd, val);
+	close(fd);
+	return rc;
+}
+
+static bool boot_lun_simulated_fail(void)
+{
+	if (g_simulate_boot_lun_fail == 2)
+		return true;
+	if (g_simulate_boot_lun_fail == 1 && !g_boot_lun_sim_failed_once) {
+		g_boot_lun_sim_failed_once = true;
+		return true;
+	}
+	return false;
+}
+
 static int set_boot_lun(int lun_id)
 {
+	if (boot_lun_simulated_fail()) {
+		log_line("TEST: simulating UFS boot LUN write failure (target=%d)",
+			 lun_id);
+		return -1;
+	}
 	if (g_boot_lun_file[0] != '\0') {
 		int fd = open(g_boot_lun_file, O_WRONLY | O_CREAT | O_TRUNC,
 			      0600);
@@ -1847,6 +2183,19 @@ static int set_boot_lun(int lun_id)
 			log_line("ERROR: writing %s failed", g_boot_lun_file);
 			return -1;
 		}
+		if (g_simulate_boot_lun_readback_fail) {
+			log_line("TEST: simulating UFS boot LUN readback failure (wrote %d)",
+				 lun_id);
+			return -1;
+		}
+		int got = -1;
+		if (read_boot_lun_file_value(g_boot_lun_file, &got) != 0 ||
+		    got != lun_id) {
+			log_line("ERROR: UFS boot LUN file readback %d != %d",
+				 got, lun_id);
+			return -1;
+		}
+		log_line("UFS boot_lun_enabled readback: %d", got);
 		return 0;
 	}
 	int fd = try_open_bsg();
@@ -1854,22 +2203,187 @@ static int set_boot_lun(int lun_id)
 		log_line("ERROR: no UFS BSG device (/dev/bsg/ufs-bsg0 or /dev/ufs-bsg0)");
 		return -1;
 	}
-	int rc = ufs_query_write_attr(fd, QUERY_ATTR_IDN_BOOT_LU_EN,
-				      (uint32_t)lun_id);
+	int rc = ufs_query_attr(fd, QUERY_ATTR_IDN_BOOT_LU_EN, true,
+				(uint32_t)lun_id, NULL);
+	if (rc == 0 && g_simulate_boot_lun_readback_fail) {
+		log_line("TEST: simulating UFS boot LUN readback failure (wrote %d)",
+			 lun_id);
+		rc = -1;
+	}
+	bool dev_verified = false;
+	if (rc == 0) {
+		int dev_val = -1;
+		if (bsg_read_boot_lun(fd, &dev_val) == 0) {
+			if (dev_val != lun_id) {
+				log_line("ERROR: UFS BSG READ_ATTR boot_lun_enabled %d != %d",
+					 dev_val, lun_id);
+				rc = -1;
+			} else {
+				dev_verified = true;
+				log_line("UFS BSG READ_ATTR boot_lun_enabled: %d",
+					 dev_val);
+			}
+		} else {
+			log_line("WARNING: UFS BSG READ_ATTR verification unavailable");
+		}
+	}
 	close(fd);
 	if (rc != 0)
 		return -1;
 	int got = -1;
-	if (read_boot_lun_sysfs(&got) == 0) {
-		if (got != lun_id) {
-			log_line("ERROR: UFS boot_lun_enabled readback %d != %d",
-				 got, lun_id);
+	bool sysfs_present = false;
+	bool sysfs_ok = false;
+	char spath[PATH_MAX];
+	if (find_boot_lun_sysfs(spath, sizeof(spath))) {
+		sysfs_present = true;
+		if (read_boot_lun_sysfs(&got) == 0) {
+			if (got != lun_id) {
+				log_line("ERROR: UFS boot_lun_enabled sysfs readback %d != %d",
+					 got, lun_id);
+				return -1;
+			}
+			sysfs_ok = true;
+			log_line("UFS boot_lun_enabled sysfs readback: %d", got);
+		} else {
+			log_line("ERROR: UFS boot_lun_enabled sysfs value is invalid/unreadable after write");
 			return -1;
 		}
-		log_line("UFS boot_lun_enabled readback: %d", got);
-	} else {
-		log_line("UFS boot_lun_enabled sysfs readback unavailable; SG_IO accepted");
+	} else if (!sysfs_present) {
+		log_line("WARNING: UFS boot_lun_enabled sysfs readback unavailable");
 	}
+	if (!sysfs_ok && !dev_verified) {
+		/* No verification source answered; one more BSG read attempt. */
+		int check = -1;
+		if (read_boot_lun_bsg(&check) == 0 && check == lun_id) {
+			log_line("UFS boot_lun_enabled BSG readback confirmed: %d",
+				 check);
+			return 0;
+		}
+		log_line("ERROR: no UFS boot LUN readback available; cannot verify state");
+		return -1;
+	}
+	return 0;
+}
+
+/* Read and verify the current UFS boot LUN value from every available
+ * source. Returns 0 only when at least one authoritative source answered and
+ * every answering source matches expected_lun. */
+static int verify_boot_lun_consistency(const char *phase, int expected_lun,
+				       char expected_slot)
+{
+	bool checked = false;
+	bool ok = true;
+	int got = -1;
+	char spath[PATH_MAX];
+	if (find_boot_lun_sysfs(spath, sizeof(spath))) {
+		if (read_boot_lun_sysfs(&got) != 0) {
+			log_line("ERROR: consistency %s: sysfs boot_lun_enabled value invalid/unreadable",
+				 phase);
+			return -1;
+		}
+		checked = true;
+		log_line("consistency %s: sysfs boot_lun_enabled=%d (expected %d slot %c)",
+			 phase, got, expected_lun, expected_slot);
+		if (got != expected_lun)
+			ok = false;
+	}
+	if (g_boot_lun_file[0] != '\0') {
+		got = -1;
+		if (read_boot_lun_file_value(g_boot_lun_file, &got) == 0) {
+			checked = true;
+			log_line("consistency %s: boot-lun-file=%d (expected %d slot %c)",
+				 phase, got, expected_lun, expected_slot);
+			if (got != expected_lun)
+				ok = false;
+		}
+	} else if (read_boot_lun_bsg(&got) == 0) {
+		checked = true;
+		log_line("consistency %s: UFS BSG READ_ATTR boot_lun_enabled=%d (expected %d slot %c)",
+			 phase, got, expected_lun, expected_slot);
+		if (got != expected_lun)
+			ok = false;
+	}
+	if (!checked) {
+		log_line("ERROR: consistency %s: no UFS boot LUN readback source available",
+			 phase);
+		return -1;
+	}
+	return ok ? 0 : -1;
+}
+
+/* Preflight before any GPT/UFS write: verify that the BLU channel can be
+ * read/written and that the current GPT active slot and UFS boot LUN agree.
+ * Returns 0 if the boot LUN change can proceed safely. */
+static int preflight_boot_lun(char current_slot, int current_lun)
+{
+	int sys_val = -1;
+	int dev_val = -1;
+	bool have_sysfs = false;
+	bool have_dev = false;
+	char sysfs_path[PATH_MAX];
+	if (find_boot_lun_sysfs(sysfs_path, sizeof(sysfs_path))) {
+		if (read_boot_lun_sysfs(&sys_val) == 0) {
+			have_sysfs = true;
+			log_line("UFS boot_lun_enabled before (sysfs): %d", sys_val);
+		} else {
+			log_line("ERROR: invalid/unreadable UFS boot_lun_enabled sysfs value in %s",
+				 sysfs_path);
+			return -1;
+		}
+	}
+	if (g_boot_lun_file[0] != '\0') {
+		int fv = -1;
+		if (read_boot_lun_file_value(g_boot_lun_file, &fv) == 0) {
+			have_dev = true;
+			dev_val = fv;
+			log_line("UFS boot_lun_enabled before (file): %d", fv);
+		} else if (access(g_boot_lun_file, F_OK) == 0) {
+			log_line("ERROR: boot-lun-file %s exists but is invalid/unreadable",
+				 g_boot_lun_file);
+			return -1;
+		} else {
+			log_line("WARNING: cannot read boot-lun-file %s before switch",
+				 g_boot_lun_file);
+		}
+	} else {
+		int fd = try_open_bsg();
+		if (fd < 0) {
+			log_line("ERROR: UFS BSG unavailable; cannot safely set/verify boot LUN");
+			return -1;
+		}
+		if (bsg_read_boot_lun(fd, &dev_val) == 0) {
+			have_dev = true;
+			log_line("UFS BSG READ_ATTR boot_lun_enabled before: %d",
+				 dev_val);
+		} else {
+			log_line("ERROR: UFS BSG READ_ATTR failed before switch");
+			close(fd);
+			return -1;
+		}
+		close(fd);
+	}
+	if (!have_sysfs && !have_dev) {
+		if (g_boot_lun_file[0] != '\0') {
+			/* Offline test hook may intentionally target a missing file
+			 * to exercise post-write rollback/halt paths. */
+			log_line("note: boot-lun-file unreadable before switch (test path)");
+			return 0;
+		}
+		log_line("ERROR: no UFS boot_lun_enabled readback source before switch");
+		return -1;
+	}
+	if (have_sysfs && sys_val != current_lun) {
+		log_line("ERROR: UFS boot_lun_enabled sysfs=%d != expected %d for slot %c; state inconsistent",
+			 sys_val, current_lun, current_slot);
+		return -1;
+	}
+	if (have_dev && dev_val != current_lun) {
+		log_line("ERROR: UFS boot_lun_enabled device=%d != expected %d for slot %c; state inconsistent",
+			 dev_val, current_lun, current_slot);
+		return -1;
+	}
+	log_line("UFS boot LUN preflight OK: current=%d (slot %c), target mapping known",
+		 current_lun, current_slot);
 	return 0;
 }
 
@@ -1895,6 +2409,7 @@ static void mount_pseudo_filesystems(void)
 static void halt_forever(void)
 {
 	log_line("Stopped without switching; power-button reboot returns the current slot.");
+	persist_shutdown();
 	if (getpid() == 1) {
 		for (;;)
 			pause();
@@ -1903,8 +2418,9 @@ static void halt_forever(void)
 
 static void do_reboot(int no_reboot)
 {
-	sync();
 	log_line("Rebooting...");
+	persist_shutdown();
+	sync();
 	if (no_reboot)
 		return;
 	int rc = reboot(RB_AUTOBOOT);
@@ -1926,7 +2442,11 @@ static void usage(const char *argv0)
 		"  --no-fb                disable framebuffer output\n"
 		"  --no-boot-lun          do not change UFS boot LUN (tests)\n"
 		"  --boot-lun-file FILE   write boot LUN id to FILE instead of BSG\n"
+		"  --log-wait SECONDS     wait for PARTNAME=denial SSD (default 5)\n"
+		"  --persist-log-file FILE  append log to FILE (tests)\n"
 		"  --simulate-readback-fail  test rollback path\n"
+		"  --simulate-boot-lun-fail N  test BLU write failure (1=target, 2=all)\n"
+		"  --simulate-boot-lun-readback-fail  test BLU readback failure\n"
 		"  --force                allow switching to a slot marked unbootable\n",
 		argv0);
 }
@@ -1935,6 +2455,7 @@ int main(int argc, char **argv)
 {
 	bool init_args = (argc > 1);
 	bool lun_uncertain = false;
+	bool blu_touched = false;
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--help") == 0 ||
 		    strcmp(argv[i], "-h") == 0) {
@@ -1968,8 +2489,19 @@ int main(int argc, char **argv)
 			   i + 1 < argc) {
 			snprintf(g_boot_lun_file, sizeof(g_boot_lun_file), "%s",
 				 argv[++i]);
+		} else if (strcmp(argv[i], "--log-wait") == 0 && i + 1 < argc) {
+			g_log_wait = atoi(argv[++i]);
+		} else if (strcmp(argv[i], "--persist-log-file") == 0 &&
+			   i + 1 < argc) {
+			snprintf(g_persist_log_file, sizeof(g_persist_log_file), "%s",
+				 argv[++i]);
 		} else if (strcmp(argv[i], "--simulate-readback-fail") == 0) {
 			g_simulate_readback_fail = true;
+		} else if (strcmp(argv[i], "--simulate-boot-lun-fail") == 0 &&
+			   i + 1 < argc) {
+			g_simulate_boot_lun_fail = atoi(argv[++i]);
+		} else if (strcmp(argv[i], "--simulate-boot-lun-readback-fail") == 0) {
+			g_simulate_boot_lun_readback_fail = true;
 		} else if (strcmp(argv[i], "--force") == 0) {
 			g_force = true;
 		} else {
@@ -1990,12 +2522,6 @@ int main(int argc, char **argv)
 	if (g_root[0] == '\0' && !g_no_fb)
 		(void)fb_init();
 
-	struct utsname un;
-	const char *rel = "?";
-	if (uname(&un) == 0)
-		rel = un.release;
-	log_line("PLK110 slot-switch recovery (kernel %s)", rel);
-
 	/* Kernel cmdline tunables (non-argument/init mode). */
 	if (!init_args) {
 		char v[64];
@@ -2011,14 +2537,54 @@ int main(int argc, char **argv)
 				g_target_opt = 'b';
 		}
 		if (cmdline_value("slotswitcher.dryrun", v, sizeof(v)) == 0 &&
-		    atoi(v) != 0)
+		    atoi(v) != 0) {
+			if (g_dryrun_locked)
+				log_line("note: dry-run image ignores slotswitcher.dryrun=0 override");
 			g_dry_run = true;
+		}
 		if (cmdline_value("slotswitcher.nofb", v, sizeof(v)) == 0 &&
 		    atoi(v) != 0)
 			g_no_fb = true;
 		if (cmdline_value("slotswitcher.force", v, sizeof(v)) == 0 &&
 		    atoi(v) != 0)
 			g_force = true;
+		if (cmdline_value("slotswitcher.logwait", v, sizeof(v)) == 0) {
+			int w = atoi(v);
+			if (w >= 0 && w <= 30)
+				g_log_wait = w;
+		}
+	}
+	if (g_log_wait < 0)
+		g_log_wait = 0;
+	if (g_log_wait > 30)
+		g_log_wait = 30;
+
+	persist_init();
+
+	struct utsname un;
+	const char *rel = "?";
+	if (uname(&un) == 0)
+		rel = un.release;
+	if (SLOTSWITCHER_DRYRUN_IMAGE) {
+		g_dry_run = true;
+		g_dryrun_locked = true;
+	}
+	log_line("=== slot-switch run start (pid %d) ===", (int)getpid());
+	log_line("PLK110 slot-switch recovery (kernel %s)", rel);
+	log_line("image mode: %s%s",
+		 g_dryrun_locked ? "DRY-RUN (write-disabled)"
+				 : "WRITE-ENABLED",
+		 g_dryrun_locked ? "" :
+		 (g_dry_run ? " (--dry-run active)" : ""));
+	{
+		char cbuf[400];
+		if (read_text_file("/proc/cmdline", cbuf, sizeof(cbuf)) == 0) {
+			size_t cl = strlen(cbuf);
+			while (cl > 0 && (cbuf[cl - 1] == '\n' ||
+					  cbuf[cl - 1] == '\r'))
+				cbuf[--cl] = '\0';
+			log_line("cmdline: %s", cbuf);
+		}
 	}
 
 	if (scan_disks() != 0)
@@ -2049,11 +2615,17 @@ int main(int argc, char **argv)
 	if (target_slot == current_slot) {
 		log_line("target slot %c equals current slot; nothing to do",
 			 target_slot);
-		if (getpid() == 1)
+		if (getpid() == 1) {
 			halt_forever();
+			return 0;
+		}
+		persist_shutdown();
 		return 0;
 	}
 	log_line("target slot: %c (toggle)", target_slot);
+
+	int target_lun = (target_slot == 'a') ? BOOT_LUN_A_ID : BOOT_LUN_B_ID;
+	int current_lun = (current_slot == 'a') ? BOOT_LUN_A_ID : BOOT_LUN_B_ID;
 
 	if (validate_target_partition(target_slot, "boot", true,
 				      100663296ULL) != 0)
@@ -2063,6 +2635,17 @@ int main(int argc, char **argv)
 		goto fail;
 	if (build_switch_plan(current_slot, target_slot) != 0)
 		goto fail;
+	for (int i = 0; i < npair_changes; i++) {
+		struct pair_change *pc = &pair_changes[i];
+		log_line("plan: %s pair %s: %s_%c slotbyte 0x%02x -> 0x%02x, %s_%c slotbyte 0x%02x -> 0x%02x; type GUIDs swapped",
+			 disks[pc->disk].dev, pc->base,
+			 pc->base, pc->active,
+			 (unsigned)pc->old_slot_byte_active,
+			 (unsigned)pc->new_slot_byte_other,
+			 pc->base, pc->target,
+			 (unsigned)pc->old_slot_byte_inactive,
+			 (unsigned)pc->new_slot_byte_target);
+	}
 	for (int i = 0; i < ndisks; i++) {
 		if (!disks[i].modified)
 			continue;
@@ -2081,15 +2664,45 @@ int main(int argc, char **argv)
 	log_line("plan: %d in-list pairs on %d disk(s); target boot_%c active=0x%02x, old boot_%c active bit cleared",
 		 npair_changes, modified_disks, target_slot,
 		 AB_SLOT_ACTIVE_VAL, current_slot);
-	if (g_dry_run) {
-		log_line("dry-run: no writes performed; no reboot");
-		if (getpid() == 1)
-			halt_forever();
-		return 0;
+	int lun_plan_before = -1;
+	if (read_boot_lun_sysfs(&lun_plan_before) == 0)
+		log_line("UFS boot_lun_enabled before (sysfs): %d", lun_plan_before);
+	else
+		log_line("UFS boot_lun_enabled before (sysfs): unavailable or invalid");
+	log_line("plan: UFS boot_lun_enabled %d (slot %c) -> %d (slot %c)",
+		 current_lun, current_slot, target_lun, target_slot);
+	bool preflight_ok = true;
+	if (!g_no_boot_lun) {
+		if (preflight_boot_lun(current_slot, current_lun) != 0) {
+			preflight_ok = false;
+			if (g_dry_run) {
+				log_line("ERROR: UFS boot LUN preflight failed; dry-run validation failed (no GPT/UFS writes)");
+			} else {
+				log_line("ERROR: UFS boot LUN preflight failed; refusing before any GPT/UFS write");
+				goto fail;
+			}
+		}
+	} else {
+		log_line("UFS boot LUN preflight skipped (--no-boot-lun)");
 	}
 	if (backup_slot_metadata(current_slot, target_slot) != 0) {
 		log_line("ERROR: metadata backup failed; refusing to switch");
 		goto fail;
+	}
+	if (g_dry_run) {
+		if (!preflight_ok) {
+			log_line("dry-run: validation failed; no GPT/UFS writes performed; no reboot");
+			log_line("RESULT: DRY-RUN VALIDATION FAILED before=%c target=%c; UFS boot LUN preflight failed; planned %d pairs on %d disk(s); backup verified; no writes",
+				 current_slot, target_slot, npair_changes,
+				 modified_disks);
+			halt_forever();
+			return 1;
+		}
+		log_line("dry-run: no GPT/UFS writes performed; no reboot");
+		log_line("RESULT: DRY-RUN OK before=%c target=%c; planned %d pairs on %d disk(s); backup verified; no writes",
+			 current_slot, target_slot, npair_changes, modified_disks);
+		halt_forever();
+		return 0;
 	}
 	if (g_delay < 0)
 		g_delay = 0;
@@ -2134,31 +2747,33 @@ int main(int argc, char **argv)
 		 current_slot, active_on_disk, dsa, dsb);
 
 	/* Switch the UFS boot LUN to the target slot's xbl. */
-	int target_lun = (target_slot == 'a') ? BOOT_LUN_A_ID : BOOT_LUN_B_ID;
-	int current_lun = (current_slot == 'a') ? BOOT_LUN_A_ID : BOOT_LUN_B_ID;
-	int lun_before = -1;
-	if (read_boot_lun_sysfs(&lun_before) == 0)
-		log_line("UFS boot_lun_enabled before: %d", lun_before);
 	if (!g_no_boot_lun) {
+		blu_touched = true;
 		if (set_boot_lun(target_lun) != 0) {
 			log_line("ERROR: setting UFS boot LUN %d failed",
 				 target_lun);
-			if (set_boot_lun(current_lun) != 0) {
-				log_line("CRITICAL: UFS boot LUN revert to %d failed; boot LUN state is uncertain",
-					 current_lun);
-				lun_uncertain = true;
-			} else {
-				log_line("UFS boot LUN reverted to %d (slot %c)",
-					 current_lun, current_slot);
-			}
 			goto restore_fail;
 		}
 		log_line("UFS boot LUN set to %d (slot %c)", target_lun,
 			 target_slot);
+		if (verify_boot_lun_consistency("after set", target_lun,
+						target_slot) != 0) {
+			log_line("ERROR: UFS boot LUN target verification failed; rolling back");
+			goto restore_fail;
+		}
 	} else {
 		log_line("UFS boot LUN change skipped (--no-boot-lun)");
 	}
 
+	if (verify_active_slot_on_disk(&active_on_disk, &dsa, &dsb) != 0 ||
+	    active_on_disk != target_slot) {
+		log_line("ERROR: final GPT active slot check %c != target %c; rolling back",
+			 active_on_disk ? active_on_disk : '?', target_slot);
+		goto restore_fail;
+	}
+	log_line("consistency final: GPT active=%c, UFS boot_lun_enabled=%d (slot %c) OK",
+		 active_on_disk, g_no_boot_lun ? current_lun : target_lun,
+		 g_no_boot_lun ? current_slot : target_slot);
 	log_line("slot switch verified: %c -> %c", current_slot, target_slot);
 	log_line("RESULT: OK before=%c after=%c; active slot switched; rebooting",
 		 current_slot, target_slot);
@@ -2167,22 +2782,54 @@ int main(int argc, char **argv)
 
 restore_fail:
 	log_line("ERROR: slot switch failed; rolling back GPT metadata");
+	bool rollback_ok = true;
 	if (restore_all_disks() != 0) {
 		log_line("CRITICAL: GPT rollback verification failed; NOT rebooting");
+		rollback_ok = false;
+	} else {
+		char active_rb = 0;
+		uint8_t rsa = 0, rsb = 0;
+		if (verify_active_slot_on_disk(&active_rb, &rsa, &rsb) != 0 ||
+		    active_rb != current_slot) {
+			log_line("CRITICAL: GPT rollback active slot readback %c != expected %c (boot_a=0x%02x boot_b=0x%02x); NOT rebooting",
+				 active_rb ? active_rb : '?', current_slot, rsa,
+				 rsb);
+			rollback_ok = false;
+		} else {
+			log_line("GPT rollback verified: active slot %c (boot_a=0x%02x boot_b=0x%02x)",
+				 active_rb, rsa, rsb);
+		}
+	}
+	if (!g_no_boot_lun) {
+		if (blu_touched) {
+			log_line("rolling back UFS boot LUN to %d (slot %c)",
+				 current_lun, current_slot);
+			if (set_boot_lun(current_lun) != 0) {
+				log_line("CRITICAL: UFS boot LUN revert to %d failed; boot LUN state is uncertain",
+					 current_lun);
+				lun_uncertain = true;
+			} else {
+				log_line("UFS boot LUN reverted to %d (slot %c)",
+					 current_lun, current_slot);
+			}
+		}
+		if (verify_boot_lun_consistency("rollback", current_lun,
+						current_slot) != 0) {
+			log_line("CRITICAL: UFS boot LUN rollback consistency check failed; boot LUN state is uncertain");
+			lun_uncertain = true;
+		}
+	}
+	if (!rollback_ok || lun_uncertain) {
+		log_line("CRITICAL: rollback incomplete or GPT/BLU state uncertain; NOT rebooting");
 		halt_forever();
 		return 1;
 	}
-	if (lun_uncertain) {
-		log_line("CRITICAL: GPT restored but UFS boot LUN state is uncertain; NOT rebooting");
-		halt_forever();
-		return 1;
-	}
-	log_line("RESULT: REFUSED before=%c target=%c; old slot restored; rebooting unchanged",
+	log_line("RESULT: REFUSED before=%c target=%c; old slot restored and verified (GPT+BLU); NOT rebooting",
 		 current_slot, target_slot);
-	do_reboot(g_no_reboot);
+	halt_forever();
 	return 1;
 fail:
-	log_line("RESULT: REFUSED; active slot unchanged; rebooting old slot");
-	do_reboot(g_no_reboot);
+	log_line("RESULT: REFUSED; active slot unchanged; NOT rebooting");
+	halt_forever();
 	return 1;
 }
