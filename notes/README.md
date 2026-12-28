@@ -1,6 +1,6 @@
 # PLK110 / OnePlus 15 笔记索引
 
-最后整理：2026-12-28
+最后整理：2026-12-29
 
 本目录保存 OnePlus 15（PLK110 / infiniti，SM8850 / kaanapali）Denial Mobile 主线适配的工作笔记。
 同一主题的历史笔记已整合为带 **Part** 的单一文件；**整理只做归类、合并与去除真正的重复/过期表述，不删减技术深度**：所有寄存器/数值、命令序列、sha256、提交号、日期、失败签名、根因、风险、测试步骤与历史决策都保留在合并后的文件中。
@@ -22,6 +22,8 @@
 | [`display-color-hdr-offline.md`](display-color-hdr-offline.md) | M57 离线调研：Denial rootfs 显示配置/denialctl、XR30+UBWC 花屏假设、原厂 AD296 HDR/色彩/刷新率数据、0031 补丁草案 | 2026-12-28 | 当前记录（离线调研） |
 | [`display-upstream-survey.md`](display-upstream-survey.md) | M66 其他机型显示花屏修复调研：启动交接/首次上电 reset、DSC 格式、DPU multirect，及对 PLK110 的 P1/P2 候选方向 | 2026-12-28 | 当前记录（离线调研） |
 | [`display-userspace-ab.md`](display-userspace-ab.md) | M68 Denial 用户态显示开关调研：`DENIAL_PLANES` 等隐藏变量、零刷写 A/B 配置与需改 deniald/smithay 源码的边界 | 2026-12-28 | 当前记录（离线调研） |
+| [`boot-animation-transition.md`](boot-animation-transition.md) | M77 启动动画交接调研：boot-animation 仅经 fbdev 绘制、simplefb→msmdrmfb 交接与首次 atomic modeset/AD296 重初始化、颜色变化/花屏假设与诊断方案 | 2026-12-29 | 当前记录（离线调研） |
+| [`display-community-survey-2.md`](display-community-survey-2.md) | M80 社区二轮调研：PR #393/#397（DSI 首次上电 reset）、boot-animation 2s 超时、SM8350 INTF_CONFIG2 残留、kaanapali dispcc clk ops 等新方向 | 2026-12-29 | 当前记录（离线调研） |
 
 ### 2. 音频（Audio）
 
@@ -65,6 +67,7 @@
 | --- | --- | --- | --- |
 | [`usb-gadget.md`](usb-gadget.md) | USB gadget 预设（`0025`，默认不启动）、configfs 路径、启用/恢复、真机验证 | 2026-12-25 | 当前记录 |
 | [`external-usb-root.md`](external-usb-root.md) | 外置 USB SSD `denial` 分区根文件系统：可行性、内核配置片段、v7.4 extroot 构建、M55 早期 USB host/VBUS 修复 | 2026-12-28 | 当前记录（extroot debug-only 变体） |
+| [`extroot-early-logging.md`](extroot-early-logging.md) | M79 initramfs 早期内核日志：切根前用预打开 `/dev/kmsg`/日志 fd 写 SSD `early-kmsg.log`，`init_boot-extroot-earlylog.img` 构建与 B 槽刷写/回滚 | 2026-12-29 | 当前记录（离线验证通过，待刷 B 槽） |
 
 ### 8. Phonewave 离线验证与补丁
 
@@ -80,7 +83,7 @@
 | [`offline-validation.md`](offline-validation.md) | 离线验证记录：HEAD `3b0553505` 与本地 boot 镜像的 devices/check、DTB、tail、checkpatch 快照 | 2026-12-25 | **历史快照**（结论以 `HARDWARE_ADAPTATION.md` 与 `display.md` Part 4/5 为准） |
 | [`patch-hygiene.md`](patch-hygiene.md) | 补丁卫生检查记录：`0001`/`0002`/`0003`/`0005` checkpatch 清理与应用性验证 | 2026-12-24 | 历史快照 |
 | [`upstream-pr-plan.md`](upstream-pr-plan.md) | 上游 PR 准备度评估：上游基线、重复项、拆分/变基要求、PR 分组与检查清单 | 2026-12-25 | 当前计划（待提交） |
-| [`slot-switcher.md`](slot-switcher.md) | 切槽专用最小 Linux recovery：PLK110 GPT 槽位属性 + UFS boot LUN 机制、静态 initramfs、SSD 持久化日志、dry-run/write 双镜像、离线测试与 `recovery_b` 测试/回滚步骤 | 2026-12-28 | 当前记录（离线验证通过，待实机 dry-run） |
+| [`slot-switcher.md`](slot-switcher.md) | 切槽专用最小 Linux recovery：PLK110 GPT 槽位属性 + UFS boot LUN 机制、静态 initramfs、SSD 持久化日志、dry-run/write 双镜像（M76：100MiB AVBf/NONE vbmeta、USB host 等待）、离线测试与 `recovery_b` 测试/回滚步骤 | 2026-12-29 | 当前记录（离线验证通过，待实机 dry-run） |
 | [`slot-switcher-incident-analysis.md`](slot-switcher-incident-analysis.md) | M70 切槽 recovery 真机事故只读分析：GPT 先于 UFS BLU 写、失败自动重启到非 Android B 槽、SG_IO 误判与安全修复要求 | 2026-12-28 | 当前记录（事故分析） |
 
 ### 重定向文件（兼容外部链接）

@@ -6,12 +6,20 @@
 # vendor_boot ramdisk, which only holds Android kernel modules; switch_root
 # frees both.
 #
-# Brings up the USB gadget (ECM network + ACM serial), mounts the Arch root
-# read-only and hands over to systemd, which checks it and remounts it
-# read-write from fstab. The root is the first of the partitions denial and
-# userdata that holds a Phonewave root, marked by phonewave-system's
-# /usr/lib/phonewave-system/root. The gadget stays bound; the installed
-# system gives usb0 its address (10.77.71.2) and SSH.
+# Brings up the USB gadget (ECM network + ACM serial) and mounts the Arch
+# root read-only. rescue below, and any failure before the early log starts,
+# leave it read-only; this extroot variant then remounts it read-write before
+# modules() and switch_root so the early kernel log can be appended to
+# /var/log/extroot-debug/early-kmsg.log for the whole boot (if the log cannot
+# start, the root is remounted read-only again). On the normal path the root
+# is handed to systemd read-write, so systemd-fsck-root is skipped: its
+# ConditionPathIsReadWrite=!/ only runs when the root is read-only. That is a
+# deliberate tradeoff for this debug-only variant, since a system that hangs
+# and reboots uncleanly otherwise loses the very logs this is for. The root
+# is the first of the partitions denial and userdata that holds a Phonewave
+# root, marked by phonewave-system's /usr/lib/phonewave-system/root. The
+# gadget stays bound; the installed system gives usb0 its address
+# (10.77.71.2) and SSH.
 #
 # If neither holds one, or the root contains /etc/phone-rescue (removed as
 # it is read: one visit), or a volume key is held down, or this is a rescue
@@ -42,6 +50,10 @@
 # /dev/kmsg, and restarts ADSP/CDSP after the PAS driver was built in
 # (CONFIG_QCOM_Q6V5_PAS=y) so their firmware is loaded once the boot tail
 # and stock firmware are bound.
+#
+# Once the root passes the rescue and trial checks it is remounted read-write
+# and left so: the kernel log is appended to /var/log/extroot-debug/early-kmsg.log
+# by a background reader started before switch_root, independent of systemd.
 export PATH=/bin
 /bin/busybox --install -s /bin
 mount -t proc proc /proc
@@ -237,6 +249,52 @@ if [ -f $trial ] && mount -o remount,rw /newroot; then
 	fi
 	sync
 	mount -o remount,ro /newroot
+fi
+
+# Early kernel log on the root itself, independent of systemd: the installed
+# journal only starts well after initramfs, and anything buffered in memory is
+# lost if the system hangs. Root is remounted read-write and left so, because
+# the reader keeps an append fd to the log for the whole boot. It is a busybox
+# dd started here, before switch_root: the ash read builtin reads /dev/kmsg one
+# byte at a time and the kernel rejects reads shorter than a whole record,
+# while a running dd has no dependency on ramdisk or root binaries afterwards.
+early_log=/newroot/var/log/extroot-debug/early-kmsg.log
+if mount -o remount,rw /newroot; then
+	if mkdir -p /newroot/var/log/extroot-debug 2>/dev/null &&
+		( : >> "$early_log" ) 2>/dev/null && ( : < /dev/kmsg ) 2>/dev/null; then
+		exec 9>>"$early_log" 8</dev/kmsg
+		{
+			echo "=== phone-init: early-kmsg start on $(uname -r), root $root ==="
+			dmesg
+			echo "=== phone-init: early-kmsg follow ==="
+		} >&9 2>&1
+		sync
+		dd bs=65536 status=none conv=noerror <&8 >&9 2>/dev/null &
+		klog_pid=$!
+		# Wait for the applet to exec before switch_root drops the ramdisk.
+		i=0
+		while [ "$i" -lt 100 ] && [ -d /proc/$klog_pid ]; do
+			case "$(cat /proc/$klog_pid/cmdline 2>/dev/null | tr '\0' ' ')" in
+			dd\ *|*/dd\ *) break ;;
+			esac
+			sleep 0.1
+			i=$((i+1))
+		done
+		exec 8<&- 9>&-
+		if [ -d /proc/$klog_pid ]; then
+			mark "extroot early kmsg log -> $early_log (pid $klog_pid)"
+		else
+			sync
+			mount -o remount,ro /newroot
+			mark "extroot early kmsg reader exited; root back ro ($early_log)"
+		fi
+	else
+		sync
+		mount -o remount,ro /newroot
+		mark "extroot early kmsg log unavailable on /newroot; root back ro"
+	fi
+else
+	mark "extroot early kmsg log: could not remount /newroot rw"
 fi
 
 # The boot partition with this kernel's modules: its filesystem starts at
