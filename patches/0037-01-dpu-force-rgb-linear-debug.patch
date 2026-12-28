@@ -1,0 +1,91 @@
+From aedbc018301eefc17b739598eb28541492df4a44 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 11:06:20 +0800
+Subject: [PATCH 1/2] drm/msm/dpu: TEMP: force linear scanout for all RGB
+ formats
+
+Temporary extroot-v4 diagnostic patch (M65). Remove all RGB formats from qcom_compressed_supported_formats[] and mdp_formats_ubwc[] so the DPU advertises DRM_FORMAT_MOD_QCOM_COMPRESSED only for NV12 and P010. Every RGB scanout format (ABGR/ARGB/XBGR/XRGB 8-bit and 10-bit, BGR565) then has only DRM_FORMAT_MOD_LINEAR in the plane IN_FORMATS blob and mdp_get_format() rejects a compressed modifier for them.
+
+v3 already dropped the unsupported XR30/AR30 UBWC entries, but the device still showed corruption. This narrower variant removes RGB UBWC entirely to tell whether the corruption is any compressed RGB scanout or something outside UBWC.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c | 12 +++-----
+ drivers/gpu/drm/msm/disp/mdp_format.c     | 36 ++---------------------
+ 2 files changed, 6 insertions(+), 42 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index 3f5a7f9ed..8f57c9258 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -58,15 +58,11 @@
+ 
+ #define DEFAULT_REFRESH_RATE	60
+ 
++/*
++ * Temporary extroot-v4 diagnostic (0037-01): advertise compressed scanout
++ * only for YUV formats so every RGB scanout format stays LINEAR.
++ */
+ static const uint32_t qcom_compressed_supported_formats[] = {
+-	DRM_FORMAT_ABGR8888,
+-	DRM_FORMAT_ARGB8888,
+-	DRM_FORMAT_XBGR8888,
+-	DRM_FORMAT_XRGB8888,
+-	DRM_FORMAT_ABGR2101010,
+-	DRM_FORMAT_XBGR2101010,
+-	DRM_FORMAT_BGR565,
+-
+ 	DRM_FORMAT_NV12,
+ 	DRM_FORMAT_P010,
+ };
+diff --git a/drivers/gpu/drm/msm/disp/mdp_format.c b/drivers/gpu/drm/msm/disp/mdp_format.c
+index 897bada63..72bc1d772 100644
+--- a/drivers/gpu/drm/msm/disp/mdp_format.c
++++ b/drivers/gpu/drm/msm/disp/mdp_format.c
+@@ -559,41 +559,9 @@ static const struct msm_format mdp_formats[] = {
+  * the data will be passed by user-space.
+  */
+ static const struct msm_format mdp_formats_ubwc[] = {
+-	INTERLEAVED_RGB_FMT_TILED(BGR565, 2,
+-		BPC5, BPC6, BPC5,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb),
+-
+-	INTERLEAVED_RGBA_FMT_TILED(ABGR8888, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	/* ARGB8888 and ABGR8888 purposely have the same color
+-	 * ordering.  The hardware only supports ABGR8888 UBWC
+-	 * natively.
+-	 */
+-	INTERLEAVED_RGBA_FMT_TILED(ARGB8888, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	INTERLEAVED_RGBX_FMT_TILED(XBGR8888, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	INTERLEAVED_RGBX_FMT_TILED(XRGB8888, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	INTERLEAVED_RGBA_DX_FMT_TILED(ABGR2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+-	INTERLEAVED_RGBA_DX_FMT_TILED(XBGR2101010, 4,
+-		BPC8A, BPC8, BPC8, BPC8,
+-		C2_R_Cr, C0_G_Y, C1_B_Cb, C3_ALPHA),
+-
+ 	/*
+-	 * Vendor DPU exposes 10-bit UBWC for ABGR2101010 and XBGR2101010
+-	 * only; XRGB2101010 and ARGB2101010 are linear.
++	 * Temporary extroot-v4 diagnostic (0037-01): RGB scanout is
++	 * linear-only, keep UBWC only for the YUV formats.
+ 	 */
+ 
+ 	PSEUDO_YUV_FMT_TILED(NV12,
+-- 
+2.34.1
+

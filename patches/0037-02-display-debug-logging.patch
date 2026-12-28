@@ -1,0 +1,245 @@
+From f57b2704d45f6f0ba8d89777cbb6160579789ee4 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Mon, 28 Dec 2026 11:06:49 +0800
+Subject: [PATCH 2/2] drm/msm/dpu: TEMP: add display scanout and DSC debug
+ logging
+
+Temporary extroot-v4 diagnostic patch (M65). Add targeted pr_info_ratelimited logging for the effective scanout path and DSC configuration:
+
+- dpu-plane prepare_fb/check/commit: plane name and id, framebuffer id and size, fourcc and raw format, DRM modifier raw value and decoded LINEAR/QCOM_COMPRESSED name, UBWC/YUV flags, src/dst rectangles, crtc id, mode name/size/vrefresh.
+- dpu-sspp pipe and hardware setup: SSPP name, format, fetch mode, UBWC enable and the computed UBWC static control register value.
+- dpu-vid/dpu-dsc: interface timing, compression_en, wide_bus and DSC version/bpp/bpc/slice/chunk/compression ratio.
+- dsi-mode/dsi-timing/dsi-dsc: mode set by DRM, DSI timing setup and final populated/register DSC parameters.
+
+Format and register lines include the fourcc (XR24, XR30, etc.) and modifier so the journal shows whether Denial landed on linear XR30/XR24 or QCOM_COMPRESSED. Ratelimiting keeps a per-frame commit from flooding the log; all lines go to the kernel log (journald/dmesg and pstore when ramoops is present).
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_vid.c  | 20 +++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c   |  8 ++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     | 53 +++++++++++++++++++
+ drivers/gpu/drm/msm/dsi/dsi_host.c            | 30 +++++++++++
+ 4 files changed, 110 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index 84929537a..240b7ca8b 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -143,7 +143,27 @@ static void drm_mode_to_intf_timing_params(
+ 		timing->width = drm_fixp2int_ceil(width);
+ 		timing->xres = timing->width;
+ 		timing->dce_bytes_per_line = msm_dsc_get_bytes_per_line(dsc);
++
++		pr_info_ratelimited("dpu-dsc: intf%d mode=%s %ux%u@%d dsc=%u.%u bpp=%u bpc=%u slice=%ux%u count=%u chunk=%u native_420=%u native_422=%u comp_ratio_fp=%lld compressed_width=%u dce_bytes=%u wide_bus=%d\n",
++				    phys_enc->hw_intf->idx - INTF_0, mode->name,
++				    mode->hdisplay, mode->vdisplay,
++				    drm_mode_vrefresh(mode),
++				    dsc->dsc_version_major, dsc->dsc_version_minor,
++				    drm_dsc_get_bpp_int(dsc),
++				    dsc->bits_per_component, dsc->slice_width,
++				    dsc->slice_height, dsc->slice_count,
++				    dsc->slice_chunk_size, dsc->native_420,
++				    dsc->native_422, comp_ratio,
++				    timing->width, timing->dce_bytes_per_line,
++				    timing->wide_bus_en);
+ 	}
++
++	pr_info_ratelimited("dpu-vid: intf%d mode=%s %ux%u@%d wide_bus=%d compression_en=%d dce_bytes_per_line=%u\n",
++			    phys_enc->hw_intf->idx - INTF_0, mode->name,
++			    mode->hdisplay, mode->vdisplay,
++			    drm_mode_vrefresh(mode), timing->wide_bus_en,
++			    timing->compression_en,
++			    timing->dce_bytes_per_line);
+ }
+ 
+ static u32 get_horizontal_total(const struct dpu_hw_intf_timing_params *timing)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c
+index ae8e76394..dcd06697b 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_sspp.c
+@@ -269,6 +269,7 @@ void dpu_hw_setup_format_impl(struct dpu_sw_pipe *pipe, const struct msm_format
+ 	u32 chroma_samp, unpack, src_format;
+ 	u32 opmode;
+ 	u32 fast_clear;
++	u32 ctrl_val = 0;
+ 
+ 	c = &ctx->hw;
+ 	opmode = DPU_REG_READ(c, op_mode_off);
+@@ -310,7 +311,6 @@ void dpu_hw_setup_format_impl(struct dpu_sw_pipe *pipe, const struct msm_format
+ 
+ 	if (fmt->fetch_mode != MDP_FETCH_LINEAR) {
+ 		u32 hbb = ctx->ubwc->highest_bank_bit - 13;
+-		u32 ctrl_val = 0;
+ 
+ 		if (MSM_FORMAT_IS_UBWC(fmt))
+ 			opmode |= MDSS_MDP_OP_BWC_EN;
+@@ -368,6 +368,12 @@ void dpu_hw_setup_format_impl(struct dpu_sw_pipe *pipe, const struct msm_format
+ 
+ 	/* clear previous UBWC error */
+ 	DPU_REG_WRITE(c, ubwc_error_off, BIT(31));
++
++	pr_info_ratelimited("dpu-sspp: %s fmt=%p4cc bpp=%u fetch_mode=0x%x ubwc=%d yuv=%d flags=0x%x src_format=0x%08x opmode=0x%08x ubwc_ctrl=0x%08x\n",
++			    ctx->cap->name, &fmt->pixel_format, fmt->bpp,
++			    fmt->fetch_mode, MSM_FORMAT_IS_UBWC(fmt),
++			    MSM_FORMAT_IS_YUV(fmt), fmt->flags, src_format,
++			    opmode, ctrl_val);
+ }
+ 
+ static void dpu_hw_sspp_setup_pe_config(struct dpu_hw_sspp *ctx,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index 8f57c9258..4396afa1f 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -58,6 +58,15 @@
+ 
+ #define DEFAULT_REFRESH_RATE	60
+ 
++static const char *dpu_plane_modifier_name(u64 modifier)
++{
++	if (modifier == DRM_FORMAT_MOD_LINEAR)
++		return "LINEAR";
++	if (modifier == DRM_FORMAT_MOD_QCOM_COMPRESSED)
++		return "QCOM_COMPRESSED";
++	return "unknown";
++}
++
+ /*
+  * Temporary extroot-v4 diagnostic (0037-01): advertise compressed scanout
+  * only for YUV formats so every RGB scanout format stays LINEAR.
+@@ -767,6 +776,17 @@ static int dpu_plane_prepare_fb(struct drm_plane *plane,
+ 
+ 	DPU_DEBUG_PLANE(pdpu, "FB[%u]\n", fb->base.id);
+ 
++	{
++		const struct msm_format *fmt = msm_framebuffer_format(fb);
++
++		pr_info_ratelimited("dpu-plane: prepare_fb [PLANE:%d:%s] fb[%u] %ux%u fmt=%p4cc(0x%08x) mod=0x%016llx(%s) ubwc=%d\n",
++				    plane->base.id, plane->name, fb->base.id,
++				    fb->width, fb->height, &fmt->pixel_format,
++				    fmt->pixel_format, fb->modifier,
++				    dpu_plane_modifier_name(fb->modifier),
++				    MSM_FORMAT_IS_UBWC(fmt));
++	}
++
+ 	/*
+ 	 * TODO: Need to sort out the msm_framebuffer_prepare() call below so
+ 	 *       we can use msm_atomic_prepare_fb() instead of doing the
+@@ -1313,6 +1333,20 @@ static int dpu_plane_atomic_check(struct drm_plane *plane,
+ 	if (!plane_state->visible)
+ 		return 0;
+ 
++	if (plane_state->fb) {
++		const struct msm_format *fmt = msm_framebuffer_format(plane_state->fb);
++
++		pr_info_ratelimited("dpu-plane: check [PLANE:%d:%s] fb[%u] fmt=%p4cc(0x%08x) mod=0x%016llx(%s) ubwc=%d yuv=%d src=" DRM_RECT_FP_FMT " dst=" DRM_RECT_FMT " crtc%u\n",
++				    plane->base.id, plane->name,
++				    plane_state->fb->base.id, &fmt->pixel_format,
++				    fmt->pixel_format, plane_state->fb->modifier,
++				    dpu_plane_modifier_name(plane_state->fb->modifier),
++				    MSM_FORMAT_IS_UBWC(fmt), MSM_FORMAT_IS_YUV(fmt),
++				    DRM_RECT_FP_ARG(&plane_state->src),
++				    DRM_RECT_ARG(&plane_state->dst),
++				    plane_state->crtc ? plane_state->crtc->base.id : 0);
++	}
++
+ 	/*
+ 	 * Force resource reallocation if the format of FB or src/dst have
+ 	 * changed. We might need to allocate different SSPP or SSPPs for this
+@@ -1596,6 +1630,14 @@ static void dpu_plane_sspp_update_pipe(struct drm_plane *plane,
+ 	struct drm_plane_state *state = plane->state;
+ 	struct dpu_plane_state *pstate = to_dpu_plane_state(state);
+ 
++	pr_info_ratelimited("dpu-sspp: %s fmt=%p4cc ubwc=%d fetch_mode=0x%x flags=0x%x multirect=%d/%d layout_planes=%u pitch0=%u total=%u\n",
++			    pipe->sspp->cap->name, &fmt->pixel_format,
++			    MSM_FORMAT_IS_UBWC(fmt), fmt->fetch_mode, fmt->flags,
++			    pipe->multirect_mode, pipe->multirect_index,
++			    layout ? layout->num_planes : 0,
++			    layout ? layout->plane_pitch[0] : 0,
++			    layout ? layout->total_size : 0);
++
+ 	if (layout && pipe->sspp->ops.setup_sourceaddress) {
+ 		trace_dpu_plane_set_scanout(pipe, layout);
+ 		pipe->sspp->ops.setup_sourceaddress(pipe, layout);
+@@ -1681,6 +1723,17 @@ static void dpu_plane_sspp_atomic_update(struct drm_plane *plane,
+ 			crtc->base.id, DRM_RECT_ARG(&state->dst),
+ 			&fmt->pixel_format, MSM_FORMAT_IS_UBWC(fmt));
+ 
++	pr_info_ratelimited("dpu-plane: commit [PLANE:%d:%s] fb[%u] fmt=%p4cc(0x%08x) mod=0x%016llx(%s) ubwc=%d yuv=%d src=" DRM_RECT_FP_FMT " dst=" DRM_RECT_FMT " crtc%u mode=%s %ux%u@%d vrefresh=%d\n",
++			    plane->base.id, plane->name, fb->base.id,
++			    &fmt->pixel_format, fmt->pixel_format, fb->modifier,
++			    dpu_plane_modifier_name(fb->modifier),
++			    MSM_FORMAT_IS_UBWC(fmt), MSM_FORMAT_IS_YUV(fmt),
++			    DRM_RECT_FP_ARG(&state->src),
++			    DRM_RECT_ARG(&state->dst), crtc->base.id,
++			    crtc->mode.name, crtc->mode.hdisplay,
++			    crtc->mode.vdisplay, drm_mode_vrefresh(&crtc->mode),
++			    drm_mode_vrefresh(&crtc->mode));
++
+ 	for (i = 0; i < PIPES_PER_PLANE; i++) {
+ 		if (!drm_rect_width(&pstate->pipe_cfg[i].src_rect))
+ 			continue;
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index a47ea9d22..1dec8dad7 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -1052,6 +1052,11 @@ static void dsi_update_dsc_timing(struct msm_dsi_host *msm_host, bool is_cmd_mod
+ 	reg |= DSI_VIDEO_COMPRESSION_MODE_CTRL_EOL_BYTE_NUM(eol_byte_num);
+ 	reg |= DSI_VIDEO_COMPRESSION_MODE_CTRL_EN;
+ 
++	pr_info_ratelimited("dsi-dsc: timing cmd_mode=%d slice_per_intf=%u total_bytes=%u slice_chunk=%u slice_per_pkt=%u bytes_per_pkt=%u pkt_per_line=%u eol_byte_num=%u ctrl=0x%08x\n",
++			    is_cmd_mode, slice_per_intf, total_bytes_per_intf,
++			    dsc->slice_chunk_size, msm_host->dsc_slice_per_pkt,
++			    bytes_per_pkt, pkt_per_line, eol_byte_num, reg);
++
+ 	if (is_cmd_mode) {
+ 		reg_ctrl = dsi_read(msm_host, REG_DSI_COMMAND_COMPRESSION_MODE_CTRL);
+ 		reg_ctrl2 = dsi_read(msm_host, REG_DSI_COMMAND_COMPRESSION_MODE_CTRL2);
+@@ -1171,6 +1176,11 @@ static void dsi_timing_setup(struct msm_dsi_host *msm_host, bool is_bonded_dsi)
+ 
+ 	DBG("");
+ 
++	pr_info_ratelimited("dsi-timing: mode=%s %dx%d@%d flags=0x%x dsc=%d format=0x%x bonded=%d\n",
++			    mode->name, mode->hdisplay, mode->vdisplay,
++			    drm_mode_vrefresh(mode), msm_host->mode_flags,
++			    !!msm_host->dsc, msm_host->format, is_bonded_dsi);
++
+ 	if (msm_host->dsc) {
+ 		struct drm_dsc_config *dsc = msm_host->dsc;
+ 
+@@ -1191,6 +1201,18 @@ static void dsi_timing_setup(struct msm_dsi_host *msm_host, bool is_bonded_dsi)
+ 		ret = dsi_populate_dsc_params(msm_host, dsc);
+ 		if (ret)
+ 			return;
++
++		pr_info_ratelimited("dsi-dsc: params mode=%s %dx%d@%d dsc=%u.%u pic=%ux%u slice=%ux%u count=%u bpp=%u bpc=%u chunk=%u native_420=%u native_422=%u convert_rgb=%u block_pred=%u line_buf=%u\n",
++				    mode->name, mode->hdisplay, mode->vdisplay,
++				    drm_mode_vrefresh(mode), dsc->dsc_version_major,
++				    dsc->dsc_version_minor, dsc->pic_width,
++				    dsc->pic_height, dsc->slice_width,
++				    dsc->slice_height, dsc->slice_count,
++				    drm_dsc_get_bpp_int(dsc),
++				    dsc->bits_per_component, dsc->slice_chunk_size,
++				    dsc->native_420, dsc->native_422,
++				    dsc->convert_rgb, dsc->block_pred_enable,
++				    dsc->line_buf_depth);
+ 	}
+ 
+ 	hdisplay = dsi_line_pclks(msm_host, is_bonded_dsi);
+@@ -2954,6 +2976,14 @@ int msm_dsi_host_set_display_mode(struct mipi_dsi_host *host,
+ 		return -ENOMEM;
+ 	}
+ 
++	pr_info_ratelimited("dsi-mode: set %s %dx%d@%d clock=%d htotal=%d vtotal=%d flags=0x%x dsc=%d\n",
++			    msm_host->mode->name, msm_host->mode->hdisplay,
++			    msm_host->mode->vdisplay,
++			    drm_mode_vrefresh(msm_host->mode),
++			    msm_host->mode->clock, msm_host->mode->htotal,
++			    msm_host->mode->vtotal, msm_host->mode->flags,
++			    !!msm_host->dsc);
++
+ 	return 0;
+ }
+ 
+-- 
+2.34.1
+
