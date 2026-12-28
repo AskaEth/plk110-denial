@@ -924,7 +924,83 @@ def elf_is_static_aarch64(data):
     return True
 
 
-def verify_image_and_extract(image_path, tmp):
+PARTITION_SIZE = 104857600
+AVB_PARTITION_NAME = "recovery"
+
+
+def verify_avb_footer(img, image_path, tmp, avbtool=None):
+    assert len(img) == PARTITION_SIZE, (
+        "image must be exactly %d bytes, got %d" % (PARTITION_SIZE, len(img)))
+    magic, fver_major, fver_minor, orig_size, vbmeta_offset, vbmeta_size = \
+        struct.unpack_from(">4s2L3Q", img, len(img) - 64)
+    assert magic == b"AVBf", "AVBf footer missing at partition end"
+    assert (fver_major, fver_minor) == (1, 0), (fver_major, fver_minor)
+    assert orig_size % 4096 == 0, orig_size
+    assert vbmeta_offset == orig_size, (vbmeta_offset, orig_size)
+    assert vbmeta_size > 0, vbmeta_size
+    assert vbmeta_offset + vbmeta_size <= len(img) - 64
+    vh = img[vbmeta_offset:vbmeta_offset + 256]
+    assert vh[:4] == b"AVB0", "vbmeta header magic missing"
+    (_rmaj, _rmin, auth_size, aux_size, alg_type) = \
+        struct.unpack_from(">2L2QL", vh, 4)
+    assert alg_type == 0, "vbmeta algorithm must be NONE, got %d" % alg_type
+    (_hoff, hash_size, _soff, sig_size, _pkoff, pk_size, _pkmoff,
+     _pkmsize) = struct.unpack_from(">8Q", vh, 32)
+    desc_off, desc_size = struct.unpack_from(">2Q", vh, 96)
+    assert auth_size == 0, auth_size
+    assert hash_size == 0 and sig_size == 0, (hash_size, sig_size)
+    assert pk_size == 0, pk_size
+    desc_abs = vbmeta_offset + 256 + auth_size + desc_off
+    desc_end = desc_abs + desc_size
+    assert desc_end <= vbmeta_offset + 256 + auth_size + aux_size
+    p = desc_abs
+    hash_descs = 0
+    while p < desc_end:
+        assert p + 16 <= desc_end
+        tag, nbytes = struct.unpack_from(">QQ", img, p)
+        assert nbytes >= 8 and p + 16 + nbytes <= desc_end
+        if tag == 2:
+            dsize, = struct.unpack_from(">Q", img, p + 16)
+            halg = img[p + 24:p + 56].rstrip(b"\0").decode("ascii")
+            plen, slen, dlen, dflags = struct.unpack_from(">4L", img, p + 56)
+            assert halg == "sha256", halg
+            assert dlen == 32, dlen
+            body = p + 132
+            name = img[body:body + plen].decode("utf-8")
+            salt = img[body + plen:body + plen + slen]
+            digest = img[body + plen + slen:body + plen + slen + dlen]
+            assert dsize == orig_size, (dsize, orig_size)
+            assert name == AVB_PARTITION_NAME, name
+            assert dflags == 0, dflags
+            calc = hashlib.sha256(salt + img[:dsize]).digest()
+            assert calc == digest, "AVB hash digest mismatch"
+            hash_descs += 1
+        p += 16 + nbytes
+    assert p == desc_end, (p, desc_end)
+    assert hash_descs == 1, hash_descs
+
+    if avbtool is None:
+        avbtool = shutil.which("avbtool")
+    if not avbtool:
+        return
+    avbdir = os.path.join(tmp, "avb-" + os.path.basename(image_path))
+    os.makedirs(avbdir, exist_ok=True)
+    link = os.path.join(avbdir, AVB_PARTITION_NAME + ".img")
+    if os.path.lexists(link):
+        os.unlink(link)
+    os.symlink(os.path.abspath(image_path), link)
+    r = subprocess.run([avbtool, "verify_image", "--image", link],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, (
+        "avbtool verify_image failed for %s: %s%s"
+        % (image_path, r.stdout, r.stderr))
+    assert "Successfully verified footer and NONE vbmeta struct" in r.stdout, (
+        r.stdout + r.stderr)
+    assert "Successfully verified sha256 hash" in r.stdout, (
+        r.stdout + r.stderr)
+
+
+def verify_image_and_extract(image_path, tmp, avbtool=None):
     img = open(image_path, "rb").read()
     assert img[:8] == b"ANDROID!", "image magic"
     ksize, rsize = struct.unpack_from("<II", img, 8)
@@ -938,6 +1014,7 @@ def verify_image_and_extract(image_path, tmp):
     assert sig_size == 0
     assert len(img) <= 100 * 1024 * 1024, "image exceeds 100MiB"
     assert len(img) % 4096 == 0, "image not page aligned"
+    verify_avb_footer(img, image_path, tmp, avbtool)
     ramdisk = img[SECTOR:SECTOR + rsize]
     cpio = gzip.decompress(ramdisk)
     files = parse_newc(cpio)
@@ -954,8 +1031,9 @@ def verify_image_and_extract(image_path, tmp):
     return init_path, rsize, len(img), sha
 
 
-def test_image(image_path, tmp, qemu_cmd):
-    init_path, rsize, total, sha = verify_image_and_extract(image_path, tmp)
+def test_image(image_path, tmp, qemu_cmd, avbtool=None):
+    init_path, rsize, total, sha = verify_image_and_extract(
+        image_path, tmp, avbtool)
     # Run the init unpacked from the image on a fresh fixture.
     root, attr = make_sysroot(os.path.join(tmp, "image-run"))
     orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
@@ -999,9 +1077,10 @@ def test_dryrun_binary(binary_cmd, tmp, label):
           "rejects inconsistent BLU in dry-run" % label)
 
 
-def test_dryrun_image(image_path, tmp, qemu_cmd):
+def test_dryrun_image(image_path, tmp, qemu_cmd, avbtool=None):
     label = "dryrun-image"
-    init_path, rsize, total, sha = verify_image_and_extract(image_path, tmp)
+    init_path, rsize, total, sha = verify_image_and_extract(
+        image_path, tmp, avbtool)
     root, attr = make_sysroot(os.path.join(tmp, "dryrun-image-run"))
     orig = {dev: parse_gpt(os.path.join(root, "dev", dev))[0]
             for dev in ALL_DISKS}
@@ -1038,6 +1117,9 @@ def main():
     ap.add_argument("--qemu", default="qemu-aarch64-static")
     ap.add_argument("--image", help="write-enabled recovery image to verify")
     ap.add_argument("--dryrun-image", help="dry-run recovery image to verify")
+    ap.add_argument("--avbtool",
+                    help="avbtool path for external verify_image check "
+                         "(default: avbtool in PATH if present)")
     args = ap.parse_args()
     if not any([args.host, args.arm64, args.dryrun_binary, args.image,
                 args.dryrun_image]):
@@ -1083,9 +1165,9 @@ def main():
             test_dryrun_binary(qemu_cmd + [args.dryrun_binary], tmp,
                                "dryrun-binary")
         if args.image:
-            test_image(args.image, tmp, qemu_cmd)
+            test_image(args.image, tmp, qemu_cmd, args.avbtool)
         if args.dryrun_image:
-            test_dryrun_image(args.dryrun_image, tmp, qemu_cmd)
+            test_dryrun_image(args.dryrun_image, tmp, qemu_cmd, args.avbtool)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

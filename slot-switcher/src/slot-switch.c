@@ -14,7 +14,8 @@
  * text renderer draws to /dev/fb0 when available. Every log line is also
  * appended (with fsync + read-back) to /var/log/slot-switcher.log on the
  * external SSD ext4 partition named "denial" (PARTNAME=denial) when present,
- * so black-screen failures remain diagnosable across reboots.
+ * forcing the USB role switch to host and waiting up to 10s for it, so
+ * black-screen failures remain diagnosable across reboots.
  *
  * The default build is write-enabled and supports --dry-run; the dedicated
  * dry-run image is compiled with -DSLOTSWITCHER_DRYRUN_IMAGE=1: it never
@@ -148,7 +149,7 @@ static bool g_no_fb;
 static bool g_no_boot_lun;
 static bool g_simulate_readback_fail;
 static bool g_force;
-static int g_log_wait = 5;
+static int g_log_wait = 10;
 static int g_simulate_boot_lun_fail = 0; /* 1=target only, 2=all */
 static bool g_simulate_boot_lun_readback_fail;
 static bool g_boot_lun_sim_failed_once;
@@ -173,6 +174,7 @@ static bool persist_write_failed;
 static char persist_mount_dir[PATH_MAX];
 
 static void persist_write_line(const char *line);
+static int read_text_file(const char *rel, char *buf, size_t n);
 
 static char screen_lines[MAX_SCREEN_LINES][192];
 static int screen_n;
@@ -568,8 +570,59 @@ static bool persist_find_denial(char *devname, size_t devlen,
 	return true;
 }
 
+/* Best-effort: force every kernel USB role switch to host so the external
+ * SSD enumerates before we look for PARTNAME=denial. */
+static void persist_force_usb_host(void)
+{
+	char dirpath[PATH_MAX];
+	path_at("/sys/class/usb_role", dirpath, sizeof(dirpath));
+	DIR *dir = opendir(dirpath);
+	if (!dir)
+		return;
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		if (de->d_name[0] == '.')
+			continue;
+		char rel[PATH_MAX];
+		snprintf(rel, sizeof(rel), "/sys/class/usb_role/%s/role",
+			 de->d_name);
+		char cur[64] = "";
+		if (read_text_file(rel, cur, sizeof(cur)) != 0)
+			continue;
+		size_t cl = strlen(cur);
+		while (cl > 0 && (cur[cl - 1] == '\n' || cur[cl - 1] == '\r'))
+			cur[--cl] = '\0';
+		if (strcmp(cur, "host") == 0) {
+			log_line("persistent log: usb_role %s already host",
+				 de->d_name);
+			continue;
+		}
+		char rpath[PATH_MAX];
+		snprintf(rpath, sizeof(rpath), "%s/%s/role", dirpath,
+			 de->d_name);
+		int fd = open(rpath, O_WRONLY | O_TRUNC | O_CLOEXEC);
+		if (fd < 0) {
+			log_line("persistent log: cannot open usb_role %s: %s; best-effort",
+				 rpath, strerror(errno));
+			continue;
+		}
+		ssize_t wr = write(fd, "host\n", 5);
+		int saved = errno;
+		close(fd);
+		if (wr != 5)
+			log_line("persistent log: forcing usb_role %s %s -> host failed: %s",
+				 de->d_name, cur[0] ? cur : "?",
+				 strerror(saved));
+		else
+			log_line("persistent log: forced usb_role %s %s -> host",
+				 de->d_name, cur[0] ? cur : "?");
+	}
+	closedir(dir);
+}
+
 static void persist_init(void)
 {
+	persist_force_usb_host();
 	if (g_persist_log_file[0] != '\0') {
 		int fd = open(g_persist_log_file,
 			      O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
@@ -2442,7 +2495,7 @@ static void usage(const char *argv0)
 		"  --no-fb                disable framebuffer output\n"
 		"  --no-boot-lun          do not change UFS boot LUN (tests)\n"
 		"  --boot-lun-file FILE   write boot LUN id to FILE instead of BSG\n"
-		"  --log-wait SECONDS     wait for PARTNAME=denial SSD (default 5)\n"
+		"  --log-wait SECONDS     wait for PARTNAME=denial SSD (default 10; forces usb_role host)\n"
 		"  --persist-log-file FILE  append log to FILE (tests)\n"
 		"  --simulate-readback-fail  test rollback path\n"
 		"  --simulate-boot-lun-fail N  test BLU write failure (1=target, 2=all)\n"

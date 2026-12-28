@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Reproducible build for the PLK110 (OnePlus 15) minimal slot-switch recovery
-# ramdisks. Produces two Android boot header v4 kernel-less images:
+# ramdisks. Produces two Android boot header v4 kernel-less recovery images,
+# each padded to the 104857600-byte recovery partition and sealed with an AVB
+# hash footer (Algorithm NONE, partition_name recovery) matching the working
+# stock/TWRP recovery and boot/init_boot convention:
 #   recovery-slot-switch-dryrun.img  (write-disabled default dry-run image)
 #   recovery-slot-switch-write.img   (write-enabled image)
 # Each image contains one static aarch64 /init. No Android userspace, kernel
@@ -8,7 +11,8 @@
 #
 # Usage: build.sh [--output DIR] [--test] [--clean]
 # Environment: CC_AARCH64 (default aarch64-linux-gnu-gcc),
-#              CC_HOST (default cc), PYTHON (default python3).
+#              CC_HOST (default cc), PYTHON (default python3),
+#              AVBTOOL (default avbtool; or add its directory to TOOLS_PATH).
 #    Alternative musl toolchain (e.g. Termux/clang):
 #              MUSL_SYSROOT=/path/to/musl-aarch64 (built with --disable-shared)
 #              CLANG=${CLANG:-clang}
@@ -20,6 +24,10 @@ CC_AARCH64=${CC_AARCH64:-aarch64-linux-gnu-gcc}
 CC_HOST=${CC_HOST:-cc}
 CLANG=${CLANG:-clang}
 PYTHON=${PYTHON:-python3}
+AVBTOOL=${AVBTOOL:-avbtool}
+PARTITION_SIZE=104857600
+AVB_PARTITION_NAME=${AVB_PARTITION_NAME:-recovery}
+AVB_SALT=${AVB_SALT:-fc8367a4b16f408b23dd92ad145d63e003716add628c13b14148fe1093d51908}
 MUSL_SYSROOT=${MUSL_SYSROOT:-}
 OUTPUT_DIR=${OUTPUT_DIR:-$PWD}
 RUN_TESTS=0
@@ -60,8 +68,20 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 
+if [ -n "${TOOLS_PATH:-}" ]; then
+	old_ifs=$IFS
+	IFS=:
+	for d in $TOOLS_PATH; do
+		[ -d "$d" ] && PATH="$d:$PATH"
+	done
+	IFS=$old_ifs
+	export PATH
+fi
+
 command -v "$PYTHON" >/dev/null 2>&1 ||
 	{ echo "build.sh: missing $PYTHON" >&2; exit 1; }
+command -v "$AVBTOOL" >/dev/null 2>&1 ||
+	{ echo "build.sh: missing avbtool: $AVBTOOL (set AVBTOOL or TOOLS_PATH)" >&2; exit 1; }
 if [ -z "$MUSL_SYSROOT" ]; then
 	command -v "$CC_AARCH64" >/dev/null 2>&1 ||
 		{ echo "build.sh: missing aarch64 cross compiler: $CC_AARCH64 (or set MUSL_SYSROOT with clang)" >&2; exit 1; }
@@ -193,19 +213,32 @@ img = bytearray(hdr)
 img += ramdisk
 pad = (-len(img)) % PAGE
 img += b"\0" * pad
-assert len(img) <= 100 * 1024 * 1024, "image exceeds 100MiB recovery partition"
+assert len(img) <= 100 * 1024 * 1024 - 65536, "image too large for AVB footer"
 open(out_path, "wb").write(img)
-print("ramdisk=%d image=%d pages=%d" % (len(ramdisk), len(img), len(img) // PAGE))
+print("ramdisk=%d raw_image=%d pages=%d" % (len(ramdisk), len(img), len(img) // PAGE))
 PY
+	"$AVBTOOL" add_hash_footer \
+		--image "$out_path" \
+		--partition_size "$PARTITION_SIZE" \
+		--partition_name "$AVB_PARTITION_NAME" \
+		--hash_algorithm sha256 \
+		--salt "$AVB_SALT" \
+		--algorithm NONE >/dev/null
+	[ "$(stat -c %s "$out_path")" = "$PARTITION_SIZE" ] ||
+		{ echo "build.sh: $out_path size mismatch after AVB footer" >&2; exit 1; }
 }
 
 verify_image() {
 	local path=$1
-	run_python - "$path" <<'PY'
+	run_python - "$path" "$AVB_PARTITION_NAME" <<'PY'
 import gzip, hashlib, struct, sys
 
-path = sys.argv[1]
+path, expected_name = sys.argv[1:3]
+PARTITION_SIZE = 104857600
+PAGE = 4096
 img = open(path, "rb").read()
+assert len(img) == PARTITION_SIZE, (len(img), PARTITION_SIZE)
+assert len(img) % PAGE == 0, len(img)
 assert img[:8] == b"ANDROID!", "bad magic"
 ksize, rsize = struct.unpack_from("<II", img, 8)
 osver, hsize = struct.unpack_from("<II", img, 16)
@@ -216,15 +249,86 @@ assert hsize == 1584, hsize
 assert hver == 4, hver
 assert osver == 0xc75d263c, hex(osver)
 assert sig == 0, sig
-assert len(img) <= 100 * 1024 * 1024, len(img)
-assert len(img) % 4096 == 0, len(img)
-ram = img[4096:4096 + rsize]
+raw_size = PAGE + ((rsize + PAGE - 1) // PAGE) * PAGE
+assert raw_size <= PARTITION_SIZE - 65536, raw_size
+ram = img[PAGE:PAGE + rsize]
 cpio = gzip.decompress(ram)
 assert cpio.count(b"070701") >= 5
 assert b"init" in cpio
-print("image verify OK: %s kernel_size=0 ramdisk=%d header_v=%d sha256=%s" %
-      (path, rsize, hver, hashlib.sha256(img).hexdigest()))
+
+magic, fver_major, fver_minor, orig_size, vbmeta_offset, vbmeta_size = \
+    struct.unpack_from(">4s2L3Q", img, PARTITION_SIZE - 64)
+assert magic == b"AVBf", magic
+assert (fver_major, fver_minor) == (1, 0), (fver_major, fver_minor)
+assert orig_size == raw_size, (orig_size, raw_size)
+assert orig_size % PAGE == 0, orig_size
+assert vbmeta_offset == orig_size, (vbmeta_offset, orig_size)
+assert vbmeta_size > 0, vbmeta_size
+assert vbmeta_offset + vbmeta_size <= PARTITION_SIZE - 64
+
+vh = img[vbmeta_offset:vbmeta_offset + 256]
+assert vh[:4] == b"AVB0", vh[:4]
+req_major, req_minor, auth_size, aux_size, alg_type = \
+    struct.unpack_from(">2L2QL", vh, 4)
+assert alg_type == 0, "vbmeta algorithm not NONE: %d" % alg_type
+hash_off, hash_size, sig_off, sig_size, pk_off, pk_size, pkm_off, pkm_size = \
+    struct.unpack_from(">8Q", vh, 32)
+desc_off, desc_size = struct.unpack_from(">2Q", vh, 96)
+rollback_index = struct.unpack_from(">Q", vh, 112)[0]
+flags, rollback_index_location = struct.unpack_from(">2L", vh, 120)
+assert auth_size == 0, auth_size
+assert hash_size == 0 and sig_size == 0, (hash_size, sig_size)
+assert pk_size == 0, pk_size
+assert vbmeta_offset + 256 + aux_size <= PARTITION_SIZE - 64
+desc_abs = vbmeta_offset + 256 + auth_size + desc_off
+desc_end = desc_abs + desc_size
+assert desc_end <= vbmeta_offset + 256 + auth_size + aux_size
+p = desc_abs
+hash_descs = 0
+while p < desc_end:
+    assert p + 16 <= desc_end
+    tag, nbytes = struct.unpack_from(">QQ", img, p)
+    assert nbytes >= 8 and p + 16 + nbytes <= desc_end
+    if tag == 2:
+        dsize, = struct.unpack_from(">Q", img, p + 16)
+        halg = img[p + 24:p + 56].rstrip(b"\0").decode("ascii")
+        plen, slen, dlen, dflags = struct.unpack_from(">4L", img, p + 56)
+        assert halg == "sha256", halg
+        assert dlen == 32, dlen
+        body = p + 132
+        name = img[body:body + plen].decode("utf-8")
+        salt = img[body + plen:body + plen + slen]
+        digest = img[body + plen + slen:body + plen + slen + dlen]
+        assert dsize == orig_size, (dsize, orig_size)
+        assert name == expected_name, (name, expected_name)
+        assert dflags == 0, dflags
+        assert slen == 32, slen
+        calc = hashlib.sha256(salt + img[:dsize]).digest()
+        assert calc == digest, "AVB hash digest mismatch"
+        hash_descs += 1
+    p += 16 + nbytes
+assert p == desc_end, (p, desc_end)
+assert hash_descs == 1, hash_descs
+print("image verify OK: %s size=%d kernel_size=0 ramdisk=%d raw=%d header_v=%d avb_footer=1 vbmeta_offset=%d vbmeta_size=%d alg=NONE partition=%s salt=%s sha256=%s" %
+      (path, len(img), rsize, raw_size, hver, vbmeta_offset, vbmeta_size,
+       expected_name, salt.hex(), hashlib.sha256(img).hexdigest()))
 PY
+	# avbtool verify_image looks for <partition_name>.img next to the image.
+	local avbdir="$WORK/avb-verify"
+	mkdir -p "$avbdir"
+	ln -sfn "$(cd "$(dirname -- "$path")" && pwd)/$(basename -- "$path")" \
+		"$avbdir/$AVB_PARTITION_NAME.img"
+	local vout
+	if ! vout=$("$AVBTOOL" verify_image --image "$avbdir/$AVB_PARTITION_NAME.img" 2>&1); then
+		printf '%s\n' "$vout" >&2
+		echo "build.sh: avbtool verify_image failed for $path" >&2
+		exit 1
+	fi
+	printf '%s\n' "$vout"
+	printf '%s\n' "$vout" | grep -q "Successfully verified footer and NONE vbmeta struct" ||
+		{ echo "build.sh: avbtool did not verify NONE vbmeta footer for $path" >&2; exit 1; }
+	printf '%s\n' "$vout" | grep -q "Successfully verified sha256 hash" ||
+		{ echo "build.sh: avbtool did not verify sha256 hash for $path" >&2; exit 1; }
 }
 
 echo "==> compiling static aarch64 inits (dry-run and write-enabled)"
@@ -235,11 +339,11 @@ echo "==> packing deterministic gzip initramfs (newc)"
 pack_initramfs "$WORK/init-dryrun" "$WORK/ramdisk-dryrun.gz"
 pack_initramfs "$WORK/init-write" "$WORK/ramdisk-write.gz"
 
-echo "==> building v4 kernel-less recovery images"
+echo "==> building 100MiB v4 kernel-less recovery images with AVB NONE footer"
 make_image "$WORK/ramdisk-dryrun.gz" "$WORK/recovery-slot-switch-dryrun.img"
 make_image "$WORK/ramdisk-write.gz" "$WORK/recovery-slot-switch-write.img"
 
-echo "==> verifying image headers and ramdisks"
+echo "==> verifying image headers, ramdisks, AVB footer and vbmeta"
 verify_image "$WORK/recovery-slot-switch-dryrun.img"
 verify_image "$WORK/recovery-slot-switch-write.img"
 
@@ -265,6 +369,7 @@ if [ "$RUN_TESTS" = 1 ]; then
 	TEST_ARGS=(--host "$WORK/slot-switch-host"
 		--arm64 "$WORK/init-write"
 		--image "$OUTPUT_DIR/recovery-slot-switch-write.img"
+		--avbtool "$AVBTOOL"
 		--qemu "${QEMU:-qemu-aarch64-static}")
 	TEST_HELP=$(run_python "$SCRIPT_DIR/tests/run_tests.py" --help 2>&1 || true)
 	if printf '%s\n' "$TEST_HELP" | grep -q -- '--dryrun-binary'; then

@@ -483,6 +483,42 @@ def add_denial_partition(root, dev="sdg1", with_devname=True):
     os.makedirs(os.path.join(root, "mnt", "denial"), exist_ok=True)
 
 
+def add_usb_role(root, name="a600000.usb", role="peripheral"):
+    path = os.path.join(root, "sys", "class", "usb_role", name, "role")
+    t.write_text(path, role + "\n")
+    return path
+
+
+def test_usb_role_host_force(cmd, tmp, label):
+    h = subprocess.run(list(cmd) + ["--help"], capture_output=True, text=True)
+    help_text = h.stdout + h.stderr
+    assert h.returncode == 0, help_text
+    assert "default 10" in help_text and "usb_role host" in help_text, (
+        "%s: --log-wait default/usb_role host help missing:\n%s"
+        % (label, help_text))
+
+    root, attr = sroot(tmp, "usb-role-host")
+    add_denial_partition(root)
+    role_path = add_usb_role(root, "a600000.usb", "peripheral")
+    r = t.run_binary(cmd, root, attr, ["--dry-run"])
+    assert r.returncode == 0, tail(r.stdout + r.stderr)
+    assert "forced usb_role a600000.usb peripheral -> host" in r.stdout, (
+        "%s: usb_role host force log missing:\n%s" % (label, tail(r.stdout)))
+    assert open(role_path).read().strip() == "host", (
+        "%s: /sys/class/usb_role role was not set to host" % label)
+    assert r.stdout.index("forced usb_role") < r.stdout.index(
+        "found PARTNAME=denial"), (
+        "%s: usb_role forced after denial scan:\n%s" % (label, tail(r.stdout)))
+
+    # Already-host role is accepted without rewriting and stays host.
+    r2 = t.run_binary(cmd, root, attr, ["--dry-run"])
+    assert r2.returncode == 0, tail(r2.stdout + r2.stderr)
+    assert "usb_role a600000.usb already host" in r2.stdout, tail(r2.stdout)
+    assert open(role_path).read().strip() == "host"
+    print("PASS %s: usb_role forced to host before PARTNAME=denial log "
+          "mount (best-effort) and default log wait is 10s" % label)
+
+
 def test_persistent_ssd_logging(cmd, tmp, label):
     # 1. PARTNAME=denial uevent -> append to <root>/mnt/denial/var/log/...
     root, attr = sroot(tmp, "plog-scan")
@@ -688,6 +724,7 @@ def main():
             test_dry_run_flag_zero_writes,
             test_dry_run_blu_validation,
             test_persistent_ssd_logging,
+            test_usb_role_host_force,
         ]
 
         def run_regular(cmd, binary_path, qemu_prefix, label):
