@@ -20,6 +20,17 @@
 > 最佳努力写入 `/dev/pmsg0`（pstore，可在重启后取回），SSD 日志打开前的所有早期日志带原始
 > 时间戳缓存并在打开后按序落盘；切槽逻辑与 dry-run 写禁用保持不变。两镜像重建并更新
 > `releases/SHA256SUMS`（dry-run `dbf52465…ec2c27`，write `2d63d1a4…0f5041`，见 §0.4）。
+> **M100（2026-12-29，分支 `feat/fix-slot-switcher-recovery-ramdisk-to-lz`）**：M99 只读调查确认
+> M70/M76/M82 黑屏且无日志的真正根因是 **ramdisk 压缩格式**：ABL 把 `vendor_boot` 的 vendor
+> ramdisk（LZ4 legacy，first4 `02214c18`）放在前面、recovery ramdisk 紧随其后拼成一个 initrd；
+> 内核按首个压缩流选择 `unlz4` 并期望后续流仍是 LZ4 legacy，而旧镜像 ramdisk 是 gzip
+> （first4 `1f8b0800`），`unlz4` 把 gzip magic 当块长度解码失败（`Decoding failed`），rootfs
+> 没有 `/init`，Denial `panic=0` 故黑屏停住。M100 把 `build.sh` 改为确定性 newc cpio + LZ4 legacy
+> 压缩（`lz4 -q -l -12 --favor-decSpeed`，保留 header v4 `kernel_size=0`/`os_version=0xc75d263c`/
+> `signature_size=0`、AVBf NONE `partition_name=recovery` 与 100 MiB 镜像），同步
+> `verify_image`/测试并新增「vendor LZ4 legacy + 本 ramdisk」拼接与 gzip 第二段失败回归测试；
+> 两镜像已重建并更新 `releases/SHA256SUMS`（dry-run `52efa563…99fad4`，write
+> `6356f864…9b455c`，见 §0.5）。`/init` 二进制与 M82 完全一致。
 > 真机测试须按本文第 4 节的顺序执行：先刷 **dry-run 镜像**验证初始化与日志，确认无写入且
 > GPT/UFS 状态一致后，才允许刷写启用（write-enabled）镜像。
 > 本工具只写槽位元数据（GPT 条目中的类型 GUID 与槽位属性字节，以及 UFS `BOOT_LU_EN` 属性），
@@ -65,22 +76,23 @@
 | --- | --- |
 | `src/slot-switch.c` | 单文件静态 Linux `/init`：检测当前槽位、全量校验、备份、按厂商 HAL 语义切换、回读校验、设置 UFS 启动 LUN、重启；M82 起含极早期诊断（mount 前 console/kmsg 入口标记、分阶段/挂载/fb/USB 日志、`/dev/pmsg0` 最佳努力 pstore 日志、SSD 日志打开前内存缓存按序补写） |
 | `src/font8x8.h` | 8×8 控制台字体（ASCII 0x20–0x7e，取自 Linux 内核 `lib/fonts/font_8x8.c`），用于 `/dev/fb0` 最佳努力显示 |
-| `build.sh` | 可复现构建脚本：交叉编译静态 aarch64 init、确定性 newc+gzip initramfs（含静态 `/dev/console`、`/dev/kmsg`、`/dev/null` 节点）、kernel-less v4 recovery 镜像、填充到 100 MiB 并加 AVBf/NONE vbmeta footer、镜像校验（需 `avbtool`） |
-| `tests/run_tests.py` | 离线测试：合成 PLK110 GPT 布局（含真机混合 32/128 条目几何与备份条目填充）、host/arm64/镜像内 init 全流程、故障/回滚/字节差异与 M82 早期诊断校验 |
+| `build.sh` | 可复现构建脚本：交叉编译静态 aarch64 init、确定性 newc+LZ4 legacy initramfs（`lz4 -q -l -12 --favor-decSpeed`，first4 `02214c18`；含静态 `/dev/console`、`/dev/kmsg`、`/dev/null` 节点）、kernel-less v4 recovery 镜像、填充到 100 MiB 并加 AVBf/NONE vbmeta footer、镜像校验（需 `lz4` 与 `avbtool`） |
+| `tests/run_tests.py` | 离线测试：合成 PLK110 GPT 布局（含真机混合 32/128 条目几何与备份条目填充）、host/arm64/镜像内 init 全流程、故障/回滚/字节差异与 M82 早期诊断校验、LZ4 legacy ramdisk 首四字节/`lz4 -dc`/cpio 校验及 vendor LZ4 拼接与 gzip 负例回归 |
 | `tests/plk110_gpt_metadata.json` | 从真机 GPT 只读转储提取并匿名化的 PLK110 分区表元数据（sda–sdf 各盘真实条目数 32/32/32/32/128/32、分区名、类型 GUID、槽位属性；唯一 GUID 由固定种子生成） |
 | `tests/replay_real_gpt.py` | 使用真机只读 8 扇区 head/tail 转储与真实备份头 `partition_entry_lba` 的真实 GPT 回放脚本 |
 | `releases/recovery-slot-switch.img` | **M70 旧镜像（已在真机 `recovery_b` 触发事故，禁止再用于写槽测试）**：323,584 字节，79 页 × 4096，**无 AVB footer/vbmeta**（疑似被 bootloader/AVB 拒绝而从未执行 `/init`，见 §0.1）；该文件已从当前仓库树移除（`e877193` 删除），仅保留在 git 历史中供事故对照/离线回放，当前 `releases/` 下不存在此文件 |
-| `releases/SHA256SUMS` | 当前 M82 镜像校验和（两行）：`dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27  recovery-slot-switch-dryrun.img` 与 `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041  recovery-slot-switch-write.img`（亦见 §3.3；M76 旧哈希见 §0.3） |
-| `releases/recovery-slot-switch-dryrun.img`（M82） | dry-run 专用镜像：编译期写禁用（`SLOTSWITCHER_DRYRUN_IMAGE=1`），做检测/校验/计划/只读 BLU 预检/备份与日志，不写 GPT/UFS、不重启；完整 104,857,600 字节（100 MiB），带 `AVBf` footer + NONE vbmeta（`partition_name=recovery`）；ramdisk 55,740 字节、raw 61,440 字节（15 页）；静态 musl-pie `/init` 99,488 字节；含 `/init` 极早期 console/kmsg 标记与静态 `/dev` 设备节点；SHA-256 `dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27` |
-| `releases/recovery-slot-switch-write.img`（M82） | 写启用镜像（`SLOTSWITCHER_WRITE_IMAGE=1`）；仅在 dry-run 镜像真机验证通过后才允许刷入；完整 104,857,600 字节（100 MiB），带 `AVBf` footer + NONE vbmeta（`partition_name=recovery`）；ramdisk 59,858 字节、raw 65,536 字节（16 页）；静态 musl-pie `/init` 109,296 字节；SHA-256 `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041` |
+| `releases/SHA256SUMS` | 当前 M100 镜像校验和（两行）：`52efa56319f8cd1f3d5e282b46a54622029f19ab5ad4836b4c31abe94599fad4  recovery-slot-switch-dryrun.img` 与 `6356f8641da1097c7535a1307adc9eb3c847fc38c7646a3e23e8a63e859b455c  recovery-slot-switch-write.img`（亦见 §3.3；M82 旧哈希见 §0.4，M76 旧哈希见 §0.3） |
+| `releases/recovery-slot-switch-dryrun.img`（M100） | dry-run 专用镜像：编译期写禁用（`SLOTSWITCHER_DRYRUN_IMAGE=1`），做检测/校验/计划/只读 BLU 预检/备份与日志，不写 GPT/UFS、不重启；完整 104,857,600 字节（100 MiB），带 `AVBf` footer + NONE vbmeta（`partition_name=recovery`）；ramdisk 66,656 字节（LZ4 legacy，first4 `02214c18`）、raw 73,728 字节（18 页）；静态 musl-pie `/init` 99,488 字节；含 `/init` 极早期 console/kmsg 标记与静态 `/dev` 设备节点；SHA-256 `52efa56319f8cd1f3d5e282b46a54622029f19ab5ad4836b4c31abe94599fad4` |
+| `releases/recovery-slot-switch-write.img`（M100） | 写启用镜像（`SLOTSWITCHER_WRITE_IMAGE=1`）；仅在 dry-run 镜像真机验证通过后才允许刷入；完整 104,857,600 字节（100 MiB），带 `AVBf` footer + NONE vbmeta（`partition_name=recovery`）；ramdisk 71,308 字节（LZ4 legacy，first4 `02214c18`）、raw 77,824 字节（19 页）；静态 musl-pie `/init` 109,296 字节；SHA-256 `6356f8641da1097c7535a1307adc9eb3c847fc38c7646a3e23e8a63e859b455c` |
 
 构建产物同时保留在构建工作区发布目录 `releases/local-slot-switcher/`；仓库内 `releases/` 已提交镜像与
 `SHA256SUMS`（该文件被仓库根 `.gitignore` 的 `*.img` 匹配，使用 `git add -f` 显式纳入版本控制）。
 M70 两次干净重复构建得到相同 SHA-256：`bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534`。
-当前两个镜像（M82 重建，104,857,600 字节、带 AVBf footer 与极早期诊断，静态 musl-pie `/init`）
-的哈希已与 `releases/SHA256SUMS` 一致（两次独立干净构建 SHA-256 相同）；M76 旧哈希
-`2efa4f9a…73c8b0a` / `7410cdf6…1252f0` 仅用于对照已实测无日志的 M76 镜像，不要用 M70、M71
-或 M76 旧镜像哈希代替当前刚构建的 M82 镜像。
+当前两个镜像（M100 重建，104,857,600 字节、带 AVBf footer、LZ4 legacy ramdisk 与极早期诊断，静态 musl-pie `/init`）
+的哈希已与 `releases/SHA256SUMS` 一致（两次独立干净构建 SHA-256 相同）；M76/M82 旧哈希
+（M76 `2efa4f9a…73c8b0a` / `7410cdf6…1252f0`、M82 `dbf52465…ec2c27` / `2d63d1a4…0f5041`）
+仅用于历史对照（M76 为无日志版本，M82 为仍有 gzip ramdisk 黑屏根因的版本），不要用它们代替
+当前 M100 镜像。
 
 核心结论：
 
@@ -200,9 +212,11 @@ M70 写入顺序、SG_IO 误判成功、`fail:`/回滚自动重启 B 槽等根�
   for denial log, validate BLU in dry-run`，含 `e877193` 持久化日志/dry-run 镜像/BLU 加固）；
   M71 合并时主分支 `Project/PLK110-denial/slot-switcher/releases/SHA256SUMS` 为 M71 镜像；
   M76 以 tip `818aa96`（分支提交 `3bc2268`）重建镜像并加入 USB host 等待（历史哈希
-  `2efa4f9a…73c8b0a` / `7410cdf6…1252f0`）；**当前 M82 分支重建后的哈希见 §0.4**：
-  - `recovery-slot-switch-dryrun.img`：SHA-256 `dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27`
-  - `recovery-slot-switch-write.img`：SHA-256 `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041`
+  `2efa4f9a…73c8b0a` / `7410cdf6…1252f0`）；M82 加入极早期诊断（历史哈希
+  `dbf52465…ec2c27` / `2d63d1a4…0f5041`，ramdisk 仍为 gzip）；**当前 M100（LZ4 legacy ramdisk）
+  重建后的哈希见 §0.5**：
+  - `recovery-slot-switch-dryrun.img`：SHA-256 `52efa56319f8cd1f3d5e282b46a54622029f19ab5ad4836b4c31abe94599fad4`
+  - `recovery-slot-switch-write.img`：SHA-256 `6356f8641da1097c7535a1307adc9eb3c847fc38c7646a3e23e8a63e859b455c`
 
 ### 0.3 M76 修改摘要（已合并 tip `818aa96` / `3bc2268`，2026-12-29）
 
@@ -300,7 +314,7 @@ footer）刷入 `recovery_b` 后启动仍黑屏停在首屏，外置 SSD 上**�
   3. 若 pstore/console/SSD 均无任何 `/init` 痕迹：优先怀疑镜像未被启动/bootloader 不接受/内核在
      用户态前 panic，应检查实际启动的分区与内核、vbmeta flags 及串口/ABL 日志，而不是槽位逻辑。
 
-**M82 重建镜像（离线）**：
+**M82 重建镜像（离线，历史）**：
 
 | 镜像 | 总大小 | ramdisk | raw / vbmeta 偏移 | `/init` | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
@@ -319,7 +333,61 @@ M82 使用 Termux clang 21.1.8 + 从源码构建的 musl 1.2.5 静态 sysroot（
 host 与 arm64（本机 aarch64 直接运行）各全部通过，另有 dryrun 二进制与两个镜像测试通过；
 `tests/incident_failure_tests.py` host/arm64 各 8 个用例 + 真实 GPT 回放全部通过、dryrun 镜像 2 项
 通过；新增 `test_early_diagnostics` 校验早期入口行、各 `stage:`、mount/fb 日志、持久日志时间戳与
-“SSD 打开前缓存按序补写”。
+“SSD 打开前缓存按序补写”。**注意：M82 镜像的 ramdisk 仍是 gzip，已被 M99 确认为黑屏根因
+（见 §0.5），不得再刷入真机。**
+
+### 0.5 M100 LZ4 legacy ramdisk 修复（2026-12-29，分支 `feat/fix-slot-switcher-recovery-ramdisk-to-lz`）
+
+**M99 根因结论（只读离线/真机只读检查）**：M70/M76/M82 的 `/init` 从未执行，既非 AVB footer
+缺失（M76 已修复），也非 `/init` 日志能力不足（M82 已补齐），而是 **recovery ramdisk 压缩格式
+与 vendor ramdisk 拼接不兼容**：
+
+- 官方 boot 镜像规范（`Reference/mkbootimg/include/bootimg/bootimg.h`）规定 generic ramdisk 紧跟在
+  vendor ramdisk 之后加载；ABL 把 `vendor_boot_b` 的 `vendor_ramdisk00`（LZ4 legacy，first4
+  `02214c18`，17,598,864 字节，7 个块，末尾无 0 终止符）与本 recovery ramdisk 拼成一个 initrd。
+- 内核 `lib/decompress.c` 仅登记 LZ4 legacy magic `0x02 0x21`（不认现代 LZ4 frame `04 22 4d 18`），
+  `lib/decompress_unlz4.c` 按连续 LZ4 legacy 流读取下一个 4 字节块长度：解完 vendor ramdisk 后，
+  下一 4 字节若是旧镜像 gzip 头的 `1f 8b 08 00`（LE u32 = 0x00088b1f），既不是 `0x184C2102`
+  也不是 0，`LZ4_decompress_safe` 失败并输出 `Decoding failed`；`init/initramfs.c` 随即放弃解包，
+  `rootfs` 中只有 vendor ramdisk 的模块/fstab、没有任何 `/init` → `No working init found` panic；
+  Denial bootargs 有 `panic=0`，于是黑屏停住且无 pstore/SSD 日志。`CONFIG_RD_GZIP=y` 只在首个压缩
+  流是 gzip 时才生效，因此不能避免该问题。
+- 官方 stock、TWRP（A16/A17）、OrangeFox、CrDroid recovery 的 ramdisk 全部是 LZ4 legacy
+  （first4 `02214c18`）；真机直接拼接实验证明 `vendor_ramdisk00 + M82 dryrun(gzip)` 使 `lz4 -dc`
+  在解出 vendor cpio 后报错，而 `vendor_ramdisk00 + LZ4 legacy ramdisk` 可完整解出两份 cpio。
+- 旧离线测试只分别解压 ramdisk，从未模拟「vendor ramdisk ++ recovery ramdisk」由内核 `unlz4`
+  连续解包的路径，因此未发现该问题。
+
+**M100 修改（切槽逻辑与 `/init` 源码不变）**：
+
+- `build.sh`：`pack_initramfs` 保持确定性 newc cpio（固定 uid/gid/mtime/顺序与静态 `/dev` 节点），
+  改为调用 `lz4 -q -l -12 --favor-decSpeed` 生成 **LZ4 legacy** ramdisk（first4 `02214c18`），
+  并新增 `lz4` 可用性检查（`LZ4` 环境变量可覆盖）；保留 boot header v4 `kernel_size=0`、
+  `os_version=0xc75d263c`、`signature_size=0`、`header_size=1584`、AVBf NONE vbmeta
+  （`partition_name=recovery`、固定 salt）、104,857,600 字节分区镜像与确定性构建。
+- `verify_image`：断言 ramdisk first4 为 `02214c18`，用 `lz4 -dc` 解压，并解析 newc cpio 校验
+  `dev`/`proc`/`sys`、`dev/console`(5:1)、`dev/kmsg`(1:11)、`dev/null`(1:3) 与 `init`（0755、
+  aarch64 ELF）；AVB footer/vbmeta/sha256 自解析与 `avbtool verify_image` 校验保持不变。
+- 测试：`tests/run_tests.py` 与 `tests/incident_failure_tests.py` 改用 LZ4 legacy 断言与 `lz4 -dc`
+  解压，并新增回归用例：用合成的 LZ4 legacy vendor ramdisk（含 `first_stage_ramdisk/fstab.qcom`、
+  `lib/modules/vendor.ko`、无 `init`）与生成的 LZ4 legacy recovery ramdisk 拼接，要求 `lz4 -dc`
+  解出 **两份** cpio 层且第二层包含 `init` 与静态设备节点；负例把旧式 gzip 作为第二段，要求
+  `lz4 -dc` 失败且只解出 vendor 层、不出现 `init`，锁死回归。
+
+**M100 重建镜像（离线）**：
+
+| 镜像 | 总大小 | ramdisk（LZ4 legacy） | raw / vbmeta 偏移 | `/init` | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| `recovery-slot-switch-dryrun.img` | 104,857,600 | 66,656 | 73,728（18 页） | 99,488 B | `52efa56319f8cd1f3d5e282b46a54622029f19ab5ad4836b4c31abe94599fad4` |
+| `recovery-slot-switch-write.img` | 104,857,600 | 71,308 | 77,824（19 页） | 109,296 B | `6356f8641da1097c7535a1307adc9eb3c847fc38c7646a3e23e8a63e859b455c` |
+
+两镜像 ramdisk first4 均为 `02214c18`（LZ4 legacy），`lz4 -dc` 解压后 cpio 条目与 M82 相同；
+`/init` 二进制与 M82 逐字节一致（dry-run 99,488 字节、write 109,296 字节），仅 ramdisk 压缩与
+raw/vbmeta 偏移随之变化（`raw=vbmeta_offset=original_image_size` 73,728/77,824，`vbmeta_size=512`）。
+两次独立干净构建 dry-run 与 write 镜像均逐字节相同。离线测试：`build.sh --test`（host/arm64 各
+20 用例 + dryrun 二进制 + 两镜像含新拼接回归）全部通过；`incident_failure_tests.py`
+host/arm64 各 9 用例 + 真实 GPT 回放、dryrun 镜像 2 项全部通过。真机验证仍按第 4 节先刷 dry-run
+镜像（新哈希 `52efa563…99fad4`），仅在 dry-run 日志与零写入验证全部通过后才刷 write 镜像。
 
 ## 1. 机制研究结论与证据
 
@@ -494,10 +562,14 @@ M76 起构建还需要 `avbtool`（可用 `AVBTOOL` 指定可执行文件，或�
 `AVBf` footer/NONE vbmeta（`partition_name=recovery`、固定 salt，见 §0.3/§2.2）。
 
 - 交叉编译器：`aarch64-linux-gnu-gcc`（可用 `CC_AARCH64` 覆盖）；host 测试用 `cc`（`CC_HOST`）。
+  构建还需要 `lz4` 命令行（可用 `LZ4` 覆盖；用于 LZ4 legacy ramdisk 压缩与校验）与 `avbtool`。
 - 编译选项：`-O2 -static -s -Wall -Wextra -Wno-format-truncation -Wl,--build-id=none`；
-  生成的 `/init` 为静态 aarch64 ELF（无 `PT_INTERP`，M76 提取尺寸约 638–646 KiB，dry-run/write 不同）。
+  生成的 `/init` 为静态 aarch64 ELF（无 `PT_INTERP`，M82/M100 的 musl 静态 PIE 为 dry-run
+  99,488 字节 / write 109,296 字节）。
 - initramfs：Python 生成确定性 newc cpio（固定 mtime=0、uid/gid=0、顺序固定），
-  内容仅目录 `dev`、`proc`、`sys` 与可执行文件 `init`（0755）；gzip `mtime=0 -9` 压缩。
+  内容仅目录 `dev`、`proc`、`sys`、静态设备节点 `dev/console`、`dev/kmsg`、`dev/null` 与可执行
+  文件 `init`（0755）；再用 **`lz4 -q -l -12 --favor-decSpeed`** 压缩为 LZ4 legacy（magic
+  `02214c18`），与 vendor_boot 的 `vendor_ramdisk00` 格式一致，供内核 `unlz4` 连续解包。
 - 镜像头：手工写入 boot header v4（与 stock recovery/TWRP 相同字段），页大小 4096；
   raw 镜像（头+ramdisk 页对齐）之后补零到 104,857,600 字节，再写入 AVB footer/vbmeta。
 
@@ -507,7 +579,7 @@ M76 起构建还需要 `avbtool`（可用 `AVBTOOL` 指定可执行文件，或�
 | --- | --- |
 | 魔数 | `ANDROID!` |
 | `kernel_size` @8 | `0`（kernel-less，bootloader 使用当前活动槽 `boot_<slot>` 的内核） |
-| `ramdisk_size` @12 | dry-run `55,740`；write `59,858`（gzip 压缩的 initramfs；M76 旧镜像曾为 `322,121`/`321,660`，M70 旧镜像为 `315,981`） |
+| `ramdisk_size` @12 | dry-run `66,656`；write `71,308`（LZ4 legacy 压缩的 initramfs，first4 `02214c18`；M82 旧镜像为 gzip `55,740`/`59,858`，M76 为 `322,121`/`321,660`，M70 为 `315,981`） |
 | `os_version` 编码 @16 | `0xc75d263c`（与 stock recovery/TWRP 相同；`unpack_bootimg` 原样显示为 99.87.36 / 2099-12） |
 | `header_size` @20 | `1584` |
 | 保留区 @24–39 | 0 |
@@ -515,13 +587,14 @@ M76 起构建还需要 `avbtool`（可用 `AVBTOOL` 指定可执行文件，或�
 | `cmdline` @44–1579 | 空 |
 | `signature_size` @1580 | `0` |
 | 头部页填充 | 4096 字节页；ramdisk 从 `0x1000` 开始 |
-| raw 镜像（头部+ramdisk 页对齐） | dry-run 61,440 字节 = 15×4096；write 65,536 字节 = 16×4096（M76 旧镜像为 327,680 = 80×4096；M70 为 323,584 = 79×4096 且无 footer） |
+| raw 镜像（头部+ramdisk 页对齐） | dry-run 73,728 字节 = 18×4096；write 77,824 字节 = 19×4096（M82 旧镜像为 61,440/65,536；M76 为 327,680 = 80×4096；M70 为 323,584 = 79×4096 且无 footer） |
 | 镜像总大小 | **104,857,600 字节（100 MiB）** = `recovery` 分区完整大小；raw 镜像之后补零到该大小 |
-| AVB footer @末尾 64 字节 | `AVBf`、version 1.0、`original_image_size=vbmeta_offset`（dry-run `61,440`；write `65,536`）、`vbmeta_size=512` |
+| AVB footer @末尾 64 字节 | `AVBf`、version 1.0、`original_image_size=vbmeta_offset`（dry-run `73,728`；write `77,824`）、`vbmeta_size=512` |
 | 嵌入 vbmeta @raw 末尾 | `AVB0`、algorithm **NONE**（`auth_size=0`、无哈希/签名/公钥、flags=0）；单个 sha256 hash descriptor：`partition_name=recovery`、固定 salt `fc8367a4b16f408b23dd92ad145d63e003716add628c13b14148fe1093d51908`、`digest=sha256(salt + raw_image)`、descriptor flags=0。与 stock/TWRP/boot 的 AVBf 约定一致；因无签名/公钥仍须解锁 + vbmeta 校验关闭（`flags=3`） |
 
-`unpack_bootimg` 实测（M82 镜像）：`kernel_size=0`、`ramdisk size=55740`（dry-run）/`59858`（write）、
-`boot image header version: 4`、`boot.img signature size: 0`；gzip 解压 ramdisk 后 cpio 条目：
+`unpack_bootimg` 实测（M100 镜像）：`kernel_size=0`、`ramdisk size=66656`（dry-run）/`71308`（write）、
+`boot image header version: 4`、`boot.img signature size: 0`；ramdisk first4 `02214c18`（LZ4 legacy），
+`lz4 -dc` 解压后 cpio 条目：
 
 ```
 d---------  dev                  (040755)
@@ -726,10 +799,11 @@ M71 cmdline 可调项：`slotswitcher.delay=0..30`、`slotswitcher.target=a|b`�
 
 ### 3.1 合成 PLK110 布局全流程测试
 
-（M82 最新结果：在 Termux aarch64 主机上 `tests/run_tests.py` 20 个用例在 host 与 arm64 各全部
-通过、dryrun 二进制与 dryrun/write 两镜像测试通过；`tests/incident_failure_tests.py` host/arm64
-各 8 个用例 + 真实 GPT 回放通过、dryrun 镜像 2 项通过。arm64 二进制直接在本机 aarch64 内核上运行，
-host 二进制为 Termux cc 编译的 aarch64 Android 动态二进制。）
+（M100 最新结果：在 Termux aarch64 主机上 `tests/run_tests.py` 20 个用例在 host 与 arm64 各全部
+通过、dryrun 二进制与 dryrun/write 两镜像测试（含新增 LZ4 legacy 校验与 vendor 拼接/gzip 负例
+回归）通过；`tests/incident_failure_tests.py` host/arm64 各 9 个用例 + 真实 GPT 回放通过、
+dryrun 镜像 2 项通过。arm64 二进制直接在本机 aarch64 内核上运行，host 二进制为 Termux cc 编译的
+aarch64 Android 动态二进制。）
 
 测试数据 `tests/plk110_gpt_metadata.json` 来自真机 GPT 只读转储的分区名/类型 GUID/属性字节
 （唯一 GUID 与 LBA 在夹具中规范化/匿名化；`boot_a/b` 跨度 100,663,296 字节，
@@ -761,8 +835,13 @@ sde 128 条目（`alt_lba - 4`）。覆盖项：
 - 镜像校验：v4 头、`kernel_size=0`、`header_size=1584`、`os_version=0xc75d263c`、
   `signature_size=0`、页对齐、**104,857,600 字节完整分区大小**、`AVBf` footer + NONE vbmeta
   （`partition_name=recovery`、固定 salt、sha256 hash digest 自校验，必要时 `avbtool verify_image`）、
-  cpio 中 `init` 0755 且为静态 aarch64 ELF（含 `=== /init early entry` 字符串）、静态设备节点
-  `dev/console`(5:1)、`dev/kmsg`(1:11)、`dev/null`(1:3)；镜像内 `init` 完成一次 A→B 切换；
+  ramdisk first4 `02214c18`（LZ4 legacy）并用 `lz4 -dc` 解压、cpio 中 `init` 0755 且为静态 aarch64
+  ELF（含 `=== /init early entry` 字符串）、静态设备节点 `dev/console`(5:1)、`dev/kmsg`(1:11)、
+  `dev/null`(1:3)；镜像内 `init` 完成一次 A→B 切换；
+  M100 新增 LZ4 拼接回归：合成 LZ4 legacy vendor ramdisk（无 `init`）+ 镜像内 LZ4 legacy ramdisk
+  拼接后 `lz4 -dc` 解出两份 cpio 层且第二层含 `init`/静态设备节点；负例把旧 gzip 作为第二段，
+  `lz4 -dc` 必须失败且不出现 `init`（`run_tests.py` 两镜像测试与 `incident_failure_tests.py`
+  host/arm64 用例均覆盖）；
   M82 新增 `test_early_diagnostics`：验证 mount 前入口标记、`stage:` 步骤日志、mount/fb 状态、
   持久日志每行时间戳与 SSD 打开前缓存按序补写；M76 新增的 `usb_role` 强制 host 与默认 10 秒
   `logwait` 用例仍在 `incident_failure_tests.py`，M82 补充早期日志行与顺序断言。
@@ -800,26 +879,31 @@ python3 tests/replay_real_gpt.py --dumps <dumps> --binary <slot-switch 可执行
 
 ### 3.3 镜像/AVB 校验结果
 
-- M82 镜像 `unpack_bootimg`：`kernel_size: 0`、`ramdisk size: 55740`（dry-run）/`59858`（write）、
+- M100 镜像 `unpack_bootimg`：`kernel_size: 0`、`ramdisk size: 66656`（dry-run）/`71308`（write）、
   `boot image header version: 4`、`boot.img signature size: 0`；解包出 0 字节 `kernel` 与对应大小
-  `ramdisk`；gzip 解压 cpio 列表：`dev`、`dev/console`(char 5:1)、`dev/kmsg`(char 1:11)、
-  `dev/null`(char 1:3)、`proc`、`sys`、`init`（dry-run 99,488 字节 / write 109,296 字节，0755，
-  静态 musl-pie aarch64，无 `PT_INTERP`）。
-- 镜像总大小 **104,857,600 字节**（100 MiB，dry-run 15 页 raw 61,440 + 零填充 + footer/vbmeta；
-  write 16 页 raw 65,536 + 零填充 + footer/vbmeta）；末尾 64 字节为 `AVBf` footer（version 1.0，
-  `original_image_size=vbmeta_offset=61,440/65,536`、`vbmeta_size=512`）；raw 末尾处 `AVB0` vbmeta
+  `ramdisk`；ramdisk first4 `02214c18`（LZ4 legacy），`lz4 -dc` 解压后 cpio 列表：`dev`、
+  `dev/console`(char 5:1)、`dev/kmsg`(char 1:11)、`dev/null`(char 1:3)、`proc`、`sys`、`init`
+  （dry-run 99,488 字节 / write 109,296 字节，0755，静态 musl-pie aarch64，无 `PT_INTERP`）。
+  虚拟 vendor 拼接回归：合成 LZ4 legacy vendor 层 + 本 ramdisk 经 `lz4 -dc` 解出两层 cpio；
+  gzip 第二段负例解码失败且不含 `init`。
+- 镜像总大小 **104,857,600 字节**（100 MiB，dry-run 18 页 raw 73,728 + 零填充 + footer/vbmeta；
+  write 19 页 raw 77,824 + 零填充 + footer/vbmeta）；末尾 64 字节为 `AVBf` footer（version 1.0，
+  `original_image_size=vbmeta_offset=73,728/77,824`、`vbmeta_size=512`）；raw 末尾处 `AVB0` vbmeta
   algorithm NONE（无签名/公钥），单个 sha256 hash descriptor `partition_name=recovery`、
   salt `fc8367a4b16f408b23dd92ad145d63e003716add628c13b14148fe1093d51908`，
-  `sha256(salt + raw_image)` 与 digest 一致。`build.sh verify_image` 自解析校验并执行
-  `avbtool verify_image`，要求出现 `Successfully verified footer and NONE vbmeta struct` 与
-  `Successfully verified sha256 hash`。M76 旧镜像（ramdisk 322,121/321,660、raw 327,680、SHA
+  `sha256(salt + raw_image)` 与 digest 一致。`build.sh verify_image` 自解析校验（含 LZ4 legacy
+  first4、`lz4 -dc` 与 cpio/init/设备节点解析）并执行 `avbtool verify_image`，要求出现
+  `Successfully verified footer and NONE vbmeta struct` 与 `Successfully verified sha256 hash`。
+  M82 旧镜像（ramdisk 55,740/59,858、raw 61,440/65,536、SHA `dbf52465…ec2c27`/`2d63d1a4…0f5041`）
+  仍为 gzip ramdisk（黑屏根因，见 §0.5）；M76 旧镜像（ramdisk 322,121/321,660、raw 327,680、SHA
   `2efa4f9a…73c8b0a`/`7410cdf6…1252f0`）为实测无日志的对照版本；M70 旧镜像为 323,584 字节、
   末尾 64 字节全零（无 `AVBf` footer），仅作事故对照保留（见 §0.1）。
-- 当前 `slot-switcher/releases/SHA256SUMS`（M82）：
-  `recovery-slot-switch-dryrun.img` = `dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27`；
-  `recovery-slot-switch-write.img` = `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041`。
+- 当前 `slot-switcher/releases/SHA256SUMS`（M100）：
+  `recovery-slot-switch-dryrun.img` = `52efa56319f8cd1f3d5e282b46a54622029f19ab5ad4836b4c31abe94599fad4`；
+  `recovery-slot-switch-write.img` = `6356f8641da1097c7535a1307adc9eb3c847fc38c7646a3e23e8a63e859b455c`。
   M70 旧镜像历史哈希 `bf5fb7b6…4d534` 仅对旧 `recovery-slot-switch.img` 有效；M76 历史哈希
-  `2efa4f9a…73c8b0a` / `7410cdf6…1252f0` 对应无早期日志版本。
+  `2efa4f9a…73c8b0a` / `7410cdf6…1252f0` 对应无早期日志版本；M82 历史哈希
+  `dbf52465…ec2c27` / `2d63d1a4…0f5041` 对应 gzip ramdisk 版本（不得再使用）。
 - 镜像带 AVBf/NONE vbmeta 只是与 stock/TWRP/boot 的 footer 约定对齐；由于 algorithm NONE 无签名/公钥，
   仍须 bootloader 解锁且目标槽 vbmeta `flags=3`（关闭校验）；刷入前确认 `recovery_b` 分区大小
   104857600 并核对 SHA-256。
@@ -829,11 +913,13 @@ python3 tests/replay_real_gpt.py --dumps <dumps> --binary <slot-switch 可执行
   `MUSL_SYSROOT`（`$TMPDIR/m82-toolchain/musl-aarch64`），内核 UAPI 头由
   `kernel_common-6.12.81-android16-6` `make ARCH=arm64 headers_install` 生成；host 测试二进制由
   Termux `cc`（clang 21.1.8，aarch64-linux-android24 动态 bionic）编译并在本机直接运行；arm64
-  静态 Linux `/init` 在本机 aarch64 内核直接运行（无 qemu）。Python 3.x 标准库 `gzip`（initramfs
-  `GzipFile(mtime=0)` 确定性）、`avbtool`、`file`/`readelf`/`unpack_bootimg`。构建命令：
+  静态 Linux `/init` 在本机 aarch64 内核直接运行（无 qemu）。Python 3.x 标准库（newc cpio 确定性
+  生成与测试解析）、`lz4` CLI（`lz4 -q -l -12 --favor-decSpeed` 压缩、`lz4 -dc` 校验；本机
+  lz4 v1.11.1）、`avbtool`、`file`/`readelf`/`unpack_bootimg`。构建命令：
   `cd Project/PLK110-denial/slot-switcher && MUSL_SYSROOT=<musl-aarch64> CLANG=clang ./build.sh --output releases --clean --test`
-  （或 `--output <dir>`；仅 `build.sh` + Python 标准库 + `avbtool` + clang/musl）。两次独立干净构建
-  的 dry-run 与 write 镜像 SHA-256 完全相同。
+  （或 `--output <dir>`；仅 `build.sh` + Python 标准库 + `lz4` + `avbtool` + clang/musl）。两次独立
+  干净构建的 dry-run 与 write 镜像 SHA-256 完全相同（M100：`52efa563…99fad4` /
+  `6356f864…9b455c`），且新 `/init` 与 M82 逐字节一致。
 
 ### 3.4 强制安全要求对照
 
@@ -887,16 +973,17 @@ sha256sum <outdir>/* > <outdir>/SHA256SUMS
 ### 4.2 第一步：刷入并运行 dry-run 镜像（必须先通过）
 
 镜像：`recovery-slot-switch-dryrun.img`，完整 **104,857,600 字节（100 MiB）**，带 `AVBf` footer 与
-NONE vbmeta（`partition_name=recovery`、固定 salt）。SHA-256：`dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27`
-（来自 M82 分支重建，与 `releases/SHA256SUMS` 一致；不要用 M70 的 `bf5fb7b6…4d534`、M71 或已被
-实测无日志的 M76 旧镜像 `2efa4f9a…73c8b0a` 代替）。
-确认 SSD（`PARTNAME=denial`）已接好，以便写入持久日志；M82 镜像启动时会在 mount 前先输出
+NONE vbmeta（`partition_name=recovery`、固定 salt）。SHA-256：`52efa56319f8cd1f3d5e282b46a54622029f19ab5ad4836b4c31abe94599fad4`
+（来自 M100 LZ4 legacy ramdisk 重建，与 `releases/SHA256SUMS` 一致；不要用 M70 的
+`bf5fb7b6…4d534`、M71、M76 无日志旧镜像 `2efa4f9a…73c8b0a` 或 M82 gzip ramdisk 旧镜像
+`dbf52465…ec2c27`/`2d63d1a4…0f5041` 代替）。
+确认 SSD（`PARTNAME=denial`）已接好，以便写入持久日志；M100 镜像（`/init` 与 M82 相同）启动时会在 mount 前先输出
 `/init` 早期入口标记（console/kmsg/pmsg），再强制 USB role 为 host 并默认等待最多 10 秒让 SSD 枚举；
 即使黑屏/无 SSD 日志，也可先检查 pstore（`/sys/fs/pstore/pmsg-ramoops-*` / `console-ramoops-*`）。
 
 ```sh
 stat -c %s recovery-slot-switch-dryrun.img  # 应为 104857600
-sha256sum recovery-slot-switch-dryrun.img   # 应为 dbf52465…ec2c27，并与 releases/SHA256SUMS 一致
+sha256sum recovery-slot-switch-dryrun.img   # 应为 52efa563…99fad4，并与 releases/SHA256SUMS 一致
 fastboot flash recovery_b recovery-slot-switch-dryrun.img   # 刷入完整 100MiB 镜像（含末尾 AVB footer/vbmeta）
 fastboot getvar partition-size:recovery_b   # 应为 104857600
 fastboot getvar current-slot      # 刷入前应为 b（若当前是 a，先用 TWRP/fastboot 切到 b 做 B→A dry-run）
@@ -946,13 +1033,13 @@ fastboot getvar current-slot      # 刷入前应为 b（若当前是 a，先用 
 ### 4.3 第二步：写启用镜像测试（仅在 dry-run 全部通过后）
 
 镜像：`recovery-slot-switch-write.img`，完整 **104,857,600 字节（100 MiB）**，带 `AVBf` footer 与
-NONE vbmeta（`partition_name=recovery`、固定 salt）。SHA-256：`2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041`
-（来自 M82 分支重建，与 `releases/SHA256SUMS` 一致）。
+NONE vbmeta（`partition_name=recovery`、固定 salt）。SHA-256：`6356f8641da1097c7535a1307adc9eb3c847fc38c7646a3e23e8a63e859b455c`
+（来自 M100 LZ4 legacy ramdisk 重建，与 `releases/SHA256SUMS` 一致）。
 仅在 §4.2 的日志（含 BLU 预期行与无 BLU 警告）及零变更验证全部通过后才允许刷入：
 
 ```sh
 stat -c %s recovery-slot-switch-write.img   # 应为 104857600
-sha256sum recovery-slot-switch-write.img    # 应为 2d63d1a4…0f5041，并与 releases/SHA256SUMS 一致
+sha256sum recovery-slot-switch-write.img    # 应为 6356f864…9b455c，并与 releases/SHA256SUMS 一致
 fastboot flash recovery_b recovery-slot-switch-write.img   # 刷入完整 100MiB 镜像
 fastboot getvar current-slot                # 应为 b
 ```
@@ -1000,15 +1087,18 @@ fastboot getvar current-slot                # 应为 b
 
 - **dry-run 优先是硬性门槛**：未通过 §4.2 的 dry-run 真机验证前，不得刷入/运行 write-enabled 镜像，
   也不得再使用 M70 的 `recovery-slot-switch.img`。
-- **100 MiB AVBf/NONE vbmeta（无签名）**：M82 镜像 header 为 v4 `kernel_size=0`，完整
-  104,857,600 字节，末尾带 `AVBf` footer 与 NONE vbmeta（`partition_name=recovery`、固定 salt），
-  与 stock/TWRP/boot 的 footer 约定一致；但 algorithm NONE 无签名/公钥，仍必须保持 bootloader
-  解锁且 B 槽 vbmeta `flags=3`（关闭校验），与 TWRP/Denial 流程一致。M70 旧镜像（323,584 字节、
-  无 AVB footer）疑似因此被 bootloader 拒绝，不得再使用。
+- **100 MiB AVBf/NONE vbmeta（无签名）+ LZ4 legacy ramdisk**：M100 镜像 header 为 v4 `kernel_size=0`，
+  完整 104,857,600 字节，ramdisk 为 LZ4 legacy（first4 `02214c18`，与 vendor_boot 的
+  `vendor_ramdisk00` 拼接后可由内核 `unlz4` 连续解包），末尾带 `AVBf` footer 与 NONE vbmeta
+  （`partition_name=recovery`、固定 salt），与 stock/TWRP/boot 的 footer 约定一致；但 algorithm
+  NONE 无签名/公钥，仍必须保持 bootloader 解锁且 B 槽 vbmeta `flags=3`（关闭校验），与
+  TWRP/Denial 流程一致。M70 旧镜像（323,584 字节、无 AVB footer）疑似因此被 bootloader 拒绝，
+  且 M70/M76/M82 的 gzip ramdisk 已确认为黑屏根因（§0.5），均不得再使用。
 - **持久日志依赖外置 SSD `denial` 分区**：测试前确认 SSD 已插入且 `PARTNAME=denial` 可被内核枚举；
-  M82 启动时先强制 USB role 为 host 并默认等待最多 10 秒（`slotswitcher.logwait` 可调）；
-  SSD 缺失或未枚举时日志降级 console-only，但 M82 起早期日志同时写 `/dev/kmsg` 与最佳努力
-  `/dev/pmsg0`，且 SSD 打开前的日志缓存会在打开后补写；仍无任何痕迹时按 §0.4 判断 `/init` 是否执行。
+  M100（`/init` 与 M82 相同）启动时先强制 USB role 为 host 并默认等待最多 10 秒
+  （`slotswitcher.logwait` 可调）；SSD 缺失或未枚举时日志降级 console-only，但早期日志同时写
+  `/dev/kmsg` 与最佳努力 `/dev/pmsg0`，且 SSD 打开前的日志缓存会在打开后补写；仍无任何痕迹时
+  按 §0.4/§0.5 判断 `/init` 是否执行及 ramdisk 解包是否成功。
 - **GPT+UFS 一致性**：任何 GPT/BLU 写入、回读或回滚验证失败都会停机不重启（`CRITICAL`），
   不会再在状态不确定时自动重启；遇到该状态请保留现场并读取日志。
 - **屏幕可能黑屏**：Denial 内核配置 `# CONFIG_FRAMEBUFFER_CONSOLE is not set`，且面板驱动未初始化时
@@ -1032,14 +1122,25 @@ fastboot getvar current-slot                # 应为 b
       日志与 SSD 打开前日志缓存补写；重建两个镜像（musl 静态 PIE `/init`）并更新 `releases/SHA256SUMS`
       为 `dbf52465…ec2c27`（dry-run）/`2d63d1a4…0f5041`（write）；离线测试（20 用例 host+arm64、
       incident 套件、真实 GPT 回放、两镜像 AVB/头/静态校验及确定性）全部通过。
-- [ ] 评审/合并 M82 后，按 §4.2 用新 dry-run 镜像（`dbf52465…ec2c27`）在真机 `recovery_b` 测试：
+- [x] M99（分支 `feat/survey-custom-recovery-slot-switcher-boo`）只读调查确认 M70/M76/M82 黑屏且无日志
+      的根因：vendor_boot 的 LZ4 legacy vendor ramdisk 在前，旧镜像 gzip ramdisk 在后，内核按首流
+      选择 `unlz4` 后在 gzip magic 处 `Decoding failed`，没有 `/init`。
+- [x] M100（分支 `feat/fix-slot-switcher-recovery-ramdisk-to-lz`）：`build.sh` 改为确定性 newc cpio +
+      `lz4 -q -l -12 --favor-decSpeed` LZ4 legacy（first4 `02214c18`）并加入 `lz4` 依赖检查；
+      `verify_image`、`run_tests.py`、`incident_failure_tests.py` 改用 LZ4 legacy 校验/`lz4 -dc`，
+      新增 vendor LZ4 legacy 拼接与 gzip 第二段失败回归测试；重建两镜像并更新 `releases/SHA256SUMS`
+      为 `52efa563…99fad4`（dry-run，ramdisk 66,656 B / raw 73,728 B）/ `6356f864…9b455c`（write，
+      ramdisk 71,308 B / raw 77,824 B）；两次独立干净构建逐字节一致，`/init` 与 M82 逐字节相同；
+      `build.sh --test` 与 `incident_failure_tests.py` 全部通过（详见 §0.5）。
+- [ ] 评审/合并 M100 后，按 §4.2 用新 dry-run 镜像（`52efa563…99fad4`）在真机 `recovery_b` 测试：
       先读 pstore（`/sys/fs/pstore/pmsg-ramoops-*`/`console-ramoops-*`）确认是否出现
       `=== /init early entry` 与最后 `stage:`；再读 SSD `/var/log/slot-switcher.log`（应含早期缓存行）并确认
       `current-slot`/`boot_lun_enabled` 未变化。
-- [ ] 若 M82 真机仍无任何 `/init` 痕迹：按 §0.4 末段检查实际启动分区/内核、vbmeta flags 与串口/ABL，
-      确认 `recovery_b` ramdisk 与 `boot_b` Denial 内核组合及无签名 AVBf/NONE vbmeta 是否被接受。
+- [ ] 若 M100 真机仍无任何 `/init` 痕迹：按 §0.4/§0.5 检查实际启动分区/内核、vbmeta flags、串口/ABL
+      与 ramdisk 拼接（vendor_ramdisk00 + recovery ramdisk），确认 `recovery_b` ramdisk 与 `boot_b`
+      Denial 内核组合及无签名 AVBf/NONE vbmeta 是否被接受。
 - [ ] 仅当 dry-run 通过后，按 §4.3 执行 write-enabled 镜像测试，记录 GPT/UFS 回读、启动结果与回滚情况。
 - [ ] 真机若显示可用，可检查 fbdev 文本渲染效果；不可用也可接受（不影响切槽）。
 - [ ] 若后续需要跨重启防重复切换的持久闭锁，可在评审后选择专门的持久存储方案（当前有意不写无关分区）。
 - [ ] 若真机发现 bootloader 对 recovery 的 AVB 校验策略与 TWRP 不同，再评估是否需要关闭 vbmeta 或使用
-  匹配密钥签名（M82 镜像当前为 AVBf/NONE vbmeta、无签名版本）。
+  匹配密钥签名（M100 镜像当前为 AVBf/NONE vbmeta、无签名版本）。

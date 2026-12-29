@@ -1,6 +1,8 @@
 # PLK110 指纹离线调查（fingerprint-offline）
 
-最后更新：2026-12-25
+最后更新：2026-12-29（补 M58 结论指针；原调查日期 2026-12-25）
+
+> **后续更新（2026-12-28 M58）**：本文是 M43 的只读调查，§3/§4 的“worker 选择需确认”已由 [`fingerprint-offline-prep.md`](fingerprint-offline-prep.md) §1 定论：内核 ABI（`oplus-uff-fp` / `oneplus,infiniti-fingerprint`）只匹配 `uff` worker；`goodix` worker 需要本机不存在的 `tee-fp`/`/dev/tee_fp`，因此 `uff` + OPLUS UFF TA（`uff_gx`/`uff_spi`）是当前路径，`0032` 已把 `oneplus,infiniti-fingerprint` 加入 `uff` 的 `id_table`。TA/固件、`Project=`、屏下位置与 `phone.conf` 的缺口仍待真机 `vendor`/`odm` 提取，详见 prep §1/§3。下文保留原调查证据。
 
 范围与方法：纯离线只读调查，核对 `notes/hardware.md` 指纹段落、`notes/phonewave-offline-check.md` 与 patches 中 phonewave 引用，以及对 `device-backup/backup` 中 `persist.img`、`dtbo_a.img`、`vendor_boot_a.img` 的只读解析（文件仅解到 `$TMPDIR` 临时副本，检查后已删除）。未修改设备，未导出序列号/密钥/标定值，未写入仓库。
 
@@ -40,7 +42,7 @@
 
 ## 3. 仍被阻塞（需真机 vendor/odm/TA）
 
-1. **worker 选择与 sensor.conf**：`goodix`（nx809j Goodix GUM5228 超声）还是 `uff`（aston 光学）需确认；本机虽为 Goodix GUM 超声，但 stock 走 OPLUS UFF（`oplus,fp_spi`/`oplus_bsp_uff_fp_driver.ko`/UFF V1.0.0.0），两种 worker 路径都可能，须对照 phonewave `services/fingerprint/README.md`/源码与 stock HAL。
+1. **worker 选择与 sensor.conf（已由 M58 定论，保留原推理）**：`goodix`（nx809j Goodix GUM5228 超声）还是 `uff`（aston 光学）需确认；本机虽为 Goodix GUM 超声，但 stock 走 OPLUS UFF（`oplus,fp_spi`/`oplus_bsp_uff_fp_driver.ko`/UFF V1.0.0.0），两种 worker 路径都可能，须对照 phonewave `services/fingerprint/README.md`/源码与 stock HAL。**2026-12-28 结论**：`uff` 是唯一可绑定路径（内核 ABI 只提供 `oplus-uff-fp`/`/dev/fingerprint_dev`；`goodix` 需 `tee-fp`/`/dev/tee_fp`，本机没有；`0032` 已加 compatible），见 [`fingerprint-offline-prep.md`](fingerprint-offline-prep.md) §1。
 2. **TA/固件部署集**：stock 基线记录 `/odm/firmware/uff_face.*`、`uff_gx.*`、`uff_spi.*`（`.mdt` + `.b00..b08`，`notes/hardware.md:1044`），未备份；QTEE TA ELF 的实际文件名/路径（如 `uff_gx.elf`、`goodixfp64.elf` 或其它）未知，需从 stock `/odm`、`/vendor` 只读提取。
 3. **`Project=` 与校准目录**：候选 `G_DOLPHIN_GUM_uff`（`fp_id`）、`OP60FFL1`（device）、`24831`（`oplusboot.prjname`），不可离线猜测；需 stock HAL/库字符串或 vendor 配置确认。
 4. **`denial/fingerprint.json`**：屏下 mark 位置/尺寸在 persist/dtbo/vendor_boot 中均无，需 stock HAL/overlay/框架配置或真机测量。

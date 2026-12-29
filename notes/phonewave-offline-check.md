@@ -1,6 +1,8 @@
 # Phonewave 与 rootfs 离线验证（infiniti / PLK110；含补丁应用与 main 迁移）
 
-最后更新：2026-12-27（合并原 notes/phonewave-offline-patches.md 与 notes/phonewave-main-migration.md）
+最后更新：2026-12-29（补充 Part 1 历史基线说明；原合并日期 2026-12-27）
+
+> **基线说明（2026-12-29）**：Part 1 的内核/发布产物快照为 v7.3 期（`linux-perpetua` HEAD `3b0553505`，release `7.3.10`，2026-12-25）；当前内核基线为 `perpetua/v7.4`（kernel `7.4.0`，见 [`v74.md`](v74.md) Part 1）。Part 1 中的 `7.3.10` 模块路径、969 模块计数与 `denial-mobile-2026.12.20` 模板哈希均为历史证据，保留不变。
 
 范围：在不刷机、不改共享 WSL 树的前提下，验证 Phonewave 候选补丁（0019/0021）的应用性、
 Phonewave 自带离线测试、infiniti boot tail 与当前内核配置/笔记的对齐情况、rootfs 打包配置，
@@ -17,7 +19,7 @@ Phonewave 自带离线测试、infiniti boot tail 与当前内核配置/笔记�
   `releases/local-infiniti/daily/`（release `7.3.10`，2026-12-25 09:50 构建）。
   后续 `0022` 已将分支 HEAD 推进至 `55c180ba5`，不改变本文 phonewave/rootfs 侧结论。
 - 私有输入：`vault/infiniti/`、`device-backup/`、`inspect/`、`refs/op15-modules/`。
-  （以上均为工作区根下的相对路径，工作区包含 `phonewave/`、`linux-perpetua/`、`vault/` 等。）
+  （以上均为工作区根下的相对路径，工作区包含 `phonewave/`、`linux-perpetua/`、`vault/` 等。该工作区快照为 v7.3 期状态；当前 v7.4 工作区见 [`v74.md`](v74.md) 与 [`external-usb-root.md`](external-usb-root.md)。）
 
 所有实验均在 `tmp-pwcheck/` 的临时副本中进行；未修改共享
 `phonewave/`、`vault/`、`linux-perpetua/` 或 `releases/`，实验后临时副本已清理
@@ -35,7 +37,7 @@ Phonewave 自带离线测试、infiniti boot tail 与当前内核配置/笔记�
 | 当前 daily tail inventory | ⚠️ 基本模块/固件对齐，但缺 2 类 WIP 产物 | 969 个 `.ko.zst`；Wi-Fi/BT/GPU/VPU/stock-firmware 齐；**无 `braun/`、无 `OnePlus-15-tplg.bin`** |
 | 应用 0019 + WIP tail 重新打包 | ✅ 可生成并包含全部角色文件 | 临时 `image/boot-tail` 生成 23 MiB erofs；`braun/{imx906,ov50d40,s5kjn5}.toml` 已入 tail |
 | 音频 topology/UCM | ⚠️ m4 可生成；缺 alsatplg 产物、UCM/拓扑仍有已知缺口 | `m4` rc=0，1708 行；WSL 无 `alsatplg`；HiFi 仅 Speaker/HDMI/Mic1/Mic2；无 DMIC/Headset/VoiceCall |
-| 相机 | ✅ 0019 的 3 个 sensor profile + 3 个 role 已足够离线落地；标定值仍需真机 | `braun` 单测通过；tail 重新打包后 role 文件入 `/usr/lib/modules/7.3.10/braun/` |
+| 相机 | ✅ 0019 的 3 个 sensor profile + 3 个 role 已足够离线落地；标定值仍需真机 | `braun` 单测通过；tail 重新打包后 role 文件入 `/usr/lib/modules/7.3.10/braun/`（历史 v7.3.10 发布产物路径） |
 | 指纹 | ❌ 用户态 tail 配置/TA 缺失 | 无 `fingerprint/sensor.conf`、无 TA、无 `denial/fingerprint.json`、`phone.conf` 无 `gatekeeper`/`secure-storage`/`keymint` |
 | stock 音频 ACDB / voice | ❌ 离线不可用 | vault / device-backup / inspect 均无 vendor/odm/super 或 `*.acdb`；`voice.bin` 不能生成 |
 | stock 相机/指纹标定（persist） | ✅ 离线可读（只读） | `device-backup/backup/persist.img` ext4，`debugfs` 可列 `/camera`、`/fingerprint`、`/display`、`/sensors`；值不公开 |

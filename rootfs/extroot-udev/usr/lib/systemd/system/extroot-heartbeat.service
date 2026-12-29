@@ -1,0 +1,15 @@
+[Unit]
+Description=Extroot heartbeat and kernel log capture
+DefaultDependencies=no
+After=systemd-remount-fs.service systemd-journald.service
+Wants=systemd-journald.service
+Before=systemd-journal-flush.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/extroot-heartbeat.sh
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=sysinit.target

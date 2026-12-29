@@ -1,8 +1,10 @@
 # 硬件外设、输入与人机接口适配
 
-最后更新：2026-12-25
+最后更新：2026-12-29（修正指纹 worker 结论指针与 Part 5 §5 的 LSC 修正状态）
 
 本文件合并原 `notes/touch-input.md`、`notes/peripherals.md`、`notes/color-calibration.md`、`notes/android-vendor-baseline.md` 与 `notes/camera-lsc.md`，保留全部审计证据、命令与隐私规则。
+
+> **基线说明（2026-12-29）**：Part 1/Part 2 的原始审计基于 v7.3 期 `linux-perpetua` 与本地 `7.3.10` 发布产物；当前内核基线为 `perpetua/v7.4`（kernel `7.4.0`，见 [`v74.md`](v74.md) Part 1）。文中 `7.3.10` 模块路径/版本与本地发布产物哈希为历史证据，保留不变。
 
 - **Part 1**：触摸、侧键、振动、红外、指纹等输入设备审计
 - **Part 2**：摄像头 / 传感器 / 充电 / 指纹 / USB-C 外设审计
@@ -213,7 +215,7 @@ ls -l /dev/uff_fp 2>/dev/null || true   # 仅备查：若驱动改用 uff_fp 名
 
 状态图例与 `HARDWARE_ADAPTATION.md` 一致：✅ 真机已验证、🟡 代码/配置已就绪待真机、⬜ 尚未完成或需真机/私有材料。
 
-> **充电结论更新**：本 Part 2 基于较早基线，其中“SuperVOOC/旁路未实现、NU1669 固件可能需主机下发”的判断已被后续主线更新部分取代——`perpetua/v7.3` 已合入 `qcom_battmgr` 的旁路/限充/口温/OTG（PR #102）与 NU1669 收发（PR #163），`FEATURES.md` 有真机记录；PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC 与电池温度降流仍未实现。以 [`notes/fastcharge.md`](fastcharge.md) 与 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 当前状态为准。
+> **充电结论更新**：本 Part 2 基于较早基线，其中“SuperVOOC/旁路未实现、NU1669 固件可能需主机下发”的判断已被后续主线更新部分取代——`perpetua/v7.3` 已合入 `qcom_battmgr` 的旁路/限充/口温/OTG（PR #102）与 NU1669 收发（PR #163）（当前基线 `perpetua/v7.4` 继续包含，见 [`v74.md`](v74.md) Part 1），`FEATURES.md` 有真机记录；PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC 与电池温度降流仍未实现。以 [`notes/fastcharge.md`](fastcharge.md) 与 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 当前状态为准。
 
 ### 1. 结论摘要
 
@@ -291,7 +293,7 @@ ls -l /dev/uff_fp 2>/dev/null || true   # 仅备查：若驱动改用 uff_fp 名
 
 - 内核：DTS `fingerprint` 节点（`78-89`）`compatible = "oneplus,infiniti-fingerprint"`，`reset-gpios = <&tlmm 82>`、`interrupt-gpios = <&tlmm 99>`、`vdd-supply = <&vreg_l9b_3p2>`，pinctrl `2019-2036`；`oplus-uff-fp.c:370-375` 匹配，绑定 `oneplus,aston-fingerprint.yaml` 允许 `oneplus,infiniti-fingerprint`；`CONFIG_OPLUS_UFF_FP=m`（`kernel.config:30`），模块与 OF alias 均在 tail。驱动只管理电源/复位/中断（SPI 由 QTEE 持有），misc 设备由 `oplus-uff-fp.c:314` 注册为 `/dev/fingerprint_dev`。
 - 厂商参考：`dtbo_a` `fingerprint_dev`（`entry0.dts:3645-3710`）为 `oplus,fp_spi`，IRQ GPIO 99、reset GPIO 82、LDO 3.2 V，与主线一致。
-- **用户态缺口（无法离线补齐）**：`phonewave/devices/infiniti/boot/tail/` 没有 `fingerprint/sensor.conf`、`firmware/<trusted-app>`、`denial/fingerprint.json`，`phone.conf` 也未设 `gatekeeper=...`/`secure-storage=...`；`services/fingerprint/README.md` 现有 worker 只有 `uff`（aston Goodix G7s 光学）、`goodix`（nx809j Goodix GUM5228 超声）、`jiiov`、`g6`、`fpc`。传感器家族已确认为 Goodix GUM 屏下超声（`sensor_type=ultrasonic`、`fp_id=G_DOLPHIN_GUM_uff`、`UFF V1.0.0.0`，详见 [`fingerprint-offline.md`](fingerprint-offline.md)）；超声不需要光学 illumination。仍需从真机 `vendor`/`odm` 确认 worker 选择（`uff`/`goodix`）、签名 TA/固件、`Project=`、屏下位置和 `phone.conf` 的 `gatekeeper`/`secure-storage` 后，才能写 `sensor.conf` 与 `denial/fingerprint.json`。
+- **用户态缺口（无法离线补齐）**：`phonewave/devices/infiniti/boot/tail/` 没有 `fingerprint/sensor.conf`、`firmware/<trusted-app>`、`denial/fingerprint.json`，`phone.conf` 也未设 `gatekeeper=...`/`secure-storage=...`；`services/fingerprint/README.md` 现有 worker 只有 `uff`（aston Goodix G7s 光学）、`goodix`（nx809j Goodix GUM5228 超声）、`jiiov`、`g6`、`fpc`。传感器家族已确认为 Goodix GUM 屏下超声（`sensor_type=ultrasonic`、`fp_id=G_DOLPHIN_GUM_uff`、`UFF V1.0.0.0`，详见 [`fingerprint-offline.md`](fingerprint-offline.md)）；超声不需要光学 illumination。**worker 选择已由 M58 确定**（[`fingerprint-offline-prep.md`](fingerprint-offline-prep.md) §1）：内核 ABI（`oplus-uff-fp` / `oneplus,infiniti-fingerprint`）只匹配 `uff` worker，`goodix` worker 检查本机不存在的 `tee-fp`/`/dev/tee_fp`，`0032` 已把 `oneplus,infiniti-fingerprint` 加入 `id_table`。仍需从真机 `vendor`/`odm` 确认签名 TA/固件、`Project=`、屏下位置和 `phone.conf` 的 `gatekeeper`/`secure-storage` 后，才能写 `sensor.conf` 与 `denial/fingerprint.json`。
 
 #### 3.6 USB / Type-C / DP Alt Mode
 
@@ -347,9 +349,9 @@ PERPETUA_BUILD=... PHONEWAVE_KERNEL=... PHONEWAVE_VAULT=... \
 
 #### 4.5 指纹用户态（需真机/私有材料）
 
-- 传感器家族已确认为 Goodix GUM 屏下超声（详见 [`fingerprint-offline.md`](fingerprint-offline.md)）；仍需从真机 `vendor`/`odm` 提取签名 TA/固件并确认 worker/`Project=`/屏下位置，然后补：
+- 传感器家族已确认为 Goodix GUM 屏下超声（详见 [`fingerprint-offline.md`](fingerprint-offline.md)）；worker 已确定为 `uff`（[`fingerprint-offline-prep.md`](fingerprint-offline-prep.md) §1：内核 ABI 只匹配 `uff`，`goodix` 需本机不存在的 `tee-fp`，`0032` 已加 compatible）；仍需从真机 `vendor`/`odm` 提取签名 TA/固件并确认 `Project=`/屏下位置，然后补：
   - `devices/infiniti/boot/tail/fingerprint/sensor.conf`；
-  - 对应签名 TA（候选 `uff_face.*`/`uff_gx.*`/`uff_spi.*` 或 `goodixfp64.elf`，需 vendor/odm 确认）；
+  - 对应签名 TA（候选 `uff_face.*`/`uff_gx.*`/`uff_spi.*`，需 vendor/odm 确认；`goodixfp64.elf` 属 `goodix`/`tee-fp` 路径，当前不适用）；
   - `devices/infiniti/boot/tail/denial/fingerprint.json`（屏下位置/尺寸，光学还需 illumination 配置）；
   - 如用 Goodix/JIIOV；`phone.conf` 增加 `secure-storage=goodix`、`gatekeeper=goodix`/`keymint=qcom` 等（参照 `devices/nx809j/boot/tail/phone.conf`）。
 - `persist.img` 的 `fingerprint/` 标定文件保留在手机上，由 `fingerprint` 包的 `calibration` 只读导入，不进仓库。
@@ -1266,7 +1268,7 @@ Offsets are identical for main/tele/ultrawide/front:
 - One 0xff pad byte after every 3 rows at 0x1cf, 0x2cf, 0x3cf, 0x4cf (3 rows = 255 B, padded to 256 B). This explains the previously mysterious "separator/interleaved" bytes in notes/hardware.md:568 — the rows are NOT interleaved with other blocks.
 - Corrected packing formula (MSB-first):
   value[c] = node[c] | (((node[4] >> (6 - 2*c)) & 3) << 8)   # c = 0..3
-  The formula currently in notes/hardware.md:560-566 uses >> (2*c) (LSB-first). That only matches palindromic high bytes (0x00/0x55/0xaa/0xff) and misdecodes rows in main/tele when byte4 is e.g. 0x6a/0x14, causing asymmetry/jumps. With MSB-first, all 221 nodes decode smoothly and symmetrically in all four cameras.
+  Correction history: the formula originally in notes/hardware.md:560-566 used >> (2*c) (LSB-first); that only matched palindromic high bytes (0x00/0x55/0xaa/0xff) and misdecoded rows in main/tele when byte4 was e.g. 0x6a/0x14, causing asymmetry/jumps. This finding was filed as tower.finding by M41 and has since been applied: Part 2 §3.2 and Part 3 §3.2/§5 of this file now use MSB-first (>> (6 - 2*c)) and "0xff 256-byte page padding after every 3 rows". With MSB-first, all 221 nodes decode smoothly and symmetrically in all four cameras.
 - Verified properties:
   - All values in 0–1023; row profiles are smooth and horizontally mirrored (mean mirror error ≈0.2–2% of full scale).
   - Vertical profile peaks at row 6 (vertical centre); rows 0 and 12 are darkest; main/tele/ultra/front reach 1023 at the optical centre.
@@ -1309,7 +1311,7 @@ Offsets are identical for main/tele/ultrawide/front:
 - 42-byte private text blocks exist (module text/QR); not reproduced.
 
 ### 5. Corrections / follow-ups for existing notes
-- notes/hardware.md:460 & 560-568: fix packing formula to MSB-first; replace "rows interleaved with other blocks" with "0xff 256-byte page padding after every 3 rows"; note secondary 13×17 u16 grids. Filed as tower.finding (out-of-scope file, not edited here).
+- notes/hardware.md:460 & 560-568: packing formula fixed to MSB-first; "rows interleaved with other blocks" replaced by "0xff 256-byte page padding after every 3 rows"; secondary 13×17 u16 grids noted. (M41 filed this as tower.finding; the correction has since been applied in Part 2 §3.2 and Part 3 §3.2/§5.)
 - notes/hardware.md:533-543 file table and §3.4 shading note can reference this layout; no device values should be added there.
 
 ### 6. Open questions

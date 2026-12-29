@@ -1,0 +1,38 @@
+From 3ad70bb9776a79943a10316a32aebc00b82baea5 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Tue, 29 Dec 2026 18:10:00 +0800
+Subject: [PATCH] drm/panel: oneplus-infiniti: TEMP v7f: extend AD296 reset
+ hold to 250 ms
+
+Extroot v7f diagnostic variant (M103), single-variable on the v6-nodp
+baseline (24acf19e0, which adds 0039 disable mdss_dp0 on top of v5d).
+Equivalent to v5f (M67), rebased unchanged onto v6-nodp for boot-animation
+A/B on external SSD. On the first AD296 warm start keep the 0013
+display-off/sleep sequence but hold the reset pulse for 250 ms instead of
+5 ms, following the nt37705/iceland reset findings, and log the reset. The
+rest of the panel sequence is unchanged.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+index 5c6e224fd..43886c091 100644
+--- a/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
++++ b/drivers/gpu/drm/panel/panel-oneplus-infiniti-aa601.c
+@@ -1071,9 +1071,10 @@ static void oneplus_aa601_reset(struct oneplus_aa601 *ctx)
+ 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+ 	usleep_range(2000, 3000);
+ 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+-	usleep_range(5000, 6000);
++	msleep(250);
+ 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+ 	msleep(25);
++	dev_info(&ctx->dsi->dev, "panel reset: 250 ms hold\n");
+ }
+ 
+ static const struct oneplus_aa601_rate *
+-- 
+2.34.1
+

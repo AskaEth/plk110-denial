@@ -2,7 +2,7 @@
 
 日期：2026-12-25
 
-> **历史说明**：本记录是 `plk110` 分支在 HEAD `3b0553505`、镜像 `#18`/`#12`（SHA-256 `c3715a73…`/`4d050850…`）时的快照。随后 `0020` 的 binding 正则与 `devices/check` `-string` 支持已在 HEAD `082c5e5fb` 修正，`0022` 已合入 HEAD `55c180ba5` 并构建新镜像 `1562eb59…`/`25844528…`；当前状态见 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 第 1 节与 [`notes/display.md`](display.md) Part 4。下文“失败/当前 HEAD”等表述仅指本文快照时点，保留作历史记录。
+> **历史说明**：本记录是 v7.3 期 `plk110` 分支在 HEAD `3b0553505`、内核 `7.3.10`、镜像 `#18`/`#12`（SHA-256 `c3715a73…`/`4d050850…`）时的快照；当前内核基线为 `perpetua/v7.4`（kernel `7.4.0`，迁移见 [`v74.md`](v74.md) Part 1）。随后 `0020` 的 binding 正则与 `devices/check` `-string` 支持已在 HEAD `082c5e5fb` 修正，`0022` 已合入 HEAD `55c180ba5` 并构建新镜像 `1562eb59…`/`25844528…`；当前状态见 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 第 1 节与 [`notes/display.md`](display.md) Part 4。下文“失败/当前 HEAD”等表述仅指本文快照时点，保留作历史记录。
 
 本记录汇总不刷机情况下对当时 PLK110 内核与本地 boot 镜像的静态/结构验证。所有检查均在临时副本或只读方式下进行，未修改共享内核树、phonewave 或发布产物；不包含任何真机序列号或个人路径。
 

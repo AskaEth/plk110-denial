@@ -1,6 +1,8 @@
 # 上游 PR 准备度评估（OnePlus 15 / infiniti）
 
-日期：2026-12-25
+日期：2026-12-25（2026-12-29 补充当前基线说明）
+
+> **基线说明（2026-12-29）**：本文是 2026-12-25 的上游准备度评估快照，上游基线为 `perpetua/v7.3` @ `18f06e51e` 与 phonewave `main` @ `01f2aba`。项目内核已于 2026-12-27 迁移到 `perpetua/v7.4`（kernel `7.4.0`，补丁已重基于 `2d4313f7f`，见 [`v74.md`](v74.md) Part 1 与 [`../patches/README.md`](../patches/README.md)），phonewave `main` 也已推进到 `a111eae5a`（见 [`phonewave-offline-check.md`](phonewave-offline-check.md) Part 3）。下文 v7.3 的重复 PR 判定、应用性结果与检查清单保留为当时证据；提交前需在 `perpetua/v7.4` 与当前 phonewave `main` 上重跑。
 
 范围：将本仓库 `patches/` 中 OnePlus 15（PLK110 / infiniti）相关候选补丁与 `denialwm/linux-perpetua`、`denialwm/phonewave` 最新上游对比，给出重复项、依赖、拆分/变基需求、PR 分组与提交前检查清单。本轮只读克隆与临时副本验证，未修改共享内核/phonewave 树或发布镜像，未推送、未开 PR。
 
@@ -10,7 +12,7 @@
 
 | 仓库 | 分支 | HEAD |
 | --- | --- | --- |
-| `denialwm/linux-perpetua` | `perpetua/v7.3` | `18f06e51ea76794046fc8ad9c080e6f0d93037ef` |
+| `denialwm/linux-perpetua` | `perpetua/v7.3`（历史基线；当前为 `perpetua/v7.4`） | `18f06e51ea76794046fc8ad9c080e6f0d93037ef` |
 | `denialwm/phonewave` | `main` | `01f2aba85e9a7b5390eb015a11fbf39e64bb8406` |
 
 结论：
@@ -25,7 +27,7 @@
 
 ## 2. 上游近期相关变更与开放 PR
 
-上游 `perpetua/v7.3` 近期与 OnePlus 15 相关的内容：
+上游 `perpetua/v7.3` 近期与 OnePlus 15 相关的内容（2026-12-25 快照；v7.4 差异见 [`v74.md`](v74.md) Part 1）：
 
 - `a9ed30581`（refresh a static picture at 1 Hz）、`0e905004c`（brightness up to 4094）、`a1e08c21c`（AA601 always-on display）：即 PR #172，已在当前 AA601 驱动中（上游面板文件基线 `484db542f` 与本地 `0002` 基线一致）。
 - `18f06e51e`（`drm/msm/dsi: keep the display controller up for the bootloader's stream`）修改了 `dsi_host.c`，但未触及 `0013`/`0014` 的 hunk；`0013` 基于更早的 `dsi_host.c` blob，应用时有行偏移，提交前需在当前 HEAD 重新生成。
@@ -96,7 +98,7 @@ PR #303 (0012 DP link) ── 0018 (audio；否则需重基去掉 DP 注释上�
 具体要求：
 
 1. **`0013`/`0014` 拆分与重新生成**：两者都同时改共享 `drm/msm` 代码与 panel 驱动。
-   - `0013`：拆出 `drivers/gpu/drm/msm/dsi/dsi_host.c` 的 native 4:2:2 支持；panel 侧 `native_422` 配置随 AD296 驱动。基于当前 `perpetua/v7.3` 重新 `format-patch`（当前 blob 基线早于 `18f06e51e`）。
+   - `0013`：拆出 `drivers/gpu/drm/msm/dsi/dsi_host.c` 的 native 4:2:2 支持；panel 侧 `native_422` 配置随 AD296 驱动。基于当时 `perpetua/v7.3` 重新 `format-patch`（当时 blob 基线早于 `18f06e51e`；v7.4 重基后见 [`v74.md`](v74.md) Part 1）。
    - `0014`：拆出共享 `dpu_encoder.c`/`dpu_hw_dsc_1_2.c`/`dsi_host.c` 的修复；panel `oneplus_aa601_rates` 的 vtotal 调整并入 panel 侧。保持 `0014` 在 `0013` 之后。
    - `0015`：依赖 `0014` 的 `dpu_hw_dsc_1_2.c` 基线；只折行 commit description，不改代码。
 2. **`0018`**：当前依赖 `0012` 引入的 DP 注释作为 hunk 上下文。若 #303 先合并则可直接生效；否则重基并去掉该上下文依赖，保持 DTS 改动独立。
@@ -164,7 +166,7 @@ PR #303 (0012 DP link) ── 0018 (audio；否则需重基去掉 DP 注释上�
 
 ### 内核（linux-perpetua）
 
-- [ ] 在干净 `perpetua/v7.3` 上按依赖顺序 `git apply --check`（当前已验证整套与单补丁）。
+- [ ] 在干净 `perpetua/v7.4` 上按依赖顺序 `git apply --check`（2026-12-25 已在 v7.3 @ `18f06e51e` 验证整套与单补丁；v7.4 重基后的验证见 [`v74.md`](v74.md) Part 1）。
 - [ ] `scripts/checkpatch.pl --no-tree`（或 `--strict`）检查最终 patch：目标 0 errors / 0 warnings（已确认 `0013`/`0014`/`0017a`/`0018` 0/0；`0015` 需折行描述；`0020` 拆 binding 后消除 warning）。
 - [ ] 构建：`ARCH=arm64 LLVM=1 devices/config infiniti <OBJDIR>` + `make ARCH=arm64 LLVM=1 O=<OBJDIR> dtbs`（确认 DTS 编译）。
 - [ ] `devices/check infiniti <OBJDIR> [BASE]`（dt-schema 与设备注册检查；如新增 `dt-schema.known` 条目需说明原因）。
@@ -187,7 +189,7 @@ PR #303 (0012 DP link) ── 0018 (audio；否则需重基去掉 DP 注释上�
 
 在临时目录完成，未修改共享源码树/发布目录：
 
-- **内核整套顺序应用**：在 `perpetua/v7.3` @ `18f06e51e` 的临时克隆中按 `0001 → 0002 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0017a → 0018 → 0020` 应用，全部成功，共修改 15 个文件（+2293/-76）。
+- **内核整套顺序应用（历史 v7.3 验证，2026-12-25）**：在 `perpetua/v7.3` @ `18f06e51e` 的临时克隆中按 `0001 → 0002 → 0004 → 0005 → 0006 → 0007 → 0008 → 0009 → 0010 → 0011 → 0012 → 0013 → 0014 → 0015 → 0017a → 0018 → 0020` 应用，全部成功，共修改 15 个文件（+2293/-76）。
 - **单补丁 `git apply --check`**：`0001`、`0002`、`0005`、`0012`、`0013`、`0017a` 可直接通过；`0004`/`0006`/`0014`/`0018`/`0020` 依赖前置上下文，需按顺序应用（已在整套顺序中验证）。
 - **checkpatch（上游脚本 `--no-tree --terse`）**：`0001`/`0002`/`0004`/`0005`/`0006`/`0008`/`0009`/`0011`/`0013`/`0014`/`0017a`/`0017b`/`0018` 无输出（0/0）；`0007` 1 warning（行宽）；`0010` 1 warning（描述折行）；`0012` 1 error（缺少 Signed-off-by）；`0015` 1 warning（描述折行）；`0020` 1 warning（binding 应单独成补丁）。
 - **Phonewave**：在 `main` @ `01f2aba` 临时克隆中应用 `0019`、`0021`、`0003` 均成功；`sh -n tools/phone-charge`、`zsh -n devices/infiniti/boot/build-boot.sh` 通过；`tools/phone-charge --help` 返回 2；`image/tests/phonewave-tail`（all checks pass）、`phonewave-system-programs`（all checks pass）、`stock-firmware-lp`（all passed）通过。

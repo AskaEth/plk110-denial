@@ -1,6 +1,8 @@
 # extroot debug v4 构建（M65）：RGB 全部强制 linear 扫描 + 显示调试日志
 
-最后更新：2026-12-28
+最后更新：2026-12-29（补历史快照标注；原构建日期 2026-12-28）
+
+> **历史快照 / 诊断变体（2026-12-29 标注）**：v4 是 v5a–f 与 v6 的诊断基线（v5d/v6 保留其 `0037-01`/`0037-02`），本身已被 v6 真机 bringup 取代；v4 真机仍花屏。当前真机事实以 [`extroot-v6-bringup.md`](extroot-v6-bringup.md) 为准（`msm_drm` 绑定阻塞来自 deferred `mdss_dp0`，见 [`extroot-v6-build.md`](extroot-v6-build.md)）。下文构建环境、补丁说明、哈希与验证证据保留。
 
 范围：纯离线构建与静态验证，未接触真机、未 push。在 WSL 中基于 `linux-perpetua-v74`
 `plk110` HEAD `96936b752` 建立隔离 git worktree（`$WORKSPACE/tmp-m65/linux-perpetua-m65`），

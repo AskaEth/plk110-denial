@@ -2,7 +2,9 @@
 
 > 本文件合并原 `notes/audio.md`、`notes/dp-audio.md` 与 `notes/audio-offline.md`：Part 1 为整体音频审计，Part 2 为 USB-C DisplayPort 音频补丁与用户态说明，Part 3 为补丁 `0027` 的音频用户态离线打包验证（原 `audio-offline.md`，保留全部内容）。
 
-最后更新：2026-12-25
+最后更新：2026-12-29（补时效说明与 0033/prep/v6 指针；原审计日期 2026-12-25）
+
+> **时效说明（2026-12-29）**：本文为 2026-12-25 审计与 `0027` 离线打包验证；Denial rootfs 镜像 `denial-mobile-2026.12.20` 早于 `0027`。2026-12-28 M59 的 ACDB/voice 结论与 `0033a`/`0033b` 补丁见 [`audio-voice-offline-prep.md`](audio-voice-offline-prep.md)，本文 §3.5/§4.4/§4.5 的 `VoiceCall.conf`/`voice.toml` 草稿应以该文与 `0033b` 为准（历史模板）。v6 真机 bringup 目前跳过 `audio-codec`：触发 WCD9395 codec 会使 deferred `wcd939x-usbss` 重探并清空 USB-C 开关，导致 USB-C 外置 SSD 根断开，因此音频尚未在 extroot 真机启用，见 [`extroot-v6-bringup.md`](extroot-v6-bringup.md) §4.4 与 [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)。
 
 范围：WCD939x（SoundWire，swr1/swr2 + RX/TX macro）、两颗 TFA9865 扬声器功放、
 `qcom,kaanapali-sndcard`（`sound/soc/qcom/sc8280xp.c`）、AudioReach topology、
@@ -35,9 +37,9 @@ PCM 编号（前端流顺序 = topology 中 `STREAM_SG_PCM_ADD` 顺序）：
 
 ## 2. 当前状态
 
-### 内核（linux-perpetua `e82798fd6`，本审计基线；当前 `plk110` HEAD `55c180ba5` 已合入 `0018`/`0020`/`0022`）
+### 内核（linux-perpetua `e82798fd6`，v7.3 期审计基线；当时 `plk110` HEAD `55c180ba5` 已合入 `0018`/`0020`/`0022`；当前 v7.4 基线 HEAD `96936b752`，见 [`v74.md`](v74.md) Part 1）
 
-> 以下 §2/§3 中“当前 mainline DTS 缺失/没有”等表述均指 `e82798fd6` 审计基线；对应内核改动已由 `patches/0018-audio.patch` 补上并合入当前本地 `plk110` 分支（`c9c2de066`），尚未真机验证。
+> 以下 §2/§3 中“当前 mainline DTS 缺失/没有”等表述均指 `e82798fd6` 审计基线；对应内核改动已由 `patches/0018-audio.patch` 补上并合入 v7.3 期本地 `plk110` 分支（`c9c2de066`），并随补丁移植到当前 v7.4 基线（见 [`v74.md`](v74.md) Part 1）；尚未真机验证。
 
 - `kaanapali-oneplus-infiniti.dts` 的 `sound` 节点已有：
   - `speaker-playback-dai-link`：`PRIMARY_MI2S_RX` ↔ `speaker_top`/`speaker_bottom`（I2C0 0x34/0x35，复位 GPIO 2/160，`nxp,sense-slot` 0/1）；
@@ -674,7 +676,7 @@ dp-dai-link {
 /usr/share/alsa/ucm2/Qualcomm/kaanapali/OnePlus-15/HiFi.conf
 ```
 
-当前官方 `userdata.img` 中没有 OnePlus 15/`infiniti` 的 topology 或 UCM；`phonewave/devices/infiniti` 也还没有音频配置。需要补：
+审计快照 `denial-mobile-2026.12.20` 的 `userdata.img` 中没有 OnePlus 15/`infiniti` 的 topology 或 UCM；`phonewave/devices/infiniti` 也还没有音频配置（当前发布与 phonewave 状态以官方渠道/最新仓库为准）。需要补：
 
 1. `devices/infiniti/audio/topology/OnePlus-15.m4`：固定前端流顺序（例如 `hw,0` Speaker / `hw,1` DisplayPort / `hw,2` Capture），加入 `DISPLAY_PORT_RX_0` 设备子图与 mixer/route；
 2. `devices/infiniti/boot/build-boot.sh`：用 `m4` + `alsatplg` 生成 `OnePlus-15-tplg.bin` 并放入 boot tail 的 `firmware/qcom/kaanapali/`；

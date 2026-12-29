@@ -1,16 +1,18 @@
 # 快充协议审计：有线 / 无线 / 反向充电（OnePlus 15 / PLK110）
 
-最后更新：2026-12-25
+最后更新：2026-12-29（补充 v7.4 基线说明；原审计日期 2026-12-25）
+
+> **基线说明（2026-12-29）**：本文原始审计输入为 `perpetua/v7.3`（HEAD `18f06e51`，2026-12-25）。当前项目内核基线已于 2026-12-27 迁移到 `denialwm/linux-perpetua` `perpetua/v7.4`（kernel `7.4.0`；补丁基线与 v7.4 新增的 `qcom_battmgr` 提交见 [`v74.md`](v74.md) Part 1）。下文 `perpetua/v7.3` 的提交号、行号与摘录保留为当时审计证据；在 v7.4 树落地补丁前需按 v7.4 原文重新核对行号。
 
 适用范围：OnePlus 15（PLK110 / infiniti，SM8850 / kaanapali），mainline linux-perpetua + phonewave boot tail。
 
 审计输入（只读）：
 
-- `denialwm/linux-perpetua` `perpetua/v7.3`，HEAD `18f06e51`（2026-12-24，公共仓库临时浅克隆；本机没有 WSL 共享树）。
+- `denialwm/linux-perpetua` `perpetua/v7.3`（历史审计基线），HEAD `18f06e51`（2026-12-24，公共仓库临时浅克隆；本机没有 WSL 共享树）。
 - `denialwm/phonewave` `main`，HEAD `01f2aba`（公共仓库临时克隆）。
 - `OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850`，分支 `oneplus/sm8850_b_16.0.0_oneplus_15`，用于核对 stock 充电 DT 与 `oplus_chg_v2` 驱动接口（公共 OSS 源码）。
 - 真机只读取证：PLK110 / OP611FL1，Android 17（`CP2A.260605.016`），stock 内核 `6.12.81-android16-6`，KSU `su` 下读取 `/sys/class/power_supply`、`/sys/class/oplus_chg`、`/sys/class/oplus_mms`、`/sys/firmware/devicetree/base`、`/sys/bus/i2c/devices` 与 `dmesg`；未插快充头（仅 USB SDP 5 V/0.5 A），未修改充电状态。
-- 本地 `notes/hardware.md` Part 2 基于更早的树写成；其中“SuperVOOC/旁路未实现、NU1669 固件可能需主机下发”的结论已部分过时：当前 `perpetua/v7.3` 已合入 `qcom_battmgr` 的 Kaanapali 电池/口温/OTG/限充（PR #102）与 NU1669 收发（PR #163），`FEATURES.md` 的 infiniti 段已记录 2026-12-14 与 2026-12-21 的真机结果。`HARDWARE_ADAPTATION.md` 已按当前状态更新；本文充电结论以 `notes/fastcharge.md` 与本条为准。
+- 本地 `notes/hardware.md` Part 2 基于更早的树写成；其中“SuperVOOC/旁路未实现、NU1669 固件可能需主机下发”的结论已部分过时：审计时 `perpetua/v7.3` 已合入 `qcom_battmgr` 的 Kaanapali 电池/口温/OTG/限充（PR #102）与 NU1669 收发（PR #163）；当前 v7.4 基线继承该系列并另有 `qcom_battmgr` 更新（见 [`v74.md`](v74.md) Part 1），`FEATURES.md` 的 infiniti 段已记录 2026-12-14 与 2026-12-21 的真机结果。`HARDWARE_ADAPTATION.md` 已按当前状态更新；本文充电结论以 `notes/fastcharge.md` 与本条为准。
 
 ## 1. 结论摘要
 
@@ -38,7 +40,7 @@
 本轮改动：
 
 - `patches/0021-phonewave-phone-charge.patch`：phonewave `tools/phone-charge` 只读诊断脚本（主机经 SSH 调用，或 `--local`；打印所有 power_supply 的协议/电压/电流/限值、`charge_behaviour`/阈值、NU1669 TX 状态、充电热区与 cooling device、模块和 charger 日志；`SECONDS` 参数每秒输出一行紧凑采样），并在根 README 的 `tools/` 列表登记。
-- 未提交内核 `0021` 补丁：当前 `perpetua/v7.3` 的 OnePlus 15 DTS、`devices/infiniti/kernel.config` 与 defconfig 对已实现的 PD / NU1669 / 旁路 / 限充 / 口温限流已完整，未发现可离线验证且安全的 DTS/config 缺口；其余协议的驱动实现需要真实充电器、固件握手与温控闭环，详见 §4–§7。
+- 未提交内核 `0021` 补丁：审计时 `perpetua/v7.3` 的 OnePlus 15 DTS、`devices/infiniti/kernel.config` 与 defconfig 对已实现的 PD / NU1669 / 旁路 / 限充 / 口温限流已完整，未发现可离线验证且安全的 DTS/config 缺口（v7.4 树 DTS/config 有上游差异，落地前按 [`v74.md`](v74.md) Part 1 重新核对）；其余协议的驱动实现需要真实充电器、固件握手与温控闭环，详见 §4–§7。
 
 校验：`phone-charge` 通过 `sh -n`；在临时伪造 sysfs 根（`PHONE_CHARGE_ROOT`）上验证了快照与逐秒模式，输出与真机字段一致；补丁在干净的 phonewave `main`（`01f2aba`）上 `git apply --check` 通过，脚本在应用后 `sh -n` 通过。未做内核整编，未在真机 mainline 镜像上复测充电协议（当前手机运行 stock Android，且只接了 USB SDP）。
 
@@ -90,7 +92,7 @@ stock 快充不是单个内核驱动完成的，而是 **AP 主机策略 + SoCCP
 
 ## 3. mainline + phonewave 覆盖情况
 
-### 3.1 内核（linux-perpetua `perpetua/v7.3`）
+### 3.1 内核（linux-perpetua `perpetua/v7.3` 历史审计基线；当前基线 `perpetua/v7.4`）
 
 - **DT**（`arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`）：
   - `pmic_glink` 节点 335–401：`compatible = "oneplus,kaanapali-pmic-glink", "qcom,kaanapali-pmic-glink", "qcom,pmic-glink"`；`monitored-battery = <&battery>`、`oneplus,series-cells = <2>`、`oneplus,wireless-receiver = <&wls_rx>`、`oneplus,wall-input-limit-microamp = <2000000>`、`oneplus,pd-9v-input-limit-microamp = <2000000>`、`oneplus,input-current-limits-microamp = <1500000 900000 500000 0>`、`wls_boost` 5–7 V / 0.5–1.5 A，USB-C connector graph。
@@ -146,7 +148,7 @@ stock 快充不是单个内核驱动完成的，而是 **AP 主机策略 + SoCCP
 
 ### 4.1 已由上游覆盖，不需要改
 
-- mainline 已实现的 PD 固定 9 V/2 A（18 W 预算）、充电使能/输入限流、连接器热限流、旁路与限充、OTG boost、无线接收计数、NU1669 RX/TX、`wls-boost`、BCL 和充电基础配置均已在 `perpetua/v7.3` 与 `devices/infiniti/kernel.config` 中；stock 的 PD/QC 12 V（36 W、3 A ICL）尚未实现。OnePlus 15 DT 的 `oneplus,*` 属性与 `Documentation/devicetree/bindings/soc/qcom/qcom,pmic-glink.yaml` 一致（`qcom,pmic-glink.yaml:103-135,147-190,243-262`），未发现可离线修正的 DTS/配置错误。
+- mainline 已实现的 PD 固定 9 V/2 A（18 W 预算）、充电使能/输入限流、连接器热限流、旁路与限充、OTG boost、无线接收计数、NU1669 RX/TX、`wls-boost`、BCL 和充电基础配置均已在审计基线 `perpetua/v7.3` 与 `devices/infiniti/kernel.config` 中（v7.4 基线保留这些驱动并在 `qcom_battmgr` 上另有更新，见 [`v74.md`](v74.md) Part 1）；stock 的 PD/QC 12 V（36 W、3 A ICL）尚未实现。OnePlus 15 DT 的 `oneplus,*` 属性与 `Documentation/devicetree/bindings/soc/qcom/qcom,pmic-glink.yaml` 一致（`qcom,pmic-glink.yaml:103-135,147-190,243-262`），未发现可离线修正的 DTS/配置错误。
 - `devices/infiniti/kernel.config` 的 `CONFIG_CHARGER_NU1669=m`、`SENSORS_QCOM_SPMI_BCL=m`、`QCOM_SPMI_ADC5_GEN3=m` 与 defconfig 的 `BATTERY_QCOM_BATTMGR=m`、`QCOM_PMIC_GLINK=m`、`UCSI_PMIC_GLINK=m` 已在最终配置中；`FEATURES.md` 的 infiniti 行为 `devices-4`、`devices-19` 提供了真机证据。
 - 可选的“安全加固”改动（例如把 BCL 从 `=m` 改为 `=y` 以在救援/早启阶段生效，或为 `qcom-battmgr-charge` 填一组电池温度降流表）目前没有安全的本地验证路径：BCL 阈值沿用 bootloader，改动可能在 rootfs 前改变热管理行为；电池温度源只在固件 gauge 内，主线的 `case_temp`/`skin_temp` 不是电池本身温度，直接映射会误触发或漏触发。本轮不改。
 
@@ -323,7 +325,7 @@ echo 80 > /sys/class/power_supply/qcom-battmgr-bat/charge_control_end_threshold
 
 ## 8. 开放问题与已知不一致
 
-1. **本地文档/树基线**：`notes/hardware.md` Part 2 基于更早基线，称 NU1669 固件需主机下发、SuperVOOC/旁路未实现（已加注指向本文）；当前公共 `perpetua/v7.3` 已合入 NU1669 与 Kaanapali battery manager 支持（`FEATURES.md` 有真机记录），`HARDWARE_ADAPTATION.md` 已同步当前状态。本地 `plk110` 分支当前 HEAD 为 `55c180ba5`（含 `0017a`/`0018`/`0020`/`0022`，基于 `e82798fd6`）；快充协议缺口（PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC、电池温度降流）与本文结论一致，仍待驱动/固件与真机。
+1. **本地文档/树基线**：`notes/hardware.md` Part 2 基于更早基线，称 NU1669 固件需主机下发、SuperVOOC/旁路未实现（已加注指向本文）；公共 `perpetua/v7.3` 已合入 NU1669 与 Kaanapali battery manager 支持（`FEATURES.md` 有真机记录；当前基线 `perpetua/v7.4` 继续包含，见 [`v74.md`](v74.md) Part 1），`HARDWARE_ADAPTATION.md` 已同步当前状态。当时本地 `plk110` 分支 HEAD 为 `55c180ba5`（v7.3 分支，含 `0017a`/`0018`/`0020`/`0022`，基于 `e82798fd6`；当前 v7.4 基线 HEAD 为 `96936b752`）；快充协议缺口（PD/QC 12 V、PPS、UFCS、SuperVOOC、AirVOOC、电池温度降流）与本文结论一致，仍待驱动/固件与真机。
 2. **本机不是快充现场**：真机当前是 stock Android 17（`CP2A.260605.016`）且仅接 USB SDP（5 V/0.5 A，`battery/current_now` 约 200–500 mA），没有 PD/PPS/UFCS/120 W/AirVOOC 充电器。协议动态行为、温升与功率上限均未在 mainline 上复测。
 3. **`cps4061.bin` / `qcom,wireless-fw-name`**：stock `battery_charger` 有 `qcom,wireless-fw-name = "cps4061.bin"`，`pmic-glink-debug` I2C 上有 `cps4061@30`（`qcom,i2c-pmic`），但 OSS 树与主线都没有对应 Nuvolta 之外的驱动；当前主线用 NU1669，未加载该固件。若后续 AirVOOC 或无线充电异常，需确认 CPS4061 是否是充电固件侧的另一颗控制器（本机 NU1669 固件 `0x7d` 正常识别）。
 4. **固件 SDAM 限充**：PR #102 记录 OnePlus 15 的 SoCCP 固件把 `0x48` 限充写入 SDAM，`qcom_battmgr` 仅在启动时告警；若用户之前在 stock 设置过限充，mainline 可能停在低电量。需要在 stock 清除或在主线做受控清理。
@@ -351,7 +353,7 @@ echo 80 > /sys/class/power_supply/qcom-battmgr-bat/charge_control_end_threshold
 
 审计输入（只读）：
 
-- mainline `linux-perpetua` `perpetua/v7.3`（HEAD `18f06e51`）：`drivers/power/supply/qcom_battmgr.c`、`drivers/power/supply/nu1669-charger.c`。
+- mainline `linux-perpetua` `perpetua/v7.3`（历史审计基线，HEAD `18f06e51`；当前基线为 `perpetua/v7.4`）：`drivers/power/supply/qcom_battmgr.c`、`drivers/power/supply/nu1669-charger.c`。
 - stock OSS：`OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850` 分支 `oneplus/sm8850_b_16.0.0_oneplus_15`（`oplus-chg-24831.dtsi`、`oplus_hal_adsp.c`、`oplus_pmic_glink_id.h`）。
 - mainline DT：`arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`。
 - 既有笔记/补丁：`notes/fastcharge.md`、`notes/phonewave-offline-check.md`、`patches/0021-phonewave-phone-charge.patch`；本地 `Project/kernel_common-6.12.81-android16-6/drivers/power/supply/power_supply_core.c:1503-1558`（thermal zone 机制）。
@@ -365,7 +367,7 @@ echo 80 > /sys/class/power_supply/qcom-battmgr-bat/charge_control_end_threshold
 
 ### 1. PD 12 V 请求路径（`qcom_battmgr_oplus_pd_9v` 扩展）
 
-#### 1.1 现状（`perpetua/v7.3` 行号来自既有审计）
+#### 1.1 现状（`perpetua/v7.3` 历史审计行号；v7.4 树需复核）
 
 - `qcom_battmgr.c:4392-4394`：`OPLUS_PD_9V_LIMIT_MA 1500`（offer 读不到时的保守回退）、`OPLUS_PD_9V_MAX_MA 3000`（上限）、`OPLUS_PD_9V_MIN_UV 7500000`（判定“已升到 9 V”的 VBUS 下限）。
 - `qcom_battmgr.c:4439`：`OPLUS_VBUS_VALID_UV 4500000`（有效 5 V 源下限）。
@@ -553,7 +555,7 @@ echo 80 > /sys/class/power_supply/qcom-battmgr-bat/charge_control_end_threshold
 
 ### 4. 开放问题与已知不一致
 
-1. 本机没有 WSL 内核树：`qcom_battmgr.c`/`nu1669-charger.c` 行号与片段来自既有只读审计摘录，落地补丁前需在 `perpetua/v7.3` 原文核对（尤其是 `pd_5v()`、`follow_policy()`、`hold_worker()` 的完整实现）。
+1. 本机没有 WSL 内核树：`qcom_battmgr.c`/`nu1669-charger.c` 行号与片段来自既有只读审计摘录（v7.3 基线），落地补丁前需在 `perpetua/v7.4`（原 v7.3 审计）原文核对（尤其是 `pd_5v()`、`follow_policy()`、`hold_worker()` 的完整实现）。
 2. `devm_thermal_of_cooling_device_register(dev, 0, ...)` 在现有树中的第二参数语义（`np` vs id）需在目标内核核对；两份 cooling device 共用同一 DT 节点的绑定/互斥问题会直接影响 §2 A2。
 3. `qcom,charge-current-limits-microamp` 与 `oneplus,input-current-limits-microamp` 的互斥是设计刻意还是历史限制；若要在 §2 中同时保留连接器输入链与电池温度充电链，需要先决定 A1（驱动内策略）还是重构 cooling device 绑定（A2）。
 4. Kaanapali 固件对非零 `BATT_CHG_CTRL_LIM`、`BATT_CHG_CTRL_LIM_MAX` 的可读性/可写性未验证；若固件只支持 0（hold），§2 需要改用电源输入限流或 firmware property 其他路径（仍需真机）。
@@ -563,7 +565,7 @@ echo 80 > /sys/class/power_supply/qcom-battmgr-bat/charge_control_end_threshold
 
 ### 5. 参考索引
 
-- mainline `linux-perpetua` `perpetua/v7.3` `drivers/power/supply/qcom_battmgr.c`：`2387-2399`（usb type 映射）、`2425`（host charging）、`3499-3570`（apply charge limit / hold resend 注释）、`3654-3671`（charge cooling set state）、`3683-3760`（charge limit cooling device）、`3749`（wls boost allowed）、`4349`（input limit）、`4382`（input steps）、`4392-4439`（PD 9V 常量/PDO 解析/valid VBUS）、`4455`（pd_5v）、`4466-4529`（pd_9v）、`4532`（cool input）、`4626-4677`（input limit init 与互斥）、`4679-4788`（ramp input）、`4791`（charging worker）、`5014`（wls boost init）、`5424-5432`（DT 输入预算 clamp）。
+- mainline `linux-perpetua` `perpetua/v7.3`（历史审计基线；当前 v7.4 行号需复核）`drivers/power/supply/qcom_battmgr.c`：`2387-2399`（usb type 映射）、`2425`（host charging）、`3499-3570`（apply charge limit / hold resend 注释）、`3654-3671`（charge cooling set state）、`3683-3760`（charge limit cooling device）、`3749`（wls boost allowed）、`4349`（input limit）、`4382`（input steps）、`4392-4439`（PD 9V 常量/PDO 解析/valid VBUS）、`4455`（pd_5v）、`4466-4529`（pd_9v）、`4532`（cool input）、`4626-4677`（input limit init 与互斥）、`4679-4788`（ramp input）、`4791`（charging worker）、`5014`（wls boost init）、`5424-5432`（DT 输入预算 clamp）。
 - `nu1669-charger.c`：`45-101`（寄存器/常量）、`103-133`（state/stop）、`263-286`（tx_stop）、`289-350`（tx_start）、`418-458`（tx_poll/tx_lost/tx_supply_event）、`480-568`（tx sysfs）、`607-672`（RX props/log_link）、`744-840`（probe）。
 - mainline DT `arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts`：`282-315`（battery/case_temp/thermistors）、`335-401`（pmic_glink、输入预算、wls_boost）、`583-660`（usb-conn 热区）、`1615-1629`（wls_rx）、`1755`（wls_therm IIO label）、`1037-1050`/`2112-2122`（BCL）。
 - `power_supply_core.c:1503-1558`（POWER_SUPPLY_PROP_TEMP 自动 tripless thermal zone，`qcom-battmgr-bat`）。

@@ -165,6 +165,35 @@ DSC 控制位逐位对账；`dpu_hw_dsc_1_2.c` 在主线里比 vendor 少了 fea
 
 ---
 
+## 2026-12-29 v6-nodp extroot bringup：首次进入 Denial OOBE 与剩余问题
+
+背景：v6-nodp 内核（`boot-debug-extroot-v6-nodp.img`，`0039` 禁用 `mdss_dp0`）+ `init_boot-extroot-earlylog.img`（`fb1f9af7…`）+ 自定义 udev probe rootfs（外置 USB SSD 根）首次进入 Denial OOBE/桌面。完整记录见 `notes/extroot-v6-bringup.md` §4；用户态改动见 `rootfs/extroot-udev/README.md`。
+
+### 坑 1：`mdss_dp0` / `aux_bridge` deferred 阻塞 `msm_drm` 绑定
+
+- 现象：M91/M92 真机（自定义 udev probe 跳过 `audio-codec`）可进 `graphical.target`、Denial 启动，但**没有 `/dev/dri`**；`msm_drm` component master 始终不绑定。
+- 线索：`/sys/kernel/debug/devices_deferred` 中 `9ad2000.displayport-controller` deferred、`aux_bridge` deferred（`failed to acquire drm_bridge`），其余显示组件（msm-mdss、msm_dpu、msm_dsi、msm_dsi_phy、dispcc、adreno、gmu、qcom-qmp-combo-phy）均已绑定。`mdss_dp0` 在板级 DTS 为 `status = "okay"`，其 controller 与 aux bridge 依赖没就绪，阻塞整个 component master。
+- 临时 workaround：补丁 `0039-disable-mdss-dp0-drm-bind.patch` 只把 `&mdss_dp0` 覆盖为 `status = "disabled"`（v6 = v5d `f58332f47` + `0039`，提交 `24acf19e0`）。之后 `msm_drm` 只等 DSI+DPU 组件，`[drm] Initialized msm 1.13.0`、`msmdrmfb`、`/dev/dri/card0`、`renderD128` 出现，Denial 接管 DSI-1。
+- 副作用与后续：DisplayPort 与 DP 音频当前不可用（板级 `dp-dai-link` 仍引用该 sound-dai）。这是临时诊断变体，后续需查清 `aux_bridge`/DP deferred 依赖并恢复 `mdss_dp0`（或正式延迟/隔离 DP）；不要把它当作最终修复。
+- 参考：`notes/extroot-v6-build.md`、`notes/extroot-v6-bringup.md` §4.6。
+
+### 坑 2：`audio-codec` udev trigger → `wcd939x-usbss` 重置 USB-C 开关 → 断开 USB-C SSD 根
+
+- 现象：标准 `systemd-udev-trigger` coldplug 触发 `platform` 设备 `audio-codec` 时系统日志随之中断/挂起，疑似内核死锁。
+- 根因（M86 只读调查）：触发 `audio-codec`（`qcom,wcd9395-codec`）会使 `snd_soc_wcd939x` 探测 WCD9395 codec、注册 typec mux/switch 并操作 reset GPIO，完成 component master 注册；此前 deferred 的 `wcd939x-usbss`（`3-000e`）因此重新 probe，其 `wcd939x_usbss_set` 先清空 USB-C 开关（`SWITCH_SETTINGS_ENABLE=0x80` 关闭含 DNL/DPR D+/D- 的开关）再重建。外置 SSD 根（RTL9210B，`usb1-1`/`/dev/sdg4`）走 USB-C 高速数据线，SSD 被断开导致所有落盘日志停止——不是内核死锁或 panic。
+- 当前 workaround：rootfs mask `systemd-udev-trigger.service`，由 `/usr/local/sbin/extroot-udev-probe.sh` 逐项触发平台设备并记录 `SKIP_P audio-codec (known hang)`，随后按子系统触发其余设备（约 120 s）。代价：音频未启用（`wcd939x-usbss` 保持 deferred）；仅 mask trigger（不跑 probe）时系统不冻结但 DRM/Denial 不加载。
+- 教训：外置 USB-C SSD 根场景下，常规 udev coldplug 的任意 codec/USB-C switch 重配置都可能断根；长期需在保持 USB-C SSD 根在线的前提下安全 probe/隔离 WCD9395 USBSS（M86 建议跳过 audio-codec uevent 或黑名单 `snd-soc-wcd939x`），恢复后再验证音频拓扑/UCM。不要用普通写盘日志判断是否“挂死”。
+- 参考：`notes/extroot-v6-bringup.md` §4.4–§4.5、`rootfs/extroot-udev/README.md`。
+
+### 坑 3：v6 显示剩余问题（颜色映射、开机动画、165 Hz）
+
+- **颜色映射**：进入 Denial 后 UI 可辨认但颜色只剩紫/黑/绿，灰度图正常；不是 v3/v4 的彩色条纹/花屏。日志：Denial 扫描输出 `XR30` Linear（overlay `AR24` Linear），DSI DSC `native_422=1 bpc=10`（`convert_rgb=0`），无 DPU/DSI 错误或 frame timeout。v3（`0031-dpu` 禁 10-bit UBWC）与 v4（`0037-01` 全 RGB 强制 LINEAR + `0037-02`）真机仍花屏，v6 只多禁 `mdss_dp0`。灰度正常提示 RGB 通道位序/10-bit 打包、DSC 4:2:2 色度转换或 DPU 扫描格式配置方向；根因未定位，需做 8-bit `XR24`/DSC 4:2:2 vs RGB 4:4:4/DPU CSC A/B 并采 `/sys/kernel/debug/dri/0/{state,kms}`。
+- **开机动画**：`simplefb` 注册 `a8r8g8b8 1272x2772x32`（0.27 s）→ AD296 probe（0.38 s）→ `msmdrmfb`（0.45 s）；`boot-animation` 经 fbdev 绘制。真机现象：起始花屏、播放结束停在末帧不再推进，单按电源键灭屏再亮后正常重绘进入 OOBE。疑与首次 compositor modeset/交接相关，需补 boot-animation/fbdev 到首次 atomic commit 的日志（参考 `notes/boot-animation-transition.md`、`notes/display-community-survey-2.md`）。
+- **165 Hz 缺失**：Denial 显示设置只读到 60–144 Hz；`0022` 已实现 165 Hz compensation 切换规则，但当前模式表/panel 时序未暴露 165 Hz。需真机 `modetest`/导出 `/sys/class/drm/card0-DSI-1/modes`，核对 AD296 165 Hz timing 与 panel `num_timings`。
+- 参考：`notes/extroot-v6-bringup.md` §4.1–§4.3、§5 下一步优先级。
+
+---
+
 ## 附录：rescue shell DSC 调试命令（0015 调试构建，历史）
 
 > 以下参数与 `dpu-dscN` 打印只存在于 0015 开发调试构建（kernel `#10`/`#16`）；最终整理后的镜像已移除这些临时 `module_param` 和日志，显示配置固定为验证通过的组合。保留作为当时 rescue 调试手段的记录。

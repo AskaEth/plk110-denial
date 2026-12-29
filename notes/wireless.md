@@ -1,6 +1,8 @@
 # 无线适配审计：Wi-Fi / 蓝牙 / NFC（WCN7860 + SN220T）
 
-最后更新：2026-12-25
+最后更新：2026-12-29（补充 v7.4 基线说明；原审计日期 2026-12-25）
+
+> **基线说明（2026-12-29）**：本文原始审计基于 v7.3 期 `linux-perpetua`（HEAD `e82798fd6`）与本地 `7.3.10` 发布产物；当前内核基线为 `perpetua/v7.4`（kernel `7.4.0`，见 [`v74.md`](v74.md) Part 1，其中还包含 WCN7860/hci_qca 上游修复）。文中 `releases/local-infiniti/.../7.3.10/` 等路径为历史发布产物证据。
 
 > 本文件合并原 `notes/wireless.md`（Wi-Fi/蓝牙/NFC 审计）与 `notes/wifi-hotspot.md`（Wi-Fi 热点补丁 `0028` 离线验证，见 Part 2；原文件内容完整保留）。
 
@@ -62,7 +64,7 @@
 
   - 与 slot A 的 `modem_a` 对比：amss/aux/m3 哈希不同（slot A `amss20.bin` `da656a1a...`、`aux_ucode.elf` `8f658451...`、`phy_ucode20.elf` `871a9918...`），说明 tail 的 Wi-Fi 固件取自 slot B。
   - stock `image/peach/` 还有按板型命名的 `bdwlan.e01..e49`（多数 125420 字节，内容各不相同）与 `bdwlan.elf`；tail 只用通用 `bdwlan.elf`。`board-2.bin` 未打包，驱动回退 API1 后使用该通用 BDF，射频参数是否为 PLK110 本机校准值未知（见 §6）。
-- 配置/自动加载（`build-infiniti/.config` 与 `releases/local-infiniti/daily/modules-root/lib/modules/7.3.10/`）：
+- 配置/自动加载（历史发布产物 `build-infiniti/.config` 与 `releases/local-infiniti/daily/modules-root/lib/modules/7.3.10/`）：
   - `CONFIG_ATH12K=m`、`CONFIG_ATH_REG_DYNAMIC_USER_REG_HINTS=y`、`CONFIG_CFG80211=m`、`CONFIG_MAC80211=m`、`CONFIG_ATH12K_DEBUG/DEBUGFS=y`；
   - `CONFIG_POWER_SEQUENCING_QCOM_WCN=y`、`CONFIG_PCI_PWRCTRL_PWRSEQ=y`、`CONFIG_QCOM_AOSS_QMP=y`、`CONFIG_MHI_BUS=m`、`CONFIG_MHI_BUS_PCI_GENERIC=m`、`CONFIG_QRTR=y`、`CONFIG_QRTR_MHI=m`、`CONFIG_PCIEPORTBUS=y`、`CONFIG_HOTPLUG_PCI_PCIE=y`、`CONFIG_QCOM_QMI_HELPERS=y`；
   - `drivers/pci/pwrctrl/pci-pwrctrl-pwrseq.c:50,127`：匹配 `pci17cb,110e`，以 `target="wlan"` 取 pwrseq，并通过 `vddaon-supply` 与 PMU 节点配对（`pwrseq-qcom-wcn.c` 的 match）；`wifi@0` 有 `vddaon-supply`，可配对；

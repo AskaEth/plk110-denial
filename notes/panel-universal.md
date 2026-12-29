@@ -1,5 +1,7 @@
 # OnePlus 15 面板运行时识别与区域 prjname 说明
 
+最后更新：2026-12-29（补日期行与 v6 真机结论指针；原 M25 说明）
+
 对应补丁：`patches/0020-panel-universal.patch`（基于 `linux-perpetua` 提交 `e82798fd6`，已包含 `0001`–`0015` 的本地 `plk110` 状态）。补丁只修改内核面板驱动、设备树与两个 binding，不包含固件、设备数据或真机序列号。
 
 ## 1. 目标
@@ -105,7 +107,7 @@ panel-name-string {
 
 ## 6. 安全与回归注意
 
-- AD296 为当前唯一真机验证过的面板；本补丁不改变 AD296 的 DSC/时序/初始化数值，仅改变识别入口。仍建议在 AD296 真机回归一次开机、刷新率切换、AOD/亮度。
+- AD296 为当前唯一真机验证过的面板（2026-12-29 v6 bringup 再次在真机确认 `panel model: AD296` 与 DSI-1 接管，见 [`extroot-v6-bringup.md`](extroot-v6-bringup.md)；该次同时观察到颜色映射异常、开机动画花屏停末帧与 165 Hz 缺失——165 Hz 是 `AA601_MODE(165,2796)` vsync_start < vdisplay 被 DRM mode validation 剪掉，与识别入口无关）；本补丁不改变 AD296 的 DSC/时序/初始化数值，仅改变识别入口。仍建议在 AD296 真机回归一次开机、刷新率切换、AOD/亮度。
 - AA601 路径数值保持原样，但新增了运行时识别分支与 AC180 代码，建议在 AA601 真机回归。
 - **AC180 尚未真机验证**：模式、DSC 与 on-command 均转写自厂商 DTBO 与 Freak 参考驱动；若出现无法点亮/花屏，优先核对 AC180 的链路速率（1016.8 vs 1012 Mbps）、on-command 顺序及供电时序。
 - 如果 bootloader 不传 `msm_drm.dsi_display0=`，`oneplus,panel-name` 缺失，驱动会打印 `missing oneplus,panel-name, using the compatible string` 告警后按 compatible 回退；通用 DT 的 compatible 以 `oneplus,infiniti-ad296` 开头，故 AC180 设备在缺少该命令行词时会被当作 AD296 初始化（会失败）。AC180 必须依赖 `oneplus,panel-name`（或单独声明 `oneplus,infiniti-ac180` 的板级 compatible）；正常 OnePlus 15 bootloader 均会传入该词，真机首次启动应检查 dmesg `panel model: ...`。

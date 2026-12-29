@@ -10,6 +10,7 @@ touched.
 import argparse
 import gzip
 import hashlib
+import io
 import json
 import os
 import platform
@@ -886,28 +887,169 @@ def test_readback_failure_rollback(binary, tmp, label):
     print("PASS %s: read-back failure rolls back GPT exactly" % label)
 
 
-def parse_newc(cpio):
-    out = {}
-    i = 0
-    while i + 110 <= len(cpio):
-        if cpio[i:i + 6] != b"070701":
-            raise AssertionError("bad cpio magic at %d" % i)
-        fields = [int(cpio[i + 6 + 8 * k:i + 6 + 8 * (k + 1)], 16)
-                  for k in range(13)]
-        mode = fields[1]
-        size = fields[6]
-        rdevmajor = fields[9]
-        rdevminor = fields[10]
-        namesize = fields[11]
-        name_start = i + 110
-        name = cpio[name_start:name_start + namesize - 1].decode()
-        data_start = (name_start + namesize + 3) & ~3
-        data = cpio[data_start:data_start + size]
-        out[name] = (mode, data, rdevmajor, rdevminor)
-        if name == "TRAILER!!!":
-            break
-        i = (data_start + size + 3) & ~3
+LZ4_LEGACY_MAGIC = b"\x02\x21\x4c\x18"
+
+
+def lz4_executable():
+    return os.environ.get("LZ4") or shutil.which("lz4") or "lz4"
+
+
+def run_lz4_decode(data):
+    return subprocess.run([lz4_executable(), "-dc"], input=data,
+                          capture_output=True)
+
+
+def lz4_legacy_decompress(ramdisk):
+    assert ramdisk[:4] == LZ4_LEGACY_MAGIC, (
+        "expected LZ4 legacy first4 02214c18, got %s"
+        % ramdisk[:4].hex())
+    proc = run_lz4_decode(ramdisk)
+    assert proc.returncode == 0, (
+        "lz4 -dc failed rc=%d: %s"
+        % (proc.returncode, proc.stderr.decode(errors="replace")))
+    return proc.stdout
+
+
+def lz4_legacy_compress(data, tmp, name="ramdisk.cpio"):
+    src = os.path.join(tmp, name)
+    dst = src + ".lz4"
+    with open(src, "wb") as f:
+        f.write(data)
+    proc = subprocess.run([lz4_executable(), "-q", "-f", "-l", "-12",
+                           "--favor-decSpeed", src, dst],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    with open(dst, "rb") as f:
+        out = f.read()
+    assert out[:4] == LZ4_LEGACY_MAGIC, out[:4].hex()
     return out
+
+
+def gzip_bytes(data):
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0,
+                       compresslevel=9) as gz:
+        gz.write(data)
+    return buf.getvalue()
+
+
+def newc_entry(name, mode, data=b"", ino=0, rdevmajor=0, rdevminor=0):
+    namesize = len(name.encode()) + 1
+    fields = [ino, mode, 0, 0, 1, 0, len(data), 0, 0,
+              rdevmajor, rdevminor, namesize, 0]
+    hdr = b"070701" + b"".join(b"%08x" % f for f in fields)
+    out = hdr + name.encode() + b"\0"
+    out += b"\0" * ((-len(out)) & 3)
+    out += data
+    out += b"\0" * ((-len(data)) & 3)
+    return out
+
+
+def build_newc(entries):
+    blob = bytearray()
+    for ino, e in enumerate(entries, start=1):
+        name, mode, data = e[:3]
+        rdevmajor = e[3] if len(e) > 3 else 0
+        rdevminor = e[4] if len(e) > 4 else 0
+        blob += newc_entry(name, mode, data, ino=ino,
+                           rdevmajor=rdevmajor, rdevminor=rdevminor)
+    blob += newc_entry("TRAILER!!!", 0, b"", ino=0)
+    return bytes(blob)
+
+
+def parse_newc_layers(data):
+    layers = []
+    pos = 0
+    while pos < len(data):
+        if data[pos:pos + 6] != b"070701":
+            if not data[pos:].strip(b"\0"):
+                break
+            raise AssertionError("bad cpio magic at %d" % pos)
+        out = {}
+        i = pos
+        while i + 110 <= len(data):
+            if data[i:i + 6] != b"070701":
+                raise AssertionError("bad cpio magic at %d" % i)
+            fields = [int(data[i + 6 + 8 * k:i + 6 + 8 * (k + 1)], 16)
+                      for k in range(13)]
+            mode = fields[1]
+            size = fields[6]
+            rdevmajor = fields[9]
+            rdevminor = fields[10]
+            namesize = fields[11]
+            name_start = i + 110
+            name = data[name_start:name_start + namesize - 1].decode()
+            data_start = (name_start + namesize + 3) & ~3
+            payload = data[data_start:data_start + size]
+            out[name] = (mode, payload, rdevmajor, rdevminor)
+            i = (data_start + size + 3) & ~3
+            if name == "TRAILER!!!":
+                break
+        else:
+            raise AssertionError("unterminated cpio layer at %d" % pos)
+        layers.append(out)
+        pos = i
+    return layers
+
+
+def parse_newc(cpio):
+    layers = parse_newc_layers(cpio)
+    assert len(layers) == 1, "expected one cpio layer, got %d" % len(layers)
+    return layers[0]
+
+
+def synthetic_vendor_ramdisk(tmp):
+    entries = [
+        ("dev", 0o040755, b""),
+        ("first_stage_ramdisk", 0o040755, b""),
+        ("first_stage_ramdisk/fstab.qcom", 0o100644, b"vendor\n"),
+        ("lib", 0o040755, b""),
+        ("lib/modules", 0o040755, b""),
+        ("lib/modules/vendor.ko", 0o100644, b"VENDOR-MODULE"),
+    ]
+    return lz4_legacy_compress(build_newc(entries), tmp,
+                               "vendor-ramdisk-stream.cpio")
+
+
+def test_lz4_concat_layers(ramdisk, cpio, tmp, label):
+    """Kernel unlz4 must decode vendor_ramdisk00 (LZ4 legacy) immediately
+    followed by this LZ4 legacy recovery ramdisk; a gzip second segment must
+    fail so the M70/M76/M82 black-screen regression stays caught."""
+    assert ramdisk[:4] == LZ4_LEGACY_MAGIC, ramdisk[:4].hex()
+    own_layers = parse_newc_layers(cpio)
+    assert len(own_layers) == 1 and "init" in own_layers[0], label
+    vendor = synthetic_vendor_ramdisk(tmp)
+    combined = vendor + ramdisk
+    decoded = lz4_legacy_decompress(combined)
+    layers = parse_newc_layers(decoded)
+    assert len(layers) == 2, ("%s: expected 2 concatenated cpio layers, "
+                              "got %d" % (label, len(layers)))
+    assert "first_stage_ramdisk/fstab.qcom" in layers[0], label
+    assert "lib/modules/vendor.ko" in layers[0], label
+    assert "init" not in layers[0], label
+    assert "init" in layers[1], label
+    for d in ("dev", "proc", "sys"):
+        assert d in layers[1], "%s: missing %s in second layer" % (label, d)
+    for node, rmaj, rmin in (("dev/console", 5, 1), ("dev/kmsg", 1, 11),
+                             ("dev/null", 1, 3)):
+        mode, data, major, minor = layers[1][node]
+        assert (mode & 0o170000) == 0o020000, (label, node, oct(mode))
+        assert (major, minor) == (rmaj, rmin), (label, node, major, minor)
+        assert data == b"", (label, node)
+
+    # Negative regression: the old gzip ramdisk as second segment must stop
+    # the legacy LZ4 decoder after the vendor layer, never yielding our init.
+    gz = gzip_bytes(cpio)
+    assert gz[:4] == b"\x1f\x8b\x08\x00", gz[:4].hex()
+    proc = run_lz4_decode(vendor + gz)
+    assert proc.returncode != 0, (
+        "%s: lz4 silently decoded a gzip second segment" % label)
+    bad_layers = parse_newc_layers(proc.stdout)
+    assert len(bad_layers) == 1, (label, len(bad_layers))
+    assert "first_stage_ramdisk/fstab.qcom" in bad_layers[0], label
+    assert "init" not in bad_layers[0], label
+    print("PASS %s: LZ4 legacy concatenation with vendor ramdisk decodes both "
+          "cpio layers; gzip second segment rejected" % label)
 
 
 def elf_is_static_aarch64(data):
@@ -1019,8 +1161,11 @@ def verify_image_and_extract(image_path, tmp, avbtool=None):
     assert len(img) % 4096 == 0, "image not page aligned"
     verify_avb_footer(img, image_path, tmp, avbtool)
     ramdisk = img[SECTOR:SECTOR + rsize]
-    cpio = gzip.decompress(ramdisk)
+    assert ramdisk[:4] == LZ4_LEGACY_MAGIC, (
+        "ramdisk is not LZ4 legacy: %s" % ramdisk[:4].hex())
+    cpio = lz4_legacy_decompress(ramdisk)
     files = parse_newc(cpio)
+    test_lz4_concat_layers(ramdisk, cpio, tmp, image_path)
     assert "init" in files, "init missing from initramfs"
     mode, init_bytes, _rmaj, _rmin = files["init"]
     assert (mode & 0o777) == 0o755, oct(mode)

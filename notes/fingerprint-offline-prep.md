@@ -1,12 +1,13 @@
 # PLK110 指纹离线准备（fingerprint-offline-prep）
 
-最后更新：2026-12-28
+最后更新：2026-12-29（修正基线引用：`phonewave-main-migration.md` 为 3 行重定向，内容在 `phonewave-offline-check.md` Part 3）
 
 范围：纯离线只读调查与草稿准备；不连接真机、不刷写、不写 persist、不 `git push`。核对
 `denialwm/phonewave` 上游 `main`（gh-proxy 克隆到 `$TMPDIR` 的临时副本，HEAD
 `b9f1cb97106c1e85574c4fb02c92334f7c575656`，2026-12-28），并在
-`a111eae5a5411f570d7da410e5da78fb593b4150`（`notes/phonewave-main-migration.md` 记录的
-phonewave-main 基线）+ 已有补丁 `0003/0019/0021/0024..0029` 的临时克隆上做应用性与
+`a111eae5a5411f570d7da410e5da78fb593b4150`（`notes/phonewave-offline-check.md` Part 3
+记录的 phonewave-main 基线；`notes/phonewave-main-migration.md` 现为指向该 Part 的 3 行重定向）
++ 已有补丁 `0003/0019/0021/0024..0029` 的临时克隆上做应用性与
 `image/tests/phonewave-tail` 验证。WSL 的 `phonewave-main`/device-vault 未挂载到本
 Termux 工作区，本次使用 gh-proxy 拉取的只读源码副本；本地只读备份可访问
 `$HOME/storage/downloads/PLK110-denial/{backup,vendor-fw}`。

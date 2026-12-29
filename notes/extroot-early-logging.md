@@ -2,6 +2,8 @@
 
 最后更新：2026-12-29
 
+> **真机状态（2026-12-29 v6 bringup）**：`init_boot-extroot-earlylog.img`（SHA-256 `fb1f9af7921ccf6030f81fe6f80d437e97930eb28b6635afe63c320c14d991e4`）已在 v6 真机启动中使用，`logs-b-v6/early-kmsg.log` 为其早期日志输出，见 [`extroot-v6-bringup.md`](extroot-v6-bringup.md) §1 与 §6。
+
 范围：修改 `scripts/initramfs-init-extroot`（extroot 变体）、`scripts/build-init-boot-extroot.sh`（打包静态 `/early-kmsg-reader`），在 WSL 用官方 `init_boot.img` 模板与 `scripts/build-init-boot-extroot.sh` 重建 `init_boot-extroot-earlylog.img`。仅离线构建、静态检查与命名空间/伪造接口模拟；未接触真机、未写设备或 SSD、未刷写，未改动 `init_boot_a` 或当前槽位。
 
 **摘要**

@@ -1,8 +1,10 @@
 # 基带与通话适配说明
 
-最后更新：2026-12-24
+最后更新：2026-12-29（Part 3 补 0029 已合入 phonewave-main 的时效说明；原审计日期 2026-12-24 / Part 3 2026-12-27）
 
 适用范围：OnePlus 15（PLK110 / infiniti，SM8850 / kaanapali），Denial Mobile + Linux Perpetua。
+
+> 时效提示：Part 1 为 2026-12-24 审计；Part 2（M45）与 Part 3（M50）为离线历史记录；当前 0029 状态与 P1/P2 风险见 Part 3 开头与 [`baseband-offline-prep.md`](baseband-offline-prep.md)。
 
 > 本文件合并原 `notes/baseband.md`（Part 1：Denial 基带/通话适配状态）、`notes/baseband-script-audit.md`（Part 2：外部 Droidspaces 基带切换脚本只读审计，M45）与 `notes/dmail-ims-vonr.md`（Part 3：dmail IMS/VoNR 0029 候选补丁）。原文件内容完整保留。
 
@@ -217,6 +219,8 @@ Other observations / doc drift (low):
 
 日期：2026-12-27
 
+> **时效更新（2026-12-28 M60 / 2026-12-29 M98）**：`0029` 已不再是“候选补丁”。它已在 phonewave `main`（`a111eae`）上干净 `git am` 生成提交 `392bb92`，并已包含在 `phonewave-main` 的 `infiniti-main`（`8b505d8`，含 9 个候选补丁）中；`cargo test` 213 passed / 0 failed，`cargo fmt --check` 通过。评审发现的风险以 [`baseband-offline-prep.md`](baseband-offline-prep.md) §1/§2.2 为准：**P1** IMS 注册期间强制 data-centric 可能卡住 VoLTE 注册（DESIGN 仍称 data-centric 不请求 bearer）；**P1** `PS_ONLY` 移除 CS fallback/CS 语音，影响紧急呼叫与 IMS 失败场景；**P2** 动态 WDS/多 bearer 未真机验证等。下文 Part 3 正文（含基线 `eb8a16e` 与“部署前先应用 0029”的清单）为 M50 时点的离线记录，保留作证据。
+
 范围：纯离线移植与验证，不推送、不改共享 phonewave 树、不接触真机。基线为 WSL
 `$WORKSPACE/phonewave` 本地 `main` HEAD
 `eb8a16e45bdb31b9ed2b04bc607d8cf63891a3ee`（`infiniti: include VPU firmware in boot tail`），
@@ -358,7 +362,7 @@ WDA 格式 1 项、`ims` 新增 17 项（IMSA/WDS/租约/236/重建等，`ims` �
 
 ### 6. 真机验证清单
 
-构建/部署前确认：先将 0029 应用到 phonewave（或用 `git am`），重打包含 dmail 的包/镜像；不做自动应用。
+构建/部署前确认：先将 0029 应用到 phonewave（或用 `git am`），重打包含 dmail 的包/镜像；不做自动应用。（M50 时点；2026-12-28 起 `infiniti-main` 已包含 0029，见上方时效更新。）
 
 1. **启动与偏好**：开机后 `dmailctl status`（或对应命令）显示 `voice preference: ... PS preferred,
    service domain: PS only`；`configure()` 未报 `voice preference` 错误。测试 `dmailctl volte on/off`

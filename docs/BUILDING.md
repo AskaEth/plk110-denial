@@ -87,14 +87,24 @@ phone is only for testing and flashing.
 ### Sources
 
 - [`denialwm/linux-perpetua`](https://github.com/denialwm/linux-perpetua),
-  branch `perpetua/v7.3`, with the PLK110 kernel patches in
-  [`../patches/`](../patches/) applied as listed in
-  [`../patches/README.md`](../patches/README.md) (kernel series through `0022`,
-  plus `0030` for the external-root DTB variant; `0017b` is rejected and lives
-  in `patches/rejected/`).
+  branch `perpetua/v7.4` (kernel `7.4.0`; migrated from `perpetua/v7.3` on
+  2026-12-27, see [`../notes/v74.md`](../notes/v74.md) Part 1), with the PLK110
+  kernel patches in [`../patches/`](../patches/) applied as listed in
+  [`../patches/README.md`](../patches/README.md). That index covers the whole
+  series through `0039`: `0013`–`0015`/`0017a`/`0018`/`0020`/`0022`,
+  `0030` (external-root DTB variant), `0031` (two variants: 10-bit UBWC
+  restriction and modeset-free refresh switch), `0037-01`/`0037-02` and
+  `0038-v5a`–`v5f` (temporary display diagnostics; `0037-01`/`0037-02`/`0038-v5d`
+  are in the v6-nodp baseline), and `0039` (`mdss_dp0` disabled for the
+  v6-nodp DRM-bind workaround). `0017b` is rejected and lives in
+  `patches/rejected/`. Checkpatch/merge evidence per patch is in the index and
+  the linked notes.
 - [`denialwm/phonewave`](https://github.com/denialwm/phonewave), branch `main`,
   with `0003` applied if the upstream tail does not yet include the VPU
-  firmware path. The helper uses `image/boot-tail`.
+  firmware path. Phonewave patches `0019`, `0021`, `0024`–`0029` and
+  `0032`–`0036` are drafts/pending application unless noted in
+  [`../patches/README.md`](../patches/README.md). The helper uses
+  `image/boot-tail`.
 
 A clean kernel build and module install need several GB of free disk space;
 leave room for the official `userdata.img` (about 4.88 GB; check the actual
@@ -246,19 +256,16 @@ GLINK stack (`CONFIG_QCOM_Q6V5_PAS=y`, so UCSI and the Oplus charger attach
 before root) and selects the dedicated host-role DTB from patch `0030`
 (`qcom/kaanapali-oneplus-infiniti-extroot`, a copy of the infiniti DTS with
 `role-switch-default-mode = "host"`; the normal infiniti DTS and DTB are
-unchanged). The external-root line is a separate debug-only variant
-`boot-debug-extroot-v2.img` (built into its own `OUTPUT_DIR`, e.g.
-`releases/local-infiniti-v74-extroot-v2`, with `debug-extroot-v2/` as the
-per-variant directory). Set a separate `DEBUG_BUILD_DIR` for the extroot
-variant so `--build-kernel --variant debug` does not reconfigure or rebuild
-the normal `$WORKDIR/build-infiniti-debug` tree:
+unchanged). The external-root line is a separate debug-only variant (built
+into its own `OUTPUT_DIR` and `DEBUG_BUILD_DIR` so `--build-kernel --variant
+debug` does not reconfigure the normal `$WORKDIR/build-infiniti-debug` tree):
 
 ```sh
-DEBUG_BUILD_DIR="$WORKDIR/build-infiniti-v74-extroot-v2-debug" \
+DEBUG_BUILD_DIR="$WORKDIR/build-infiniti-v74-extroot-v6-debug" \
 EXTRA_CONFIG=Project/PLK110-denial/scripts/infiniti-external-root.config \
   ./Project/PLK110-denial/scripts/build-boot-local.sh \
-  --build-kernel --variant debug --variant-suffix -extroot-v2 \
-  --output "$WORKDIR/releases/local-infiniti-v74-extroot-v2"
+  --build-kernel --variant debug --variant-suffix -extroot-v6-nodp \
+  --output "$WORKDIR/releases/local-infiniti-v74-extroot-v6"
 ```
 
 The early userspace must also wait for the USB disk instead of stopping at
@@ -266,38 +273,59 @@ internal `userdata`, so the extroot line uses a modified init_boot too:
 `scripts/initramfs-init-extroot` is a patched copy of the official
 2026-12-20 `/init` that waits up to 45 s for `PARTNAME=denial`, forces the
 DWC3 role switch to host, logs USB/typec/remoteproc state to `/dev/kmsg`,
-and restarts ADSP/CDSP once the boot-tail firmware is bound. Pack it over an
-official `init_boot.img` with `scripts/build-init-boot-extroot.sh`:
+and restarts ADSP/CDSP once the boot-tail firmware is bound. The current
+verified variant also adds the static `/early-kmsg-reader` (initramfs early
+kernel log to the SSD root, debug-only; root stays rw so root fsck is skipped
+— see [`../notes/extroot-early-logging.md`](../notes/extroot-early-logging.md) §6).
+Pack it over an official `init_boot.img` with
+`scripts/build-init-boot-extroot.sh`:
 
 ```sh
 TOOLS_PATH="$WORKDIR/tools" KERNEL_SRC="$WORKDIR/linux-perpetua" \
   ./Project/PLK110-denial/scripts/build-init-boot-extroot.sh \
   --template /path/to/denial-mobile-.../init_boot.img \
-  --evidence "$WORKDIR/releases/local-infiniti-v74-extroot-v2/init-boot-extroot" \
-  --output "$WORKDIR/releases/local-infiniti-v74-extroot-v2/init_boot-extroot.img"
+  --evidence "$WORKDIR/releases/local-infiniti-v74-extroot-v6/init-boot-extroot-earlylog" \
+  --output "$WORKDIR/releases/local-infiniti-v74-extroot-v6/init_boot-extroot-earlylog.img"
 ```
 
-The script replaces only `/init`, keeps the template header version, AVB
-salt/properties and every other ramdisk file, verifies the result (AVB
-verification, unpacked ramdisk, changed files must be `./init` only) and
-normalizes ramdisk timestamps so repeated builds are byte-identical. The
-template is the official Denial `init_boot.img` (2026-12-20, SHA-256
-`0ddacba4928ccb7b0d6cfd12dd2b625e1975f86a3e2758effd6ec0572068df70`). Flash both
-current-slot images for the external-root test:
-`fastboot flash boot boot-debug-extroot-v2.img` and
-`fastboot flash init_boot init_boot-extroot.img` (after the test, restore
-the official `init_boot.img`).
+The script replaces `/init` (and adds `/early-kmsg-reader` for the earlylog
+build), keeps the template header version, AVB salt/properties and every
+other ramdisk file, verifies the result (AVB verification, unpacked ramdisk,
+changed/added files must be `./init` and `./early-kmsg-reader`) and normalizes
+ramdisk timestamps so repeated builds are byte-identical. The template is the
+official Denial `init_boot.img` (2026-12-20, SHA-256
+`0ddacba4928ccb7b0d6cfd12dd2b625e1975f86a3e2758effd6ec0572068df70`).
 
-Keep the normal `boot-daily.img` / `boot-debug.img` release line and the
-M54 `releases/local-infiniti-v74-extroot` build unchanged. The current v7.4
-external-root v2 artifacts are `boot-debug-extroot-v2.img` (100,663,296
-bytes, SHA-256 `f1d846351efc861590a48931acc410c2989918096b8d9c2b97aac746198baa83`) and `init_boot-extroot.img` (8,388,608 bytes,
-SHA-256 `32e7574739fb1b2303fd8acd31a2d4ac9de1507f0de24c45400a7d2df4c43f9c`);
-the complete artifact hashes, root-cause analysis, GPT/`userdata.img`
+**Current verified extroot artifacts (2026-12-29)** — canonical table with
+sizes and all hashes is in [`../notes/extroot-v6-build.md`](../notes/extroot-v6-build.md) §4
+and [`../notes/extroot-early-logging.md`](../notes/extroot-early-logging.md) §4:
+
+- `boot-debug-extroot-v6-nodp.img` (`6a002fc3bd2c93b7d82f535bce685e98f076571a037d8d648e300a14f91fa211`,
+  kernel `7.4.0`, commit `24acf19e0` = v5d + patch `0039` disabling
+  `mdss_dp0`) with `init_boot-extroot-earlylog.img`
+  (`fb1f9af7921ccf6030f81fe6f80d437e97930eb28b6635afe63c320c14d991e4`).
+- The rootfs userspace changes these images were tested with are in
+  [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)
+  (mask `systemd-udev-trigger`, heartbeat + udev probe; debug/extroot only).
+- Flash only the current slot: `fastboot flash boot boot-debug-extroot-v6-nodp.img`
+  and `fastboot flash init_boot init_boot-extroot-earlylog.img`; after the
+  test restore the official `init_boot.img`. See
+  [`../notes/extroot-v6-build.md`](../notes/extroot-v6-build.md) §6 and
+  [`../notes/extroot-v6-bringup.md`](../notes/extroot-v6-bringup.md).
+
+Earlier extroot artifacts (historical, superseded): v2
+`boot-debug-extroot-v2.img` (`f1d84635…`) and the v2–v5
+`init_boot-extroot.img` (`32e75747…`); v3/v4/v5 diagnostic builds are in
+`notes/extroot-v3-build.md`, `extroot-v4-build.md`, `extroot-v5-build.md`.
+The complete artifact hashes, root-cause analysis, GPT/`userdata.img`
 preparation, USB host/VBUS caveats (including ejecting/unmounting the
 `denial` partition in Android before booting) and device test/recovery steps
 are in [`../notes/external-usb-root.md`](../notes/external-usb-root.md) (§10
-for the M55 host/VBUS/init-wait fix).
+for the M55 host/VBUS/init-wait fix). Keep the normal `boot-daily.img` /
+`boot-debug.img` release line (v7.4 normal images `1d93e85d…` /
+`c535ecca…` are in [`../notes/v74.md`](../notes/v74.md) Part 2; 0.2.0 non-ext
+daily/debug images are being built and release `0.2.0` is pending) and earlier
+extroot outputs unchanged.
 
 ### 4.1 Hardware profiles
 
@@ -385,9 +413,10 @@ If `OUTPUT_DIR` is not set by the caller, a run with profiles defaults it to
 ## 5. Build steps
 
 1. Apply the PLK110 patches to the checkouts as listed in
-   [`../patches/README.md`](../patches/README.md) (kernel series plus
-   `0003` in `phonewave` when needed; `0017b` is rejected and must not be
-   applied).
+   [`../patches/README.md`](../patches/README.md) (kernel series through
+   `0039` plus `0003` in `phonewave` when needed; `0017b` is rejected and must
+   not be applied; temporary display diagnostics `0037-*`/`0038-v5*` and the
+   `0039` workaround are only for diagnostic/extroot builds).
 
 2. Configure and build the kernel. This can be done manually:
 
@@ -533,15 +562,14 @@ tail that does not fit the template partition.
 - Stock firmware hash mismatches only warn at runtime, but generate a
   PLK110-specific `stock-firmware.sha256` from the phone's `modem` partition.
 - Stock PLK110 has no `denial` partition; the official installer and `flash.sh`
-  do not create or resize partitions. Early init tries `denial` then `userdata`,
-  and `flash.sh` checks `partition-size:denial`: if a partition named exactly
-  `denial` exists it writes the root filesystem there (leaving Android
-  `userdata`), otherwise it writes `userdata` and erases Android data. Upstream
-  `devices/infiniti/README` assumes a `denial` partition beside Android
-  `userdata`; the community layout that creates one is in `DUALBOOT.md`
-  (untested on PLK110). The install screen never writes the
-  partition table or the other slot. Back up user data and confirm before
-  flashing.
+  do not create or resize partitions and write the root filesystem to `denial`
+  if a partition named exactly `denial` exists, otherwise to `userdata`
+  (erasing Android data). The canonical explanation, install-screen command
+  boundary and backup steps are in [`FLASHING.md`](FLASHING.md) §2.4/§3.2; the
+  internal-GPT community layout is in `DUALBOOT.md` (untested on PLK110), and
+  the external-SSD extroot preparation in
+  [`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6 (it does
+  not modify the phone GPT). Back up user data and confirm before flashing.
 - Prefer a RAM boot (`fastboot boot`) to validate the kernel before writing
   partitions, if the bootloader supports it.
 - Stock `boot.img`, firmware, partition backups, serial numbers and tokens are

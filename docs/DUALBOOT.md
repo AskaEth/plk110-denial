@@ -1,10 +1,12 @@
 # OnePlus 15 (PLK110) Denial Mobile 双系统指南（社区布局，实验性）
 
-最后更新：2026-12-26
+最后更新：2026-12-29
 
-> **状态：社区方案，未在 PLK110 验证。** 本文描述的是社区自行修改 GPT 的实验性双系统布局（Android 与 Denial 分别位于不同槽位），不属于官方安装流程。官方 Denial 安装器与 `flash.sh` **不会创建、调整或修复分区表**，也不会写另一槽。在 PLK110 上执行可能导致变砖、无法启动、Android/Denial 数据全部丢失或无法恢复。仅在完成完整备份、确认恢复路径并接受数据清空风险时考虑。
+> **状态：本文所述社区布局未在 PLK110 验证。** 本文描述的是社区自行修改**手机内部 GPT** 的实验性双系统布局（Android 与 Denial 分别位于不同槽位，缩小 `userdata` 并新建内部 `denial` 分区），不属于官方安装流程。官方 Denial 安装器与 `flash.sh` **不会创建、调整或修复分区表**，也不会写另一槽。在 PLK110 上执行可能导致变砖、无法启动、Android/Denial 数据全部丢失或无法恢复。仅在完成完整备份、确认恢复路径并接受数据清空风险时考虑。
 >
-> 本文只讲双系统部署。官方单系统安装流程、vbmeta 校验关闭（§2.5）、首次启动验证清单（附录 A）等见 [`FLASHING.md`](FLASHING.md)。
+> **已验证的双槽共存（2026-12-29）不是本文的内部 GPT 布局**：PLK110 上已真机验证外置 USB SSD 根（extroot）下的双槽共存——槽 A 保留 Android（crDroid 13.2 / Android 17），槽 B 为 Denial extroot 启动链（`boot_b` v6-nodp 内核 + `init_boot_b` `init_boot-extroot-earlylog.img` + 匹配的 `dtbo_b`/`vendor_boot_b` + `vbmeta_b` `flags=3`，根在外置 SSD 的 `PARTNAME=denial` 分区），两槽均可启动；切换活动槽用 `fastboot --set-active a`/`fastboot --set-active b` 或 TWRP `recovery_a` 已真机验证，自定义 `recovery_b` 切槽镜像尚不可用（M100 LZ4 修复进行中）。该布局**不修改手机内部 GPT**、不写 Android 内部 `userdata`；Android vold 弹出见 [`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6/§6.1，用户态改动见 [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)，真机结果见 [`../notes/extroot-v6-bringup.md`](../notes/extroot-v6-bringup.md)。权威布局描述与 vbmeta 步骤见 [`FLASHING.md`](FLASHING.md) §1.2/§2.5。
+>
+> 本文只讲社区内部 GPT 双系统部署。官方单系统安装流程、`denial`/`userdata` 目标分区规则与安装屏边界（§3.2）、vbmeta 校验关闭（§2.5）、首次启动验证清单（附录 A）等见 [`FLASHING.md`](FLASHING.md)。除上述已验证的 extroot 双槽共存布局外，在 PLK110 上写非活动槽仍未验证、存在风险。
 >
 > **`persist` 硬性规则（必须遵守）**：**绝不修改、擦除或覆写 `persist` 分区**（也不要写入 `modemst1/2`、`frp` 等底层分区）。`persist` 只允许**只读**访问和备份（例如用 `dd` 导出到其他存储并校验 SHA-256）；**绝不要把任何备份文件/镜像写回或复制进 `persist`，也不要以读写方式挂载 `persist`**。修改 `persist`（包括写入备份）可能使设备无法恢复——即使通过 9008/EDL 也无法救回（社区双系统作者已明确确认）。改 GPT 时也不要移动、缩放、删除或重排 `persist`/`modemst`/`frp` 等分区。
 
@@ -13,15 +15,17 @@
 - **分区表**：保留原厂分区结构，缩小共享的 `userdata` 分区，并在同一 GPT 中新建一个分区，名称必须精确为 `denial`（全小写、无槽位后缀，不是 `denial_a`/`denial_b`）。大小至少不小于实际 `userdata.img`（当前官方示例约 4.88 GB；按实际镜像大小计算并建议留出余量，例如再多留 10–20% 空间，同时满足 GPT 对齐要求）。
 - **Android 槽位**（例如 slot A）：保留原 Android 的 `boot_a`、`init_boot_a`、`vendor_boot_a`、`dtbo_a`、缩小后的 `userdata`（A/B 共用）以及匹配 Android 的 vbmeta/固件。
 - **Denial 槽位**（例如 slot B）：`boot_b` 刷入本项目 `boot-*.img`，`init_boot_b` 刷入官方 `init_boot.img`，根文件系统写入独立 `denial` 分区；按 [`FLASHING.md`](FLASHING.md) §2.5 使用匹配该槽固件的 `flags=3` vbmeta 关闭校验。
-- **切换系统**：通过 TWRP 或 bootloader fastboot 切换活动槽（例如 `fastboot --set-active=a` / `fastboot --set-active=b`，重启前用 `fastboot getvar current-slot` 复核）。TWRP 在 PLK110 上的可用性没有保证，不能假定一定存在可用的 TWRP。
+- **切换系统**：通过 TWRP 或 bootloader fastboot 切换活动槽（例如 `fastboot --set-active=a` / `fastboot --set-active=b`，重启前用 `fastboot getvar current-slot` 复核）。在已验证的 extroot 双槽共存布局中，`fastboot --set-active a`/`b` 与 TWRP `recovery_a` 已真机验证（见 [`FLASHING.md`](FLASHING.md) §1.2）；但本内部 GPT 布局的槽位切换仍未验证，且不能假定 PLK110 一定有可用的 TWRP；自定义 `recovery_b` 切槽镜像尚不可用。
 
 ## 2. `part()` / init / `flash.sh` 机制与安装器交互
+
+`denial`/`userdata` 目标分区选择与安装屏命令边界的权威说明在 [`FLASHING.md`](FLASHING.md) §3.2；本文只补充与本布局相关的要点：
 
 - 镜像的 `init`/initramfs 使用 `part()` 按分区名精确匹配 `PARTNAME=denial`；早期 init 先尝试 `denial`，找不到再尝试 `userdata`。
 - 官方 `flash.sh` 先检查 `partition-size:denial`：存在则把根文件系统写入 `denial`，保留 Android `userdata`；不存在则写入 `userdata`，会清空 Android 数据。
 - 安装屏命令边界不变：只接受 `flash userdata`（存在 `denial` 时实际写入 `denial`）、`flash package`、`flash ssh-key`、`flash boot`、`flash init_boot`、`oem restore boot` / `oem restore init_boot`、`reboot`；不会创建/调整分区表，也不会写另一槽；命令边界中没有 `flash denial`。
-- 上游 `devices/infiniti/README` 按“Android `userdata` 旁存在独立 `denial` 分区”的布局描述；原厂 PLK110 没有该分区，需要自行创建。
-- 官方安装器不创建、不调整、不校验此布局；分区名写错、大小不足或 GPT 损坏时，`flash.sh` 可能退回到 `userdata` 并清空 Android 数据。
+- 上游 `devices/infiniti/README` 按“Android `userdata` 旁存在独立 `denial` 分区”的布局描述；原厂 PLK110 没有该分区，需要自行创建。官方安装器不创建、不调整、不校验此布局；分区名写错、大小不足或 GPT 损坏时，`flash.sh` 可能退回到 `userdata` 并清空 Android 数据。
+- 外置 SSD extroot 布局不使用手机内部 `denial` 分区：SSD 由主机准备（[`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6），与内部已经存在 `denial` 分区的情况互斥（避免 `part()` 枚举顺序歧义）。2026-12-29 已验证的双槽共存就是该外置根布局（槽 A Android + 槽 B extroot），与本文内部 GPT 布局不同（见 [`FLASHING.md`](FLASHING.md) §1.2/§2.5）。
 
 ## 3. `persist` 硬性规则与私有 QTEE 存储监听器
 
@@ -57,7 +61,7 @@
 - **GPT/分区表备份与恢复**：修改前必须备份完整 GPT（主/备份分区表）及每个受影响分区的镜像与 SHA-256，并事先验证恢复方法（包括 EDL/厂商恢复等兜底）。分区表写错、断电或恢复不完整可能导致设备无法进入 fastboot，甚至变砖。不要在没有备份和恢复验证的情况下改 GPT。
 - **FBE 用户数据缩小/修复困难，很可能需要清空**：Android `userdata` 通常使用 FBE 加密，文件系统与加密元数据和分区布局相关；在线缩小、离线 shrink 或 repair 都可能失败或损坏数据。预期做法是备份 Android 数据后重建/格式化 `userdata`，再由 Android 重新加密；无法保证保留原数据或修复可启动。
 - **精确分区名**：分区名必须是 `denial`。写成其他名称或 `denial_a`/`denial_b` 时，`part()` 与 `flash.sh` 都找不到该分区，结果会退回 `userdata` 并清空 Android 数据。
-- **TWRP 可用性**：PLK110 可能没有公开/可用的 TWRP，或 recovery 无法正确识别/修改新 GPT；切换槽位也可能用 bootloader fastboot 的 `--set-active`，但两者在 PLK110 上均未验证。不要在未确认工具支持前修改分区表。
+- **TWRP 可用性**：PLK110 上已验证槽 A 的 TWRP `recovery_a` 可用于 extroot 双槽布局的切槽（见 [`FLASHING.md`](FLASHING.md) §1.2），但本内部 GPT 布局下的 TWRP/`--set-active` 组合仍未验证，且 `recovery_b` 切槽镜像尚不可用；recovery 也可能无法正确识别/修改新 GPT。不要在未确认工具支持前修改分区表。
 
 ## 8. 回滚与检查清单
 
@@ -72,7 +76,7 @@
 - [ ] 已备份完整 GPT（主/备份）与每个受影响分区镜像并校验 SHA-256，已实际验证恢复方法。
 - [ ] 已完整备份 Android 用户数据，并接受 `userdata` 可能需要重建/格式化（数据清空）。
 - [ ] 目标 GPT 分区名精确为 `denial`（非 `denial_a`/`denial_b`），大小不小于实际 `userdata.img`（约 4.88 GB）并留有 10–20% 余量。
-- [ ] 已记录当前活动槽位；已确认切换槽位方式（TWRP 或 `fastboot --set-active=<slot>`）在 PLK110 可用，并能用 `fastboot getvar current-slot` 复核。
+- [ ] 已记录当前活动槽位；已确认本布局下的切换槽位方式（TWRP 或 `fastboot --set-active=<slot>`）可用，并能用 `fastboot getvar current-slot` 复核（extroot 双槽共存布局的已验证切换方式见 [`FLASHING.md`](FLASHING.md) §1.2，不适用于本内部 GPT 布局）。
 - [ ] Android 槽与 Denial 槽的 `boot`/`init_boot`/`vendor_boot`/`dtbo`/`vbmeta` 与各自固件匹配，两个槽都有原厂备份。
 - [ ] Denial 槽已按 [`FLASHING.md`](FLASHING.md) §2.5 配置匹配固件的 `flags=3` vbmeta；bootloader 保持解锁。
 - [ ] 已关闭/阻止 Android 自动 OTA，并知道 OTA 后需重新检查/恢复 Denial 槽 boot 链。

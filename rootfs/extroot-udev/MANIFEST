@@ -1,0 +1,23 @@
+# extroot-udev file manifest
+# Source path in this directory -> target path in the mounted rootfs (mode)
+
+# Default custom-probe mode (installed by install.sh without options)
+usr/local/sbin/extroot-heartbeat.sh                          -> /usr/local/sbin/extroot-heartbeat.sh (0755)
+usr/local/sbin/extroot-udev-probe.sh                         -> /usr/local/sbin/extroot-udev-probe.sh (0755)
+usr/lib/systemd/system/extroot-heartbeat.service             -> /usr/lib/systemd/system/extroot-heartbeat.service (0644)
+
+# Links / masks created by install.sh (default custom-probe mode)
+/etc/systemd/system/systemd-udev-trigger.service             -> /dev/null
+/etc/systemd/system/sysinit.target.wants/extroot-heartbeat.service -> /usr/lib/systemd/system/extroot-heartbeat.service
+
+# Standard-udev mode (installed by install.sh --standard-udev)
+etc/modprobe.d/denial-extroot-audio-codec.conf               -> /etc/modprobe.d/denial-extroot-audio-codec.conf (0644)
+etc/udev/rules.d/60-denial-extroot-audio-codec.rules         -> /etc/udev/rules.d/60-denial-extroot-audio-codec.rules (0644)
+
+# Standard-udev mode removes the custom-probe files/links above and unmasks
+# /etc/systemd/system/systemd-udev-trigger.service.
+
+# Optional debug files (not installed by default)
+optional/etc/systemd/journald.conf.d/20-persist.conf         -> /etc/systemd/journald.conf.d/20-persist.conf (0644)
+optional/usr/local/sbin/extroot-debug-capture.sh             -> /usr/local/sbin/extroot-debug-capture.sh (0755)
+optional/usr/local/sbin/extroot-snap.sh                      -> /usr/local/sbin/extroot-snap.sh (0755)

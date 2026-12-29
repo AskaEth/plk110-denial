@@ -113,7 +113,8 @@
 ### 4.1 颜色映射异常（当前最主要显示问题）
 
 - 用户观察：画面颜色映射只剩紫/黑/绿三种，灰度图正常；不是此前 v3/v4 的彩色条纹/花屏，
-  而是进入 Denial 后可辨认 UI、但颜色通道映射错误。
+  而是进入 Denial 后可辨认 UI、但颜色通道映射错误。m92 用户补充：红色基色似乎完全缺失
+  （只见绿、紫/绿蓝与黑/灰度），可作为后续 8-bit/4:4:4 与 DSC 4:2:2 位序 A/B 的线索。
 - 日志侧：Denial 扫描输出为 `XR30` Linear（10-bit RGB，`src_format=0x000276ff`），
   overlay 为 `AR24` Linear；DSI DSC 仍为 `native_422=1 bpc=10`（`convert_rgb=0`）。
   日志无 DPU/DSI 错误或 frame timeout。
@@ -136,6 +137,13 @@
 - 用户实测设置中只有 60–144 Hz；内核 `0022` 已实现 165 Hz 切换规则，但当前模式表/面板
   时序未暴露 165 Hz 模式。需在真机用 `modetest` / `/sys/class/drm/card0-DSI-1/modes`
   确认模式列表，并核对 AD296 165 Hz timing 与 panel `num_timings` 配置。
+- **M89 只读根因（2026-12-29）**：不是 Denial 过滤。`panel-oneplus-infiniti-aa601.c:62-75`
+  的 `AA601_MODE(165,2796)` 算出 `vsync_start=2752 < vdisplay=2772`，
+  `drm_mode_validate_basic()`（`drm_modes.c:1672-1676`）返回 `MODE_V_ILLEGAL`，
+  probe helper 因此剪掉该模式，connector 只剩 60/90/120/144。修复方向 =
+  应用 `0031-panel` 并修正 165 模式 vsync 到 24 行 vblank 内（例如
+  `vsync_start=2774, vsync_end=2776`）；预期 `/modes` 出现 1272x2772@165，
+  `90/120` 无 modeset 切换、`144<->165` 走 compensation，`60<->144/165` 仍需完整 modeset。
 
 ### 4.4 `audio-codec` udev trigger 挂起（M86 结论）
 
@@ -146,6 +154,12 @@
   （`SWITCH_SETTINGS_ENABLE=0x80` 关闭含 DNL/DPR D+/D- 的开关）再重建。外置 SSD 根
   （RTL9210B，`usb1-1` / `/dev/sdg4`）走 USB-C 高速数据线，SSD 被断开导致所有落盘日志
   停止（不是内核死锁/panic）。
+- M91 复核（2026-12-29，对照 logs-b-m90/m91/m92 与内核源码）：最后一条 probe 行是
+  `BEFORE_P audio-codec`，随后 SSD 日志全部停止；跳过 `audio-codec` 后 `3-000e wcd939x-usbss`
+  保持 deferred、`/dev/sdg4` 存活并到达 `graphical.target`/Denial。源码链路：
+  `wcd939x_probe`（`sound/soc/codecs/wcd939x.c`）注册 typec mux/switch 并复位共享 WCD9395，
+  deferred `wcd939x-usbss` 随后清空 USB-C 开关（含 DNL/DPR D+/D-）并重配 DN/DP；
+  仅 `snd-soc-wcd939x` 平台模块是触发源。
 - 现状：本次 rootfs 的 probe 脚本跳过 `audio-codec`（`SKIP_P audio-codec (known hang)`），
   `wcd939x-usbss` 保持 deferred，SSD 根稳定，Denial 成功启动；代价是音频未启用。
 - 待办：用串口/pstore 或无盘日志复现确认；长期需在保持 USB-C SSD 根在线的前提下安全

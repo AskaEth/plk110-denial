@@ -1,0 +1,6 @@
+# Extroot (external USB-C SSD root) workaround:
+# Clear the platform audio-codec MODALIAS before 80-drivers.rules runs so
+# udev's kmod builtin never loads snd-soc-wcd939x. Probing the WCD9395 codec
+# re-probes wcd939x-usbss, resets the USB-C D+/D- switch and can disconnect
+# the USB-C SSD root.
+SUBSYSTEM=="platform", KERNEL=="audio-codec", ENV{MODALIAS}=""

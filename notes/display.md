@@ -1,6 +1,6 @@
 # AD296 显示与刷新率适配
 
-最后更新：2026-12-25
+最后更新：2026-12-29（修正当前镜像指针；原审计日期 2026-12-25）
 
 本文件合并原 `notes/ad296-display-features.md`、`notes/ad296-remaining-display.md`、`notes/ad296-refresh-rate-capture.md`、`notes/ad296-refresh-rate-impl.md`、`notes/ad296-refresh-rate-commands.txt` 与 `notes/display-refresh-rate-audit.md`（Part 5），保留全部技术细节与命令数据。
 
@@ -16,6 +16,8 @@
 ## Part 1：AD296 面板显示特性移植（0004 / 0013–0015）
 
 > 历史说明：本部分 §4、§5 的“剩余缺口/静态风险”为 `0004` 完成时状态；`0006` 已接入 loading-effect/UIR/ADFR/timing-switch-compensation，`0022` 已实现刷新率切换规则，见 Part 2 与 Part 4。
+>
+> **基线说明（2026-12-29）**：Part 1 的 `kernel 7.3.10` 构建与真机记录（含日期、哈希、补丁基线提交）均为 v7.3 历史基线证据；当前内核基线为 `perpetua/v7.4`（kernel `7.4.0`，迁移与构建见 [`v74.md`](v74.md) Part 1/Part 2）。
 
 日期：2026-12-24（2026-12-25 追加 `0013` 原生 4:2:2 DSC 与热启动修正）
 
@@ -210,7 +212,7 @@ checkpatch 0 errors / 0 warnings。当时（0015 阶段）的最终干净镜像�
 
 - `boot-daily.img`：`7.3.10 #17 (AskaEth@perpetua)`，SHA256 `b653fdbbdae18bd0e51825d2a848cebb9353a09c125cd645dca7e04fde7ae0db`
 - `boot-debug.img`：`7.3.10 #11 (AskaEth@perpetua)`，SHA256 `4ed15b5f86d981c5dd124b4ba22c6459bda4852b7bed97cfb61e942ff55e9a64`
-- 调试构建的临时命令记录在 `docs/PITFALLS.md` 附录（最终镜像已不含这些参数）。当前最新镜像（含 `0022`）见 [`notes/offline-validation.md`](offline-validation.md) 历史说明与 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 第 1 节。
+- 调试构建的临时命令记录在 `docs/PITFALLS.md` 附录（最终镜像已不含这些参数）。[`notes/offline-validation.md`](offline-validation.md) 是 HEAD `3b0553505`（早于 `0022`）的**历史快照**，不代表当前镜像；当前构建与真机状态见 [`HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) 第 1 节与 [`extroot-v6-bringup.md`](extroot-v6-bringup.md)（2026-12-29 v6 真机：`msm_drm`/`msmdrmfb` 绑定成功，剩余颜色映射、开机动画、165 Hz 被 DRM mode validation 剪掉等问题）。
 
 ### 9. 第四轮真机（0015 最终构建）：显示正常
 

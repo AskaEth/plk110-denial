@@ -2,6 +2,8 @@
 
 日期：2026-12-24
 
+> **历史快照（2026-12-29 标注）**：本记录仅反映 2026-12-24 对 `0001`/`0002`/`0003`/`0005` 的 checkpatch 状态；后续补丁号与状态以 `patches/README.md` 与本目录 [`README.md`](README.md) 为准。
+
 范围：`patches/0001`、`0002`、`0003`、`0005`；`0004-ad296-display-features.patch` 保持未修改（原本即为 0 errors / 0 warnings）。
 
 检查工具：`linux-perpetua` 中的 `scripts/checkpatch.pl --no-tree`（修改前加 `--terse`）。所有应用性检查均在临时副本中进行，未修改共享仓库工作树。

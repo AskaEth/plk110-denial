@@ -1,6 +1,6 @@
 # 充电与相机离线准备（charging-camera-offline-prep）
 
-最后更新：2026-12-28
+最后更新：2026-12-29（修正旧文件名/行号引用与已解决的 LSC 待办）
 
 范围：OnePlus 15（PLK110 / infiniti，SM8850 / kaanapali）充电协议与相机
 EEPROM/LSC/braun 标定的**纯离线准备**。未连接设备、未刷写、未 push、未修改
@@ -9,10 +9,10 @@ EEPROM/LSC/braun 标定的**纯离线准备**。未连接设备、未刷写、�
 ## 0. 输入与验证边界
 
 - 既有只读审计（本文直接引用其结论与行号，不重复全部原始日志）：
-  - 充电：[`fastcharge.md`](fastcharge.md)、[`charging-design.md`](charging-design.md)、
-    [`wireless-charge-tool.md`](wireless-charge-tool.md)、[`hardware.md`](hardware.md)
+  - 充电：[`fastcharge.md`](fastcharge.md)（Part 2 原 `charging-design.md`、Part 3 原 `wireless-charge-tool.md`）、
+    [`hardware.md`](hardware.md)
     Part 2（充电/电池/无线/BCL/热管理）与 [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md)。
-  - 相机：[`camera-lsc.md`](camera-lsc.md)、[`hardware.md`](hardware.md) Part 2 §3/Part 3。
+  - 相机：[`hardware.md`](hardware.md) Part 5（原 `camera-lsc.md`）与 Part 2 §3/Part 3。
   - 补丁：`patches/0019-phonewave-braun-infiniti-camera-profiles.patch`、
     `patches/0021-phonewave-phone-charge.patch`、
     `patches/0026-phonewave-reverse-wireless.patch`。
@@ -21,13 +21,13 @@ EEPROM/LSC/braun 标定的**纯离线准备**。未连接设备、未刷写、�
     中 `grep -n "OPLUS\|oplus"` 无匹配；该树也没有 `nu1669`/`ufcs`/`oplus` 充电驱动。
     结论：Android common kernel 的通用 `qcom_battmgr` 不包含 OnePlus 15 的 Oplus
     pmic-glink/充电路径，相关支持全部位于 `linux-perpetua` 分支与 phonewave。
-  - `notes/v74-migration.md:88-91`：`perpetua/v7.4` 已包含 `qcom_battmgr` 的 USB
+  - `notes/v74.md` Part 1（原 `notes/v74-migration.md:88-91`，该文件现为 3 行重定向）：`perpetua/v7.4` 已包含 `qcom_battmgr` 的 USB
     uevent storm delay、GLINK client 退出时失败请求，以及 Kaanapali 无线充电 boost
     提交；后续充电补丁应以 v7.4 树核对行号后再落地。
 - 资产访问限制：任务列出的备份镜像（`dtbo_a/b.img`、`vendor_boot_a/b.img`、
   `persist.img`、`boot_a/b.img`）对应 `device-backup/backup/` 下的资产；本轮离线
   环境无法读取该共享存储目录，未能在本轮重新做字节级 dump。本文的 DTBO/persist
-  事实来自 `fastcharge.md`、`camera-lsc.md`、`hardware.md` 对同一批镜像的既有只读
+  事实来自 `fastcharge.md`、`hardware.md` Part 5（原 `camera-lsc.md`）对同一批镜像的既有只读
   审计记录；本轮没有重新从镜像提取或修改任何数据。`patches/0035` 的解析器验证使用
   合成 EEPROM 夹具（合成字节，无设备标定值）。
 - 本环境没有 WSL `phonewave-main`/`linux-perpetua-v74` 检出；0035 补丁只新增文件，
@@ -61,7 +61,7 @@ EEPROM/LSC/braun 标定的**纯离线准备**。未连接设备、未刷写、�
 
 ### 2.1 硬件/固件/stock DT 证据（来自既有只读审计）
 
-| 协议/能力 | stock DT/固件/模块证据 | mainline（v7.3/v7.4）状态 |
+| 协议/能力 | stock DT/固件/模块证据 | mainline（当前 v7.4 基线；行号对照 v7.3 审计）状态 |
 | --- | --- | --- |
 | SuperVOOC / SVOOC 120 W | `soc:oplus,adsp-voocphy`（VOOC 5.0，`oplus,vooc_project = 14`）、`oplus,vooc`、`oplus,wired`；`vooc_power_max_w = 120`、`curr_max` 11 A、`general_strategy_data` 38 °C 以下 11 A；`oplus_chg_v2.ko`（4.8 MB） | ❌ 仅按普通墙充 2 A；无 ADSP voocphy 驱动、曲线/温控/认证；`sc8547_svooc.c` 不适用（本机无 SC8547） |
 | UFCS | `soc:oplus,ufcs_charge` + `virtual_platufcs` + `adsp_ufcs`；`target_vbus_mv = 11000`，Oplus 10.9 A / 第三方 5.4 A；`ufcs_class.ko` | ❌ 无 ADSP UFCS 驱动、无 `ufcs_class`/主机状态机 |
@@ -88,7 +88,7 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
 - 主线的 `qcom_battmgr_oplus_pd_9v()` 是唯一有线提压路径：先 `set_input_limit(500 mA)`，
   再发 `OPLUS_SET_PDO = 9000`，等待 `VBUS >= 7.5 V`，失败回 5 V；`pd_9v_limit_ma()`
   只读 `BATTMGR_OPLUS_READ_BUFFER` 的 7 个 source PDO，匹配固定 9 V（type 0），
-  不解析 PPS APDO（type 3）（`charging-design.md:23-38`）。
+  不解析 PPS APDO（type 3）（`fastcharge.md` Part 2，原 `charging-design.md:23-38`）。
 - 输入预算由板级 DT 约束：OnePlus 15 `wall-input-limit` 与 `pd-9v-input-limit`
   均为 2 A；stock 的 3 A/36 W 依赖 `oplus_chg_v2` 的认证/曲线/温控闭环。
 - 连接器热链占用了 `pmic-glink` 节点上的 `qcom-battmgr-input` cooling device
@@ -96,7 +96,7 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
   `qcom_battmgr_input_limit_init()` 与 `qcom,charge-current-limits-microamp`
   （`qcom-battmgr-charge`）存在互斥（`-EINVAL`）且共用同一 DT 节点会歧义；
   `weighted-thermal-sensor` 按 zone 名引用 `qcom-battmgr-bat` 曾造成锁顺序死锁
-  （`charging-design.md:100-142`）。
+  （`fastcharge.md` Part 2，原 `charging-design.md:100-142`）。
 - 电池温度来源为 gauge buffer `OPLUS_GAUGE_TEMP`（0.1 °C，`-400` 无效）或固件
   `BATT_TEMP`；`power_supply_core` 自动为 `qcom-battmgr-bat` 注册 tripless thermal
   zone。`case_temp`/`skin_temp`/`board_temp` 不是电池温度，不能替代。
@@ -105,7 +105,7 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
 
 #### A. 可离线完成且不改变当前充电行为
 
-1. **PD 固定 12 V 请求路径（默认关闭，DT opt-in）** — 详见 `charging-design.md` §1：
+1. **PD 固定 12 V 请求路径（默认关闭，DT opt-in）** — 详见 `fastcharge.md` Part 2 §1（原 `charging-design.md`）：
    - 将 `qcom_battmgr_oplus_pd_9v_limit_ma()` 重构为
      `qcom_battmgr_oplus_pd_limit_ma(battmgr, target_mv)`：复用一次 source PDO
      读取，按固定 PDO 的电压字段匹配目标电压；PPS APDO（type 3）不当作固定 12 V；
@@ -123,7 +123,7 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
      超过现有 2 A 预算，stock 的 3 A/36 W **不得离线启用**。
    - 需要真机确认：SoCCP 固件是否接受 `OPLUS_SET_PDO 12000`、12 V 判定门限/塌陷
      阈值、2S pack 电压与 stock `vbatt_pdqc_to_5v/9v_thr` 单位对应、12 V 温升与 BCL。
-2. **电池温度→充电电流守护（A1：驱动内策略）** — 详见 `charging-design.md` §2.3：
+2. **电池温度→充电电流守护（A1：驱动内策略）** — 详见 `fastcharge.md` Part 2 §2.3（原 `charging-design.md`）：
    - 在 `qcom_battmgr` 内用已缓存 gauge 温度（或 `BATT_TEMP`），按可选板级 DT 表
      `oplus,batt-temp-charge-limits`（温度升序、电流非增、带滞回）算 `thermal_ua`，
      在 `qcom_battmgr_apply_charge_limit()` 与固件 `BATT_CHG_CTRL_LIM_MAX`、冷却
@@ -136,16 +136,16 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
      需先解决 tripless zone、cooling device 独立绑定和 lock order 三个阻塞项，
      列为后续工作。
 3. **用户态只读诊断扩展**（`phonewave/tools/phone-charge`，在 `0021` 基础上）：
-   - 按 `charging-design.md` §3.2 增加 `== wireless receiver`（V/I/功率、dmesg
+   - 按 `fastcharge.md` Part 2 §3.2（原 `charging-design.md`） 增加 `== wireless receiver`（V/I/功率、dmesg
      BPP/EPP/firmware 行）、`wls_boost` regulator 状态、`tx_stop_reason`/dB、
      thermal 过滤 `*wls*|*wireless*|*coil*`、逐秒采样 `wls_V/I`、`tx_mW`、
      日志关键字 `wls|regulator`；保持只读、POSIX `sh`、`PHONE_CHARGE_ROOT` 可测。
    - 反向无线开关已有 `patches/0026`（`tools/phone-wls` + 守卫 + 测试），无需重复；
-     真机测试计划见 `fastcharge.md` §6 与 `wireless-charge-tool.md` §5。
+     真机测试计划见 `fastcharge.md` §6 与 `fastcharge.md` Part 3 §5（原 `wireless-charge-tool.md`）。
    - 可选新增：把电池温度档位/连接器冷却状态也加入快照，便于真机验证 A1。
 4. **协议资料与可观测性预置（不写属性）**：
    - 在文档/注释/日志中固化 PPS/UFCS/SuperVOOC/AirVOOC 的属性 ID、通知 ID、
-     目标电压/电流的 stock 证据与安全门禁（`fastcharge.md` §2/§4、`charging-design.md`）；
+     目标电压/电流的 stock 证据与安全门禁（`fastcharge.md` §2/§4 与 Part 2（原 `charging-design.md`））；
    - `qcom_battmgr_oplus_usb_type()` 对 `0x80..0x82` 目前按 DCP；可在不改变请求
      行为前提下记录原始固件 type/`OPLUS_USB_SUBTYPE`，为 QC/UFCS 调试建立基线；
      不要发 `OPLUS_SET_QC`/`SET_UFCS_*`/`SET_PPS_*`/`VOOCPHY_ENABLE`。
@@ -188,7 +188,7 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
 
 ## 3. 相机：EEPROM/LSC 结构与 braun 建议
 
-### 3.1 离线已确定的结构（来自 `camera-lsc.md`，sanitized）
+### 3.1 离线已确定的结构（来自 `hardware.md` Part 5，原 `camera-lsc.md`，sanitized）
 
 - 文件尺寸/镜像（四颗）：main 32 767 B、tele 32 767 B、ultrawide 16 383 B、
   front 8 447 B；`rear_camera_eeprom_data.bin` 等四个镜像与主文件 SHA-256 相同。
@@ -228,7 +228,7 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
 
 | 项 | 离线可证明 | 需真机/受控光源 |
 | --- | --- | --- |
-| LSC 10-bit 偏移/打包/填充/范围 | ✅ 已由四镜 EEPROM 验证（`camera-lsc.md`） | — |
+| LSC 10-bit 偏移/打包/填充/范围 | ✅ 已由四镜 EEPROM 验证（`hardware.md` Part 5，原 `camera-lsc.md`） | — |
 | 13×17 u16 网格偏移/大小/范围 | ✅ 结构已解析 | 语义：通道 vs 光照 vs 重复？main C 含义？ |
 | 4 通道 ↔ RGGB 对应 | ❌ 数据近灰度且对称，无法判断 | 受控光/颜色滤片或 stock 输出对照 |
 | 行/列方向（翻转/转置） | ❌ 数据左右对称，方向不可区分 | 实测/stock 输出对照 |
@@ -275,9 +275,9 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
      CCM；`config/infiniti*` 的 `SUPER_NIGHT_CCM` 只是占位。`[[locus]]` 同样需实测
      灰点 R/G、B/G。
    - **zoom**：按 `*_camera_info.bin` 的 EFL/视场候选计算并真机取景校验。
-4. **文档清理（后续）**：`notes/hardware.md:633` 的示例仍用旧 LSB-first 公式
-   `>> (2*i)`，应改为 `>> (6 - 2*i)` 并与 §3.2/`camera-lsc.md` 的 MSB-first、页填充
-   描述一致（`camera-lsc.md` §5 已记录该 finding；本任务范围不改 `hardware.md`）。
+4. **文档清理（已解决）**：`notes/hardware.md:633` 的示例已改为 MSB-first `>> (6 - 2*i)`，
+   与 §3.2 / Part 5（原 `camera-lsc.md`）的 MSB-first、页填充描述一致（`camera-lsc.md` §5
+   原记录该 finding；M98 已核对并确认不再存在旧 LSB-first 表述）。
 
 ## 4. 离线可验证 vs 硬件依赖总表
 
@@ -307,7 +307,7 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
   - 在临时 git 仓库 `git am patches/0035-phonewave-phone-camcal.patch` 成功；
   - 应用后运行 `sh image/tests/phonewave-camcal` → `phone-camcal: all checks pass`。
   - 充电侧本轮未改内核/DT/phonewave（既有 `0021`/`0026` 与 `fastcharge.md`/
-    `charging-design.md` 的设计保持有效；未做整机内核构建）。
+    `fastcharge.md` Part 2（原 `charging-design.md`）的设计保持有效；未做整机内核构建）。
 
 ## 6. 开放问题与后续
 
@@ -319,23 +319,23 @@ CID 与 0x73 空操作通知，不处理 VOOC/PPS/UFCS 通知，也不读取 `OP
    `/etc/braun/<id>.toml`（不提交逐机标定）。
 3. 充电优先顺序：PPS 主机支持 → UFCS → SuperVOOC → AirVOOC；在任何快充/12 V
    启用前，先完成电池温度 A1 与真机温控/固件验证；`patches/0035` 不涉及充电写入。
-4. `hardware.md:633` 旧 LSB-first 示例与 `fastcharge.md`/`HARDWARE_ADAPTATION.md`
+4. `hardware.md:633` 旧 LSB-first 示例已修正（见 §3 第 4 条）；`fastcharge.md`/`HARDWARE_ADAPTATION.md`
    如有新真机结果需同步；`patches/README.md` 需登记 `0035`（本任务范围外，交由
    coordinator/后续共享文件更新）。
 
 ## 7. 参考索引
 
 - 充电笔记：`notes/fastcharge.md`（§1 结论、§2 协议证据、§3 覆盖矩阵、§4 缺口、
-  §6 真机计划、§7 路线、§8 开放问题）；`notes/charging-design.md`（§1 PD12V、
-  §2 电池温度链、§3 phone-charge 扩展）；`notes/wireless-charge-tool.md`；
-  `notes/hardware.md` Part 2 §3.3–3.4/§5.3；`notes/v74-migration.md:88-91`。
+  §6 真机计划、§7 路线、§8 开放问题）；`notes/fastcharge.md` Part 2（原 `charging-design.md`：§1 PD12V、
+  §2 电池温度链、§3 phone-charge 扩展）；`notes/fastcharge.md` Part 3（原 `wireless-charge-tool.md`）；
+  `notes/hardware.md` Part 2 §3.3–3.4/§5.3；`notes/v74.md` Part 1（原 `v74-migration.md:88-91`）。
 - stock OSS/DT 引用（既有审计）：`oplus-chg-24831.dtsi`（17–21、728–758、770–791、
   965–1011、1238–1310、1983–2022、2466–2736、2864–2934、3632–3663）、
   `oplus_hal_adsp.c`（9141、13852–13876）、`oplus_pmic_glink_id.h:4-148`；
   mainline `kaanapali-oneplus-infiniti.dts`（282–315、335–401、583–660、1037–1050、
   1615–1629、1755、2112–2122）、`qcom_battmgr.c` 与 `nu1669-charger.c` 行号见
-  `fastcharge.md` §9 与 `charging-design.md` §5。
-- 相机：`notes/camera-lsc.md`（§1 EEPROM 布局、§2 10-bit LSC、§3 u16 网格、
+  `fastcharge.md` §9 与 Part 2 §5（原 `charging-design.md` §5）。
+- 相机：`notes/hardware.md` Part 5（原 `camera-lsc.md`：§1 EEPROM 布局、§2 10-bit LSC、§3 u16 网格、
   §5 对 `hardware.md` 的纠正、§6 开放问题）；`notes/hardware.md` Part 2 §3/
   Part 3（persist 清单、QSC、ODM DNG、braun profile/role 现状）；
   `patches/0019`、`patches/0035`；`services/camera/braun` 的 `profile.rs`/`camera.rs`

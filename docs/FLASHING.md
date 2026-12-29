@@ -1,14 +1,14 @@
 # OnePlus 15 (PLK110) Denial Mobile 单系统刷机教程（daily / debug 双版本）
 
-最后更新：2026-12-26
+最后更新：2026-12-29
 
 适用范围：OnePlus 15（PLK110，SM8850 / *kaanapali*，codename *infiniti*），使用 Denial 官方手册 [Install on a phone](https://manual.denialwm.org/docs/install-on-a-phone/) 的 **官方 `init_boot` 安装器路线**。本文只介绍官方单系统安装流程。
 
-> **双系统部署**：本文只覆盖官方单系统流程；双系统/社区分区布局见 [`DUALBOOT.md`](DUALBOOT.md)（社区方案，未在 PLK110 验证）。
+> **双系统部署**：本文只覆盖官方单系统流程。**外置 USB SSD 根（extroot）双槽共存**是另一条独立路径（不修改手机 GPT；2026-12-29 已在 PLK110 验证槽 A Android 与槽 B Denial extroot 两槽均可启动，布局与切换方式见 §1.2）；该路径与官方单系统流程以及 [`DUALBOOT.md`](DUALBOOT.md) 描述的社区内部 GPT 双系统布局（**未在 PLK110 验证**）均不相同。外置根准备与 vold 弹出见 [`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6/§6.1，用户态改动见 [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)，真机结果见 [`../notes/extroot-v6-bringup.md`](../notes/extroot-v6-bringup.md)。
 
 > **官方发布状态**：OnePlus 15 目前尚未出现在官方手册的已发布设备表中；本项目的 `boot-*.img` 是自行构建的镜像。上游设备配置最初以 **CPH2747 / 项目号 `24863` / 槽位 A / 独立 `denial` 分区** 为基线；本项目补丁已加入 `24831`，并把 DT model 与面板兼容改为 `OnePlus 15 (infiniti)` / AD296·AA601·AC180。不同区域型号、槽位与分区布局可能不同，请以目标设备的实际型号、`current-slot` 与分区表为准，不要直接照抄上游的槽位后缀或 `denial` 命令。
 >
-> **数据风险**：刷机会替换当前活动槽上的 Android，并把 Denial 根文件系统写入 `denial` 或 `userdata`；没有 `denial` 分区时会清空 Android 用户数据。**官方安装器与 `flash.sh` 不会创建或调整分区表**；原厂 PLK110 没有名为 `denial` 的分区，因此默认写入 `userdata` 并清空 Android 数据（早期 init 先尝试 `denial`，再尝试 `userdata`；`flash.sh` 通过检查 `partition-size:denial` 自动选择：存在则写入 `denial` 并保留 Android `userdata`，不存在则写入 `userdata`）。默认情况下 Denial 使用 TrustZone 保存锁定 PIN/密钥后，另一槽的 Android 加密数据也可能无法解锁。刷机前必须备份。
+> **数据风险**：刷机会替换当前活动槽上的 Android，并把 Denial 根文件系统写入 `denial` 或 `userdata`；没有 `denial` 分区时会清空 Android 用户数据。**官方安装器与 `flash.sh` 不会创建或调整分区表**；原厂 PLK110 没有名为 `denial` 的分区，因此默认写入 `userdata` 并清空 Android 数据（早期 init 先尝试 `denial`，再尝试 `userdata`；`flash.sh` 通过检查 `partition-size:denial` 自动选择：存在则写入 `denial` 并保留 Android `userdata`，不存在则写入 `userdata`）。默认情况下 Denial 使用 TrustZone 保存锁定 PIN/密钥后，另一槽的 Android 加密数据也可能无法解锁。刷机前必须备份。（外置 SSD 双槽共存布局不写 Android `userdata`，见 §1.2；共享 TEE/persist 的加密风险仍需注意。）
 >
 > **`persist` 硬性规则（必须遵守）**：**绝不修改、擦除或覆写 `persist` 分区**（同样不要写入 `modemst1/2`、`frp` 等底层分区）。`persist` 只允许**只读**访问和备份（例如用 `dd` 导出到其他存储并校验 SHA-256）；**绝不要把任何备份文件/镜像写回或复制进 `persist`，也不要以读写方式挂载 `persist`**。修改 `persist`（包括写入备份）可能使设备无法恢复——即使通过 9008/EDL 也无法救回（已由社区作者明确确认）。
 
@@ -16,7 +16,7 @@
 
 | 项目 | 通用要求 |
 | --- | --- |
-| 活动槽位 | OnePlus 15 使用 A/B 双槽，可能是 `a` 或 `b`。先用 `fastboot getvar current-slot` 确认；官方流程建议写入**当前活动槽**（`fastboot flash boot` 不带后缀即写当前槽，也可显式写当前槽对应的 `boot_<slot>` / `init_boot_<slot>`）。官方流程中写入其他槽位或切换槽位未经验证，不建议这样做 |
+| 活动槽位 | OnePlus 15 使用 A/B 双槽，可能是 `a` 或 `b`。先用 `fastboot getvar current-slot` 确认；官方流程建议写入**当前活动槽**（`fastboot flash boot` 不带后缀即写当前槽，也可显式写当前槽对应的 `boot_<slot>` / `init_boot_<slot>`）。在已验证的 extroot 双槽共存布局（§1.2）之外，写入其他槽位或切换槽位仍未经验证，不建议这样做 |
 | Boot 模板 | `boot-*.img` 必须使用与目标设备/目标槽匹配的原厂 `boot` 分区模板（分区大小、header 与 AVB 属性一致）；不要跨型号或跨槽套用模板 |
 | `denial` 分区 | 以实际分区表为准。原厂 PLK110 没有名为 `denial` 的分区，且**官方安装器与 `flash.sh` 不会创建或调整分区表**。存在名称完全为 `denial` 的分区时根文件系统写入 `denial`，保留 Android `userdata`；不存在时写入 `userdata`，会清空 Android 数据。 |
 | Bootloader | 必须保持解锁。本项目镜像使用无签名 AVB hash footer（算法 NONE）；不要重新上锁（可能拒绝启动并清数据） |
@@ -33,7 +33,7 @@
 | `boot-daily.img` | 日用版 | 正常 Perpetua 内核配置；不自动打开 Type-C ACM 内核 console；自动启用 ECM USB 网卡 | 日常使用 |
 | `boot-debug.img` | 调试版 | 日用配置 + `scripts/infiniti-debug.config`：pstore/ftrace、`PRINTK_CALLER`、较大内核日志缓冲区、Type-C USB ACM 串口 console；与 daily 一样自动启用 ECM USB 网卡，保留全部模块 | 首次启动/排障/收集日志 |
 
-两个版本使用相同的原厂 `boot` 分区模板特性，AVB hash footer、内核模块清单（各 969 个模块）和分区大小校验一致，只是内核配置和启动时的启用状态不同。切换版本只需要重新刷入对应的 `boot-*.img`，无需重刷 `init_boot` 或 `userdata`。
+两个版本使用相同的原厂 `boot` 分区模板特性，AVB hash footer 和分区大小校验一致，只是内核配置和启动时的启用状态不同；两版模块集合相同，但**不要沿用旧的“各 969 个模块”数字**（那是 v7.3 基线的计数；v7.4 正常构建与 extroot 构建的模块/内建配置不同，见 [`../notes/v74.md`](../notes/v74.md) 与 [`../notes/extroot-v6-build.md`](../notes/extroot-v6-build.md)）。切换版本只需要重新刷入对应的 `boot-*.img`，无需重刷 `init_boot` 或 `userdata`。
 
 ### 1.1 关于 USB 网卡（ECM）的说明
 
@@ -49,6 +49,24 @@ ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的
 
 接上电脑后，两个版本都会同时看到一个 USB 串口（`/dev/ttyACM*` / COM 口）和一个 USB 网卡接口；debug 版还会从该串口输出内核日志。
 
+### 1.2 外置 USB SSD 根（extroot）调试路径
+
+这是独立于官方单系统流程的 **debug 原型**：Denial 根文件系统放在外置 USB SSD 上，不修改手机内部 GPT，也不经安装屏/`flash.sh` 写根（SSD 在主机准备，见 [`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6；Android 插入 SSD 后必须按 §6.1 用 `sm list-volumes`/设置弹出 `denial` 分区，避免 vold rw 挂载弄脏 ext4 根）。手机侧只刷当前槽的 `boot` 和 `init_boot`（同样先按 §2.5 处理 vbmeta）；2026-12-29 已验证的 Android + extroot 双槽共存布局见下方。
+
+**已验证的双槽共存布局（2026-12-29，PLK110 真机）：**
+
+- **槽 A（Android）**：保留原 Android 系统（crDroid 13.2 / Android 17），`userdata` 仍在手机内部存储，extroot 路径不写内部 `userdata`。从 Android 启动槽 B 前，按 [`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6.1 用 `sm list-volumes`/设置弹出 SSD 的 `denial` 分区。
+- **槽 B（Denial extroot）**：`boot_b` 刷入 `boot-debug-extroot-v6-nodp.img`（v6-nodp 内核，SHA-256 `6a002fc3…`），`init_boot_b` 刷入 `init_boot-extroot-earlylog.img`（SHA-256 `fb1f9af7…`），`dtbo_b`/`vendor_boot_b` 已按槽 B 匹配复制并校验，`vbmeta_b` 按 §2.5 使用匹配固件的 `flags=3` 镜像关闭校验；根文件系统位于外置 USB SSD 的 `PARTNAME=denial` 分区（SSD 准备见 [`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6，用户态改动见 [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)）。
+- **启动与切换**：槽 A 与槽 B 均已真机验证可启动。切换活动槽通过 bootloader fastboot `fastboot --set-active a` / `fastboot --set-active b`（重启前用 `fastboot getvar current-slot` 复核）或槽 A 的 TWRP `recovery_a` 已真机验证；自定义 `recovery_b` 切槽镜像**尚不可用**（M100 LZ4 修复进行中，见 [`../notes/slot-switcher.md`](../notes/slot-switcher.md)），不要依赖它切槽，也不要视为已验证。
+- **边界与风险**：上述验证只覆盖该外置 SSD extroot 双槽布局。`DUALBOOT.md` 描述的社区内部 GPT 双系统布局（缩小 `userdata` 并新建内部 `denial` 分区）仍未在 PLK110 验证；官方单系统 `userdata`/`denial` 流程与双槽共存是不同路径；在该 extroot 布局之外刷写非活动槽的 `boot`/`init_boot`/`dtbo`/`vendor_boot`/`vbmeta` 或其他分区仍未验证，存在风险。
+
+**extroot 构建与真机结果（debug 原型）：**
+
+- 内核/启动：`boot-debug-extroot-v6-nodp.img`（SHA-256 `6a002fc3…`，内核 `7.4.0`，含补丁 `0039` 临时禁用 `mdss_dp0`）+ `init_boot-extroot-earlylog.img`（SHA-256 `fb1f9af7…`）；构建与完整哈希表见 [`../notes/extroot-v6-build.md`](../notes/extroot-v6-build.md) §4 与 [`../notes/extroot-early-logging.md`](../notes/extroot-early-logging.md) §4，构建步骤见 [`BUILDING.md`](BUILDING.md) §4。
+- Rootfs 用户态改动：`rootfs/extroot-udev/`（mask `systemd-udev-trigger.service`、心跳与逐项 udev probe，跳过 `audio-codec`），安装/卸载见 [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)。
+- 已验证结果（2026-12-29）：进入 Denial OOBE/桌面，触摸、电源键、Wi-Fi、LTE/5G/VoLTE 数据、大部分传感器正常；未决问题（颜色映射仅紫/黑/绿、开机动画花屏停末帧、165 Hz 缺失、跳过 `audio-codec` 导致音频未启用、DP0 禁用 workaround）见 [`../notes/extroot-v6-bringup.md`](../notes/extroot-v6-bringup.md) §4 与本文 §9。
+- 本路径的 `init_boot` 仅用于调试/取证（保留早期日志时根保持 rw，会跳过 root fsck，见 `notes/extroot-early-logging.md` §6）；不是官方日常/发布流程。正式单系统请使用下文官方 `init_boot` 安装器流程。
+
 ## 2. 刷机前准备
 
 ### 2.1 解锁与备份
@@ -63,7 +81,7 @@ ECM 网卡由通用 `init_boot` 的早期用户态脚本创建。两个版本的
 - 设备专属 boot 镜像二选一：
   - `boot-daily.img`（日用）
   - `boot-debug.img`（调试/排障）
-- Denial 官方通用安装介质（从官方手册下载页获取最新 `denial-mobile-*.zip`，当前示例 `denial-mobile-2026.12.20.zip`，解压后）：
+- Denial 官方通用安装介质（从官方手册下载页获取最新 `denial-mobile-*.zip`，示例 `denial-mobile-2026.12.20.zip`；`0.2.0` 镜像与 release `0.2.0` 仍待发布，发布后请以官方页面与实际校验和为准，解压后）：
   - 下载页面：[Install on a phone — Downloads](https://manual.denialwm.org/docs/install-on-a-phone/#downloads)（请从官方页面下载，避免第三方转载）
   - `init_boot.img`
   - `userdata.img`
@@ -91,9 +109,9 @@ cd denial-mobile-2026.12.20 && sha256sum -c SHA256SUMS
 
 ### 2.4 安全边界
 
-- 官方流程建议只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial`（若存在）或 `userdata`；刷到其他槽位或切换槽位未验证，存在风险，不建议这样做。另一槽保留原来的 Android 引导链，但由于 `userdata` 可能被覆盖，且在默认共享 TEE/persist 布局下 TrustZone 密钥变化可能使另一槽 Android 加密数据无法解锁，不能把它当作完整的 Android 数据退路。
+- 官方流程建议只操作**当前活动 slot**（以 `fastboot getvar current-slot` 为准）的 `boot`、`init_boot`，以及 `denial`（若存在）或 `userdata`。除已验证的 extroot 双槽共存布局（§1.2：槽 A Android + 槽 B Denial extroot）外，刷到其他槽位或切换槽位仍未经验证，存在风险，不建议这样做。另一槽保留原来的 Android 引导链，但官方单系统流程下由于 `userdata` 可能被覆盖，且在默认共享 TEE/persist 布局下 TrustZone 密钥变化可能使另一槽 Android 加密数据无法解锁，不能把它当作完整的 Android 数据退路。
 - 绝不刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`modemst`；其中 `persist` 严禁任何修改、擦除或覆写（包括写入备份或读写挂载），只能只读备份，否则可能导致设备永久变砖且无法通过 9008/EDL 恢复（见文首 `persist` 硬性规则）。官方流程不会创建或调整分区表，因此不要在官方流程中刷写或修改分区表。`vbmeta` 只允许按 §2.5 使用与本机固件匹配的镜像关闭校验，且必须先备份原厂镜像。
-- 官方流程中切换 slot 未经真机验证，存在风险，不建议手动切换；不要擦除整个 UFS。
+- 除已验证的 extroot 双槽共存布局（§1.2）外，官方流程中切换 slot 仍未经真机验证，存在风险，不建议手动切换；不要擦除整个 UFS。
 
 ### 2.5 关闭 vbmeta 校验（必须步骤）
 
@@ -144,7 +162,7 @@ fastboot reboot
 
 说明：
 
-- 不带槽位后缀时，fastboot 写入当前活动槽；也可以显式写成当前槽对应的 `boot_a`/`boot_b`、`init_boot_a`/`init_boot_b`（按 `current-slot` 的结果）。**官方流程建议写入当前活动槽；写入另一槽或切换槽位未经过验证，不建议这样做**。
+- 不带槽位后缀时，fastboot 写入当前活动槽；也可以显式写成当前槽对应的 `boot_a`/`boot_b`、`init_boot_a`/`init_boot_b`（按 `current-slot` 的结果）。**官方流程建议只写入当前活动槽；在已验证的 extroot 双槽共存布局（§1.2）之外写入另一槽或切换槽位仍未经过验证，不建议这样做**。
 - OnePlus 15 的 bootloader fastboot 通常可写 `boot`/`init_boot`；如果 fastboot 拒绝写入，按官方说明需要用厂商自己的刷写方式完成这一次写入（此后内核更新可走安装屏 fastboot）。
 - 写入的 `boot-*.img` 大小与目标槽原厂 boot 分区模板一致，AVB hash footer 与模板一致，只是内核配置不同。
 
@@ -262,7 +280,7 @@ Google apps（Play Store / Play services）随镜像提供，Droidloom 在首次
 
 - 可能原因：FDT handoff 失败、极早期 panic、boot 镜像损坏等发生在 `init_boot` 与 ramoops probe 之前；设备内没有可用的日志通道。
 - 处置：
-  1. 用 bootloader fastboot 重新刷入已验证可用的 `boot-daily.img` 或 `boot-debug.img` 到当前活动槽恢复启动；不要写其他分区，切换槽位未验证、不建议。
+  1. 用 bootloader fastboot 重新刷入已验证可用的 `boot-daily.img` 或 `boot-debug.img` 到当前活动槽恢复启动；不要写其他分区；切换槽位仅在已验证的 extroot 双槽共存布局下使用 §1.2 的方式，其他布局下切换槽位未验证、不建议。
   2. 再次尝试时优先使用 `boot-debug.img`，上电前接好 Type-C 串口并让主机持续记录串口日志，配合调试配置的更大 log buffer 与 pstore 尽量覆盖早期阶段。
   3. 若需要定位极早期问题，只能调整内核配置/调试选项重新构建后复现；这类失败无法从设备存储中导出日志。
 
@@ -337,9 +355,9 @@ sudo pacman -Syu
 ## 8. 刷后验证清单
 
 - [ ] 启动进入 Denial，无重启循环/黑屏（如需日志使用 `boot-debug.img` + Type-C 串口）
-- [ ] `uname -a`：Perpetua 7.3.x，aarch64
+- [ ] `uname -a`：Perpetua 7.4.x（当前基线 `7.4.0`），aarch64
 - [ ] `dmesg`：无 Oops/BUG/panic、无关键固件加载失败、无 probe 失败；检查 `stock-firmware` 是否告警
-- [ ] 确认 `fastboot getvar current-slot` 与预期一致；刷到其他槽位未验证，不建议
+- [ ] 确认 `fastboot getvar current-slot` 与预期一致；在已验证的 extroot 双槽共存布局（§1.2）之外不要刷写其他槽位（未验证，不建议）
 - [ ] DRM/面板/背光/触摸正常（AD296 面板验证）
 - [ ] Wi-Fi、蓝牙、音频、基带/通话/数据、传感器、摄像头、充电、USB/DP
 - [ ] 运行诊断脚本并保存结果（不要提交含序列号/MAC/IMEI 的原始日志）：
@@ -358,6 +376,10 @@ sudo pacman -Syu
 - OnePlus 15 尚未进入 Denial 官方已发布设备表；本项目为本地适配构建，`boot-*.img` 为无签名 AVB hash footer，必须保持 bootloader 解锁。
 - 原厂 PLK110 没有 `denial` 分区，官方安装器与 `flash.sh` 不会创建或调整分区表，因此默认把 Denial 根文件系统写入 `userdata` 并清空 Android 数据；默认共享 TEE/persist 布局下另一槽 Android 加密数据也可能受 TrustZone 变化影响。若分区表已存在名称完全为 `denial` 的分区，`flash.sh` 会自动写入 `denial` 并保留 Android `userdata`。
 - AD296 面板的部分序列（PWM mode2、big-DC、真实 gamma 校准数据）尚未移植；gamma 当前为占位，不建议开启。
+- 双槽共存（2026-12-29 真机验证，见 §1.2）仅覆盖槽 A Android + 槽 B Denial extroot 布局：自定义 `recovery_b` 切槽镜像尚不可用（M100 LZ4 修复进行中）；社区内部 GPT 双系统（[`DUALBOOT.md`](DUALBOOT.md)）仍未在 PLK110 验证；在该 extroot 布局之外写非活动槽未验证。
+- 2026-12-29 v6-nodp extroot 真机已知未决问题（详见 [`../notes/extroot-v6-bringup.md`](../notes/extroot-v6-bringup.md) §4 与 [`../HARDWARE_ADAPTATION.md`](../HARDWARE_ADAPTATION.md) §5.4）：画面颜色映射仅紫/黑/绿（灰度正常）；开机动画起始花屏并停在末帧（单按电源键灭屏再亮后正常重绘进入 OOBE）；165 Hz 模式缺失；`audio-codec` udev trigger 会经 `wcd939x-usbss` 重置 USB-C 开关并可能断开外置 USB-C SSD 根，extroot probe 跳过 `audio-codec`、音频未启用，标准 `systemd-udev-trigger` coldplug 仍不可用；`0039` 禁用 `mdss_dp0` 为临时 workaround，DP/DP 音频不可用。
+- 外置 USB SSD 根（extroot）仅为 debug 原型，不是官方安装流程：需要主机准备 SSD（GPT `PARTNAME=denial`）、Android 侧 vold 弹出以及 `rootfs/extroot-udev` 用户态改动（见 [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)、[`../notes/external-usb-root.md`](../notes/external-usb-root.md) §6/§6.1）；早期日志 `init_boot-extroot-earlylog.img` 保留根 rw、会跳过 root fsck，仅用于调试/取证。
+- release `0.2.0` 与官方 0.2.0 镜像尚未发布；非 extroot 的 0.2.0 daily/debug 镜像正在构建，届时更新本指南与 `HARDWARE_ADAPTATION.md` 的产物表。
 - pstore/ramoops 已通过补丁 `0009`–`0011` 加入动态保留内存节点（区域布局与 stock 区域一致）；持久日志功能仍需真机验证。
 - Type-C 串口控制台在内核启动早期（`init_boot` 建立 ACM gadget 后）开始输出，不是 CPU 第一条指令；最早日志需 pstore/earlycon。
 - 上游 `stock-firmware.conf` 的 release 名称仍是 CPH2747 基线；不同区域/固件版本需使用匹配的 `stock-firmware.sha256`。固件哈希不匹配只警告继续，缺少 required 文件会停在安装屏并提示刷入 stock firmware；升级 Android/固件前需重新确认兼容性。
@@ -410,7 +432,7 @@ sudo pacman -Syu
 这些项目在刷机和首次启动前完成（参见 `docs/archive/OUTLINE.md` 阶段 0/5 与 `HARDWARE_ADAPTATION.md` 阶段 0），首次启动后只复核：
 
 - [ ] 已记录设备型号、当前 active slot、bootloader 解锁状态；boot chain（`boot_a/b`、`init_boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`）备份存在且 SHA-256 校验通过。
-- [ ] 建议只操作 active slot 的 `boot` 与 `init_boot`（其他 slot 未验证，不建议写入）；另一个 slot 保留完整 Android 作为退路。
+- [ ] 官方单系统流程只操作 active slot 的 `boot` 与 `init_boot`；除已验证的 extroot 双槽共存布局（§1.2：槽 B `boot_b`/`init_boot_b`/`dtbo_b`/`vendor_boot_b`/`vbmeta_b` + 外置 SSD 根）外，写入其他 slot 未验证，不建议；另一个 slot 保留完整 Android 作为退路。
 - [ ] 明确已知：原厂 PLK110 没有 `denial` 分区，官方安装器不会创建或调整分区表，会把根文件系统写入 `userdata`，**会清空 Android 数据**（若分区表已存在名称完全为 `denial` 的分区，`flash.sh` 会写入 `denial` 并保留 `userdata`）；操作前已备份并取得确认。
 - [ ] 已备份原厂 `vbmeta`/`vbmeta_system`/`vbmeta_vendor`，并按 §2.5 刷入匹配的 `flags=3` vbmeta 关闭校验；未刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等底层分区（`modem`/`bluetooth`/`persist` 只读提取或备份；`persist` 从未被写入、擦除、写回备份或读写挂载）。
 - [ ] 安装介质（`boot.img`、`init_boot.img`、`userdata.img`）与官方 `flash.sh` 的 SHA-256 已校验；本机 `boot.img` 由 PLK110 原厂 `boot` 模板生成并完成 AVB/解包静态验证。
@@ -457,9 +479,9 @@ sudo pacman -Syu
 #### 2.3 内核版本与架构
 
 - 命令：`uname -r`、`uname -m`
-- 预期证据：Perpetua `7.3.x`（本仓库构建基线为 `7.3.10+`），架构 `aarch64`。
-- 通过：版本号以 `7.3.` 开头且架构为 `aarch64`。
-- 失败 / 告警：不是 `7.3.x` 或架构不符 → `WARN`/`FAIL`，确认刷入的确实是新打包的 `boot.img`。
+- 预期证据：Perpetua `7.4.x`（当前构建基线为 `7.4.0`，v6-nodp 真机报告 `7.4.0`；`7.3.10` 为历史 v7.3 基线），架构 `aarch64`。
+- 通过：版本号以 `7.4.` 开头且架构为 `aarch64`（历史 7.3 镜像仅用于追溯）。
+- 失败 / 告警：不是 `7.4.x` 或架构不符 → `WARN`/`FAIL`，确认刷入的确实是新打包的 `boot.img`（`uname -r` 也可对照 `notes/v74.md`/`notes/extroot-v6-build.md` 的构建记录）。
 
 #### 2.4 启动到用户态与显示交接
 
@@ -529,9 +551,9 @@ sudo pacman -Syu
   - `cat /sys/class/drm/card0-DSI-1/status`（按实际 connector 名替换）
   - `cat /sys/class/drm/card0-DSI-1/enabled`
   - `cat /sys/class/drm/card0-DSI-1/modes`
-- 预期证据：DSI connector 状态 `connected`、`enabled`（合成器完成 modeset 后）；`modes` 包含 `1272x2772` 及 60/90/120/144/165 Hz 模式。
+- 预期证据：DSI connector 状态 `connected`、`enabled`（合成器完成 modeset 后）；`modes` 包含 `1272x2772` 及 60/90/120/144 Hz 模式。原厂时序包含 165 Hz，但 2026-12-29 v6-nodp 真机 Denial 显示设置只读到 60–144 Hz，**165 Hz 缺失是当前已知未决问题**（见 `../HARDWARE_ADAPTATION.md` §5.4 与 `../notes/extroot-v6-bringup.md` §4.3），不要直接判为失败。
 - 通过：connector 存在且 `connected`，模式含 1272x2772；合成器运行后 `enabled`。
-- 失败 / 告警：无 DSI connector 或 `status` 非 `connected` → `FAIL`；`enabled` 非 `enabled` 或缺少 1272x2772 模式 → `WARN`，确认 Denial 合成器是否已启动并点亮面板。
+- 失败 / 告警：无 DSI connector 或 `status` 非 `connected` → `FAIL`；`enabled` 非 `enabled` 或缺少 1272x2772 模式 → `WARN`，确认 Denial 合成器是否已启动并点亮面板；缺少 165 Hz 记录为已知限制。
 - 备注：面板核心点亮依赖 AD296 初始化序列；AD296 的 AOD/HBM/loading-effect/UIR 等已由 `0004`/`0006` 接入驱动（仍未真机验证），PWM mode2、big-DC 与真实 gamma 校准数据尚未移植；这些显示特性暂不作为首次点亮失败项，但要单独记录为已知限制（见 `HARDWARE_ADAPTATION.md` 与 `notes/display.md`）。
 
 #### 4.3 面板探测与显示错误日志
@@ -827,7 +849,7 @@ sudo pacman -Syu
 #### 11.3 根文件系统与存储
 
 - 命令：`findmnt -no FSTYPE,OPTIONS /`；`df -h /`；`mount | grep -E ' / '`
-- 预期证据：根文件系统挂载自 `userdata`（无 `denial` 分区时的官方安装器路线），文件系统类型符合镜像设计（通常 ext4），挂载选项含 `rw`。
+- 预期证据：根文件系统挂载自 `userdata`（无 `denial` 分区时的官方安装器路线），文件系统类型符合镜像设计（通常 ext4），挂载选项含 `rw`；extroot 布局下根来自外置 USB SSD 的 `denial` 分区（见 §1.2）。
 - 通过：根分区正常读写、空间充足。
 - 失败 / 告警：根挂载只读或无法读取挂载信息 → `FAIL`；根文件系统来源与预期不符 → 人工复核刷机步骤与 slot。
 
@@ -887,21 +909,21 @@ sudo pacman -Syu
 
 #### 13.1 通用原则
 
-- 官方流程建议只操作 active slot 的 `boot` / `init_boot`；保留另一 slot 的 Android。刷到非活动槽或同时覆盖 `_a`/`_b` 两个槽位未经验证，不建议这样做。
+- 官方流程建议只操作 active slot 的 `boot` / `init_boot`；保留另一 slot 的 Android。除已验证的 extroot 双槽共存布局（§1.2：槽 B 按匹配配置 `boot_b`/`init_boot_b`/`dtbo_b`/`vendor_boot_b`/`vbmeta_b` + 外置 SSD 根）外，刷到非活动槽或同时覆盖 `_a`/`_b` 两个槽位仍未经验证，不建议这样做。
 - 任何写分区前先写清：分区名、镜像路径、目标 slot、原因、恢复方法；先备份并校验 SHA-256。
 - 绝不为了“修好某个模块”而刷写 `abl`、`xbl`、`aop`、`tz`、`hyp`、`keymaster`、`modem`、`bluetooth`、`persist`、`super` 等分区；**`persist` 严禁任何写入/擦除/覆写（含写回备份或读写挂载），只能只读备份，否则可能永久变砖且无法通过 9008/EDL 恢复**；`vbmeta` 仅按 §2.5 在备份后使用匹配固件的 `flags=3` 镜像；不重新锁定 bootloader。
 - 私有材料（原厂 `boot.img`、固件、分区备份、序列号/令牌）留在私有位置，不提交到本仓库。
 
 #### 13.2 无法启动 / 黑屏 / 启动循环时的恢复路径
 
-1. **进入 rescue / fastboot**：用设备按键组合进入 bootloader/fastboot，或在安装屏阶段使用救援屏；主机执行 `fastboot getvar current-slot` 确认槽位（不建议切换槽位或刷到另一槽）。
+1. **进入 rescue / fastboot**：用设备按键组合进入 bootloader/fastboot，或在安装屏阶段使用救援屏；主机执行 `fastboot getvar current-slot` 确认槽位（切换槽位仅在已验证的 extroot 双槽共存布局下使用 §1.2 的方式，其他情况下不建议切换槽位或刷到另一槽）。
 2. **官方安装器恢复**（若当前 `init_boot` 仍为官方安装器且可识别）：
    - `fastboot getvar denial-install` 确认安装器存在。
    - `fastboot oem restore boot`、`fastboot oem restore init_boot` 恢复该安装器保存/保留的镜像。
 3. **从已验证备份恢复 active slot**（仅在确认分区名与槽位后）：
-   - 核对备份 SHA-256 与记录一致，建议写入当前 active slot 的 `boot` / `init_boot`（例如 `boot_b` / `init_boot_b`，以 `current-slot` 实际结果为准；刷到其他槽位未验证）。
-   - 不建议写另一 slot；不写 `vendor_boot` / `dtbo` / 分区表等未改动分区。
-4. **回到 Android 退路**：若另一槽仍是完整 Android 且 bootloader 允许，可通过标准 fastboot/bootloader 方式切到另一槽启动（仅在确认另一槽完整且已备份的前提下）。
+   - 核对备份 SHA-256 与记录一致，建议写入当前 active slot 的 `boot` / `init_boot`（例如 `boot_b` / `init_boot_b`，以 `current-slot` 实际结果为准；在已验证的 extroot 双槽共存布局（§1.2）之外刷到其他槽位未验证）。
+   - 不建议写另一 slot；不写 `vendor_boot` / `dtbo` / 分区表等未改动分区（已验证 extroot 双槽布局的槽 B 匹配配置见 §1.2）。
+4. **回到 Android 退路**：若另一槽仍是完整 Android 且 bootloader 允许，可通过 `fastboot --set-active <slot>` 切到另一槽启动（已验证的 extroot 双槽布局中槽 A 为 Android，`fastboot --set-active a` 与 TWRP `recovery_a` 均已真机验证，见 §1.2；仅在确认另一槽完整且已备份的前提下）。
 5. **更新/回滚机制**：`phonewave-boot` 的 trial/自动回滚与保留镜像可用于内核更新失败场景；每次更新前保留当前可启动镜像与恢复说明。
 
 #### 13.3 日志与问题定位（按失败阶段）

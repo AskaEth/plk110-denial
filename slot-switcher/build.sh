@@ -8,13 +8,20 @@
 #   recovery-slot-switch-write.img   (write-enabled image)
 # Each image contains one static aarch64 /init plus static /dev/console,
 # /dev/kmsg and /dev/null nodes so very early diagnostics (before devtmpfs is
-# mounted) reach the console and kernel log. No Android userspace, kernel
-# image, vendor files, or device access is involved.
+# mounted) reach the console and kernel log. The ramdisk is a deterministic
+# newc cpio compressed as LZ4 legacy (magic 02214c18): the bootloader places
+# the vendor_boot vendor ramdisk (also LZ4 legacy) immediately before the
+# generic/recovery ramdisk, and the kernel's unlz4 initramfs decoder expects
+# every concatenated stream to use the legacy LZ4 format; a gzip second
+# stream stops decoding with "Decoding failed" and leaves no /init.
+# No Android userspace, kernel image, vendor files, or device access is
+# involved.
 #
 # Usage: build.sh [--output DIR] [--test] [--clean]
 # Environment: CC_AARCH64 (default aarch64-linux-gnu-gcc),
 #              CC_HOST (default cc), PYTHON (default python3),
-#              AVBTOOL (default avbtool; or add its directory to TOOLS_PATH).
+#              LZ4 (default lz4), AVBTOOL (default avbtool; or add its
+#              directory to TOOLS_PATH).
 #    Alternative musl toolchain (e.g. Termux/clang):
 #              MUSL_SYSROOT=/path/to/musl-aarch64 (built with --disable-shared)
 #              CLANG=${CLANG:-clang}
@@ -26,6 +33,7 @@ CC_AARCH64=${CC_AARCH64:-aarch64-linux-gnu-gcc}
 CC_HOST=${CC_HOST:-cc}
 CLANG=${CLANG:-clang}
 PYTHON=${PYTHON:-python3}
+LZ4=${LZ4:-lz4}
 AVBTOOL=${AVBTOOL:-avbtool}
 PARTITION_SIZE=104857600
 AVB_PARTITION_NAME=${AVB_PARTITION_NAME:-recovery}
@@ -82,6 +90,8 @@ fi
 
 command -v "$PYTHON" >/dev/null 2>&1 ||
 	{ echo "build.sh: missing $PYTHON" >&2; exit 1; }
+command -v "$LZ4" >/dev/null 2>&1 ||
+	{ echo "build.sh: missing lz4: $LZ4 (needed for LZ4 legacy ramdisk compression)" >&2; exit 1; }
 command -v "$AVBTOOL" >/dev/null 2>&1 ||
 	{ echo "build.sh: missing avbtool: $AVBTOOL (set AVBTOOL or TOOLS_PATH)" >&2; exit 1; }
 if [ -z "$MUSL_SYSROOT" ]; then
@@ -159,11 +169,11 @@ compile_init() {
 }
 
 pack_initramfs() {
-	local init_file=$1 gz_path=$2
-	run_python - "$init_file" "$gz_path" <<'PY'
-import gzip, io, sys
+	local init_file=$1 cpio_path=$2 lz4_path=$3
+	run_python - "$init_file" "$cpio_path" <<'PY'
+import sys
 
-init_path, gz_path = sys.argv[1:3]
+init_path, cpio_path = sys.argv[1:3]
 
 def newc_entry(name, mode, data=b"", ino=0, rdevmajor=0, rdevminor=0):
     namesize = len(name.encode()) + 1
@@ -192,10 +202,14 @@ for ino, (name, mode, data, rdevmajor, rdevminor) in enumerate(entries,
     blob += newc_entry(name, mode, data, ino=ino,
                        rdevmajor=rdevmajor, rdevminor=rdevminor)
 blob += newc_entry("TRAILER!!!", 0, b"", ino=0)
-with open(gz_path, "wb") as raw:
-    with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as gz:
-        gz.write(blob)
+with open(cpio_path, "wb") as out:
+    out.write(blob)
 PY
+	# LZ4 legacy frame (-l) matches the kernel initramfs unlz4 magic
+	# 0x184c2102 and the vendor_boot vendor_ramdisk streaming format;
+	# modern LZ4 frames (04224d18) and gzip are not accepted as a second
+	# stream after vendor_ramdisk00.
+	"$LZ4" -q -l -12 --favor-decSpeed "$cpio_path" "$lz4_path"
 }
 
 make_image() {
@@ -238,12 +252,13 @@ PY
 
 verify_image() {
 	local path=$1
-	run_python - "$path" "$AVB_PARTITION_NAME" <<'PY'
-import gzip, hashlib, struct, sys
+	run_python - "$path" "$AVB_PARTITION_NAME" "$LZ4" <<'PY'
+import hashlib, struct, subprocess, sys
 
-path, expected_name = sys.argv[1:3]
+path, expected_name, lz4_cmd = sys.argv[1:4]
 PARTITION_SIZE = 104857600
 PAGE = 4096
+LZ4_LEGACY_MAGIC = b"\x02\x21\x4c\x18"
 img = open(path, "rb").read()
 assert len(img) == PARTITION_SIZE, (len(img), PARTITION_SIZE)
 assert len(img) % PAGE == 0, len(img)
@@ -260,10 +275,54 @@ assert sig == 0, sig
 raw_size = PAGE + ((rsize + PAGE - 1) // PAGE) * PAGE
 assert raw_size <= PARTITION_SIZE - 65536, raw_size
 ram = img[PAGE:PAGE + rsize]
-cpio = gzip.decompress(ram)
-assert cpio.count(b"070701") >= 7
-assert b"init" in cpio
-assert b"dev/console" in cpio and b"dev/kmsg" in cpio
+assert ram[:4] == LZ4_LEGACY_MAGIC, (
+    "ramdisk is not LZ4 legacy: first4=%s" % ram[:4].hex())
+proc = subprocess.run([lz4_cmd, "-dc"], input=ram, capture_output=True)
+assert proc.returncode == 0, (
+    "lz4 legacy decode failed rc=%d: %s"
+    % (proc.returncode, proc.stderr.decode(errors="replace")))
+cpio = proc.stdout
+
+def parse_newc(data):
+    entries = {}
+    i = 0
+    while i + 110 <= len(data):
+        assert data[i:i + 6] == b"070701", ("bad cpio magic at", i)
+        fields = [int(data[i + 6 + 8 * k:i + 6 + 8 * (k + 1)], 16)
+                  for k in range(13)]
+        mode = fields[1]
+        size = fields[6]
+        rdevmajor = fields[9]
+        rdevminor = fields[10]
+        namesize = fields[11]
+        name_start = i + 110
+        name = data[name_start:name_start + namesize - 1].decode()
+        data_start = (name_start + namesize + 3) & ~3
+        payload = data[data_start:data_start + size]
+        entries[name] = (mode, payload, rdevmajor, rdevminor)
+        if name == "TRAILER!!!":
+            break
+        i = (data_start + size + 3) & ~3
+    return entries
+
+files = parse_newc(cpio)
+for d in ("dev", "proc", "sys"):
+    assert d in files, "missing cpio directory %s" % d
+    assert (files[d][0] & 0o170000) == 0o040000, (d, oct(files[d][0]))
+for node, rmaj, rmin in (("dev/console", 5, 1), ("dev/kmsg", 1, 11),
+                         ("dev/null", 1, 3)):
+    assert node in files, "missing cpio device node %s" % node
+    mode, payload, major, minor = files[node]
+    assert (mode & 0o170000) == 0o020000, (node, oct(mode))
+    assert (major, minor) == (rmaj, rmin), (node, major, minor)
+    assert payload == b"", node
+assert "init" in files, "missing cpio init"
+imode, init_data, _, _ = files["init"]
+assert (imode & 0o777) == 0o755, oct(imode)
+assert init_data[:4] == b"\x7fELF" and init_data[4] == 2 and init_data[5] == 1, \
+    "init is not a 64-bit little-endian ELF"
+assert struct.unpack_from("<H", init_data, 18)[0] == 183, \
+    "init is not an aarch64 ELF"
 
 magic, fver_major, fver_minor, orig_size, vbmeta_offset, vbmeta_size = \
     struct.unpack_from(">4s2L3Q", img, PARTITION_SIZE - 64)
@@ -318,9 +377,10 @@ while p < desc_end:
     p += 16 + nbytes
 assert p == desc_end, (p, desc_end)
 assert hash_descs == 1, hash_descs
-print("image verify OK: %s size=%d kernel_size=0 ramdisk=%d raw=%d header_v=%d avb_footer=1 vbmeta_offset=%d vbmeta_size=%d alg=NONE partition=%s salt=%s sha256=%s" %
-      (path, len(img), rsize, raw_size, hver, vbmeta_offset, vbmeta_size,
-       expected_name, salt.hex(), hashlib.sha256(img).hexdigest()))
+print("image verify OK: %s size=%d kernel_size=0 ramdisk=%d raw=%d header_v=%d ramdisk_format=lz4-legacy first4=%s avb_footer=1 vbmeta_offset=%d vbmeta_size=%d alg=NONE partition=%s salt=%s sha256=%s" %
+      (path, len(img), rsize, raw_size, hver, ram[:4].hex(),
+       vbmeta_offset, vbmeta_size, expected_name, salt.hex(),
+       hashlib.sha256(img).hexdigest()))
 PY
 	# avbtool verify_image looks for <partition_name>.img next to the image.
 	local avbdir="$WORK/avb-verify"
@@ -344,13 +404,13 @@ echo "==> compiling static aarch64 inits (dry-run and write-enabled)"
 compile_init "$WORK/init-dryrun" -DSLOTSWITCHER_DRYRUN_IMAGE=1
 compile_init "$WORK/init-write" -DSLOTSWITCHER_WRITE_IMAGE=1
 
-echo "==> packing deterministic gzip initramfs (newc)"
-pack_initramfs "$WORK/init-dryrun" "$WORK/ramdisk-dryrun.gz"
-pack_initramfs "$WORK/init-write" "$WORK/ramdisk-write.gz"
+echo "==> packing deterministic newc initramfs compressed as LZ4 legacy"
+pack_initramfs "$WORK/init-dryrun" "$WORK/ramdisk-dryrun.cpio" "$WORK/ramdisk-dryrun.lz4"
+pack_initramfs "$WORK/init-write" "$WORK/ramdisk-write.cpio" "$WORK/ramdisk-write.lz4"
 
 echo "==> building 100MiB v4 kernel-less recovery images with AVB NONE footer"
-make_image "$WORK/ramdisk-dryrun.gz" "$WORK/recovery-slot-switch-dryrun.img"
-make_image "$WORK/ramdisk-write.gz" "$WORK/recovery-slot-switch-write.img"
+make_image "$WORK/ramdisk-dryrun.lz4" "$WORK/recovery-slot-switch-dryrun.img"
+make_image "$WORK/ramdisk-write.lz4" "$WORK/recovery-slot-switch-write.img"
 
 echo "==> verifying image headers, ramdisks, AVB footer and vbmeta"
 verify_image "$WORK/recovery-slot-switch-dryrun.img"

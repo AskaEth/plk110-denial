@@ -1,8 +1,10 @@
 # 外置 USB SSD `denial` 分区根文件系统：可行性、配置与 v7.4 extroot 构建
 
-最后更新：2026-12-28
+最后更新：2026-12-29（标注 M55 v2 为历史节点，指向 v3–v6 与当前 v6 bringup）
 
-范围：评估把 Denial 根文件系统放到外置 UAS-only USB SSD 的可行性，新增可选内核配置片段 `scripts/infiniti-external-root.config`、`scripts/build-boot-local.sh` 的额外配置合并（`EXTRA_CONFIG` / `--extra-config`）与变体后缀命名（`VARIANT_SUFFIX` / `--variant-suffix`），并用迁移后的 `linux-perpetua-v74` + `phonewave-main` 构建 v7.4 external-root 变体到独立输出目录。按用户决定，extroot 线是**单独的 debug-only 变体**（M54 为 `boot-debug-extroot.img`，M55 当前候选为 `boot-debug-extroot-v2.img` + `init_boot-extroot.img`，不提供 daily-extroot），正常发布线保持 `boot-daily.img` / `boot-debug.img` 不变。无真机接触、不推送，未覆盖 `$WORKSPACE/releases/local-infiniti-v74`（v7.4 正常构建）、`releases/local-infiniti-v74-extroot`（M54 产物）及旧构建树。
+> **历史定位说明（2026-12-29）**：本文记录 M54/M55 的 extroot 可行性、内核配置片段与 v1/v2 构建；§10 的 M55 `boot-debug-extroot-v2.img` + `init_boot-extroot.img` 是当时的测试节点，**已被后续变体取代**，不是当前版本。后续 v3（`0031-dpu`）、v4（RGB 全 LINEAR）、v5a–f（单变量诊断）、v6-nodp（`0039` 禁用 `mdss_dp0`）分别见 [`extroot-v3-build.md`](extroot-v3-build.md)、[`extroot-v4-build.md`](extroot-v4-build.md)、[`extroot-v5-build.md`](extroot-v5-build.md)、[`extroot-v6-build.md`](extroot-v6-build.md)；2026-12-29 真机 bringup（v6 + 自定义 udev probe rootfs 进入 Denial OOBE）与当前剩余问题见 [`extroot-v6-bringup.md`](extroot-v6-bringup.md)；extroot rootfs 用户态改动见 [`../rootfs/extroot-udev/README.md`](../rootfs/extroot-udev/README.md)。下文配置、脚本、命令与哈希证据全部保留。
+
+范围：评估把 Denial 根文件系统放到外置 UAS-only USB SSD 的可行性，新增可选内核配置片段 `scripts/infiniti-external-root.config`、`scripts/build-boot-local.sh` 的额外配置合并（`EXTRA_CONFIG` / `--extra-config`）与变体后缀命名（`VARIANT_SUFFIX` / `--variant-suffix`），并用迁移后的 `linux-perpetua-v74` + `phonewave-main` 构建 v7.4 external-root 变体到独立输出目录。按用户决定，extroot 线是**单独的 debug-only 变体**（M54 为 `boot-debug-extroot.img`，M55 当时的测试候选为 `boot-debug-extroot-v2.img` + `init_boot-extroot.img`，不提供 daily-extroot；后续被 v3–v6 取代），正常发布线保持 `boot-daily.img` / `boot-debug.img` 不变。无真机接触、不推送，未覆盖 `$WORKSPACE/releases/local-infiniti-v74`（v7.4 正常构建）、`releases/local-infiniti-v74-extroot`（M54 产物）及旧构建树。
 
 **结论摘要**
 
@@ -13,7 +15,7 @@
 - **Android 侧要求**：在 Android 里插入外置 SSD 后，vold 会自动 rw 挂载，必须先卸载/eject 该 `denial` 分区（如 `sm unmount public:8,100` 或设置里弹出存储），再重启进入 Denial；否则可能弄脏/损坏 ext4 根文件系统，且绝不接受 Android 的格式化提示（详见 §6.1、§8）。
 - **未在真机验证**；早期 init 的等待逻辑存在时序隐患（§6、§8），外置 SSD 根可能需要后续 `init_boot` 改动才能真正可靠启动。
 
-> **2026-12-28 M55 更新（当前测试候选，详见 §10）**：M54 的 `boot-debug-extroot.img` + 官方 `init_boot.img` 真机实测失败（用户原话“试过了，硬盘开机不上电。读不到 Denial 分区”；并补充“用供电 hub 和直接插手机我都试过了。”）。根因修正：Kaanapali 的 PMIC GLINK/UCSI/Oplus OTG boost 跑在 **SOCCP** 上（不是 ADSP），`CONFIG_QCOM_Q6V5_PAS=m` 导致根挂载前 SOCCP 未 attach，且 `usb@a600000` 无 `role-switch-default-mode` 默认停在 peripheral；官方 `init` 又在看到内部 `userdata` 时提前退出等待。M55 新增 `patches/0030`（extroot 专用 DTB，`role-switch-default-mode = "host"`，正常 DTS 未改）、extroot 片段加入 `CONFIG_QCOM_Q6V5_PAS=y` 等与 `CONFIG_BUILTIN_DTB_NAME`、改过的 `init_boot-extroot.img`（只替换 `/init`：等待 `PARTNAME=denial` 最长 45s 并打印 USB/SOCCP 状态，根挂载后重启 offline 的 adsp/cdsp）。新产物在独立目录 `releases/local-infiniti-v74-extroot-v2`（`boot-debug-extroot-v2.img` + `init_boot-extroot.img`），未覆盖 `releases/local-infiniti-v74` 与 `releases/local-infiniti-v74-extroot`；正常 daily/debug 构建不受影响。
+> **2026-12-28 M55 更新（M55 时点测试候选，历史；后续被 v3–v6 取代，详见 §10 与文首历史定位说明）**：M54 的 `boot-debug-extroot.img` + 官方 `init_boot.img` 真机实测失败（用户原话“试过了，硬盘开机不上电。读不到 Denial 分区”；并补充“用供电 hub 和直接插手机我都试过了。”）。根因修正：Kaanapali 的 PMIC GLINK/UCSI/Oplus OTG boost 跑在 **SOCCP** 上（不是 ADSP），`CONFIG_QCOM_Q6V5_PAS=m` 导致根挂载前 SOCCP 未 attach，且 `usb@a600000` 无 `role-switch-default-mode` 默认停在 peripheral；官方 `init` 又在看到内部 `userdata` 时提前退出等待。M55 新增 `patches/0030`（extroot 专用 DTB，`role-switch-default-mode = "host"`，正常 DTS 未改）、extroot 片段加入 `CONFIG_QCOM_Q6V5_PAS=y` 等与 `CONFIG_BUILTIN_DTB_NAME`、改过的 `init_boot-extroot.img`（只替换 `/init`：等待 `PARTNAME=denial` 最长 45s 并打印 USB/SOCCP 状态，根挂载后重启 offline 的 adsp/cdsp）。新产物在独立目录 `releases/local-infiniti-v74-extroot-v2`（`boot-debug-extroot-v2.img` + `init_boot-extroot.img`），未覆盖 `releases/local-infiniti-v74` 与 `releases/local-infiniti-v74-extroot`；正常 daily/debug 构建不受影响。
 
 ## 1. 可行性与需求
 
@@ -285,7 +287,7 @@ Android 的 vold 会在插入外置存储时自动以 **rw** 挂载分区。在 
 - 未修改：正常 v7.4 构建树/输出、`$WORKSPACE/linux-perpetua-v74`、`$WORKSPACE/phonewave-main`、`$WORKSPACE/repo`、旧 v7.3 树与 `releases/local-infiniti`。
 - M55（2026-12-28）：WSL `$WORKSPACE/tmp-m55/`（`scripts/` 含新版 `infiniti-external-root.config`、`initramfs-init-extroot`、`build-init-boot-extroot.sh`；`0030-*.patch`；`run-debug-extroot-v2.sh`、`build-v2.log`、`verify-v2.sh`、`verify-v2.out`、`cfgtest/`、`dtsbuild/`、`inspect/`、`dbg-init/`、`r1/`、`r2/`、`rebuild-init/`、`taillist/`、`linux-perpetua-m55` git worktree）；新构建树 `$WORKSPACE/build-infiniti-v74-extroot-v2-debug`；新输出 `$WORKSPACE/releases/local-infiniti-v74-extroot-v2`（`boot-debug-extroot-v2.img`、`debug-extroot-v2/`、`init_boot-extroot.img`、`init-boot-extroot/`）。共享 `$WORKSPACE/linux-perpetua-v74` 未修改（patch 0030 的 commit `0069aa023` 只在临时 git worktree 中；已导出到项目 `patches/0030-*.patch`）。Termux 侧未创建临时文件（工作均在 wt-55 与 WSL）。
 
-## 10. M55：早期 USB host/VBUS 与 init 等待修复（2026-12-28，当前测试候选）
+## 10. M55：早期 USB host/VBUS 与 init 等待修复（2026-12-28，历史 M55 节点；后续被 v3–v6 取代）
 
 ### 10.1 用户真机证据
 

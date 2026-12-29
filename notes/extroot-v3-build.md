@@ -1,6 +1,8 @@
 # extroot debug v3 构建（M64）：DPU 10-bit UBWC 对齐 vendor 格式
 
-最后更新：2026-12-28
+最后更新：2026-12-29（补历史快照标注；原构建日期 2026-12-28）
+
+> **历史快照 / 诊断变体（2026-12-29 标注）**：v3 已被后续 v4/v5/v6 与 2026-12-29 v6 真机 bringup 取代。v3 的 `0031-dpu` 补丁已在真机验证：应用后仍花屏。当前真机事实以 [`extroot-v6-bringup.md`](extroot-v6-bringup.md) 为准（DRM 绑定真正阻塞是 deferred `mdss_dp0`，`0039` 禁用后 `msm_drm`/`msmdrmfb` 绑定成功；当前剩余为颜色映射、开机动画、165 Hz 与 audio-codec/USBSS 问题），构建见 [`extroot-v6-build.md`](extroot-v6-build.md)。下文构建环境、补丁内容、哈希与验证证据保留。
 
 范围：纯离线构建与静态验证，未接触真机、未 push。在 WSL 中基于 `linux-perpetua-v74`
 `plk110` HEAD `96936b752` 建立隔离 git worktree（`$WORKSPACE/tmp-m64/linux-perpetua-m64`），

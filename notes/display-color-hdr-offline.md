@@ -1,13 +1,15 @@
 # Denial 离线调研：显示颜色/色域、HDR 与刷新率适配（M57）
 
-最后更新：2026-12-28
+最后更新：2026-12-29（补时效横幅；原离线调研日期 2026-12-28）
+
+> **时效更新（2026-12-29）**：本文是 M57 时点的离线调研，`0031-dpu-restrict-10bit-ubwc-to-vendor-formats.patch` 的“需真机 A/B 确认”已完成：v3（`extroot-v3-build.md`）应用该补丁后真机仍花屏；v4（RGB 全 LINEAR）与 v5a–d 真机仍花屏；v5e/v5f 尚未真机验证。v6 真机 bringup 表明 DRM 绑定真正阻塞是 deferred 的 `mdss_dp0`（`patches/0039` 禁用后 `msm_drm`/`msmdrmfb` 绑定成功，见 [`extroot-v6-build.md`](extroot-v6-build.md) 与 [`extroot-v6-bringup.md`](extroot-v6-bringup.md)）；当前剩余问题是颜色映射仅紫/黑/绿（红色通道像是缺失，灰度正常）、开机动画起始花屏并停在末帧、165 Hz 被 DRM mode validation 剪掉（`AA601_MODE(165,2796)` vsync_start < vdisplay）以及 `audio-codec` 触发 USBSS 断开 USB-C SSD。本文的颜色/HDR/面板能力数据仍有效，正文“需真机 A/B 确认”等表述保留作当时记录。
 
 范围与方法：纯离线只读调查，未接触设备、未刷写、未 push。读取的 WSL 资产（路径以 `$WORKSPACE` 表示）：`images/denial-mobile-2026.12.20/.../userdata.img`（稀疏 4,875,996,288 B，`simg2img` 到 scratch 转 raw 7,745,830,912 B 后用 `debugfs` 检查）、`tmp-m56/{system.journal,denial-settings.json,denial-outputs.conf}`、`device-backup/backup/{dtbo_a.img,persist.img,vendor_boot_a.img}`、`refs/op15-modules`（vendor DPU/DTBO 源码）、`linux-perpetua-v74`（分支 `plk110`，HEAD `96936b752`）、`panel-dtbo/AD296_P_3_A0020.dts` 与仓库既有 `notes/display*.md`、`patches/0022/0024`。所有解包/对比产物只放在 WSL scratch 临时目录，检查后已清理；设备私有标识（面板 ID、序列号、CameraSN、persist 标定内容）不记录。
 
 ## 1. 结论摘要
 
 - **当前 v7.4 extroot Denial 桌面花屏的最近因假设**：Denial 在 DSI-1 上选择 `DRM_FORMAT_XRGB2101010`（XR30）+ `DRM_FORMAT_MOD_QCOM_COMPRESSED`（UBWC）direct scanout/underlay；但 stock vendor DPU 的 10-bit UBWC 格式表只有 **ABGR2101010 / XBGR2101010**，XRGB2101010（XR30）在 vendor 表中是 **linear-only**（无 UBWC）。mainline `qcom_compressed_supported_formats[]` 却正好宣告 `ARGB2101010` / `XRGB2101010`、漏掉 `ABGR2101010` / `XBGR2101010`，`mdp_formats_ubwc` 还把 XRGB/ARGB2101010 按 ABGR/XBGR 的元素序映射。Denial 选中了 stock 不支持的 XR30+UBWC 组合，和 boot animation（simplefb 线性 `a8r8g8b8`）正常、deniald 接管后花屏的时间线吻合。
-- **已提供补丁 `0031-dpu-restrict-10bit-ubwc-to-vendor-formats.patch`**：按 vendor 表把 10-bit 压缩格式改为 ABGR2101010/XBGR2101010，并删除 XRGB/ARGB2101010 的 UBWC 表项；Denial 的 XR30 modifier 查询会回退到 LINEAR。需真机 A/B 确认。
+- **已提供补丁 `0031-dpu-restrict-10bit-ubwc-to-vendor-formats.patch`**：按 vendor 表把 10-bit 压缩格式改为 ABGR2101010/XBGR2101010，并删除 XRGB/ARGB2101010 的 UBWC 表项；Denial 的 XR30 modifier 查询会回退到 LINEAR。需真机 A/B 确认（后续已在 v3 真机验证：仍花屏，见文首时效更新）。
 - **Denial 用户态没有开关可强制 LINEAR/XRGB/关闭 UBWC**：`outputs.conf` 没有格式/modifier/scanout 字段，`session.conf`/二进制的 `DENIAL_*` 环境变量也没有该开关。可先试 `DENIAL_NO_VULKAN=1`（GLES 路径）做零内核改动的对照；真正强制 linear 需内核格式表补丁。
 - **Denial 颜色/HDR 接口完整可脚本化**：`denialctl color ...` 支持 gamut correction、ICC、`.cube` 桌面/单应用 LUT、调色、以及 `color hdr OUTPUT on [WHITE] [srgb|bt2020]`；`settings.json` 的 `color.correction/appLuts/desktopLut/appGrades/desktopGrade/hdr/icc` 对应持久化。当前 DSI 面板没有 EDID，日志显示 `gamut_correction=false icc_profile=false hdr=false desktop_look=false plane_colored=false`，但 `crtc_matrix=true crtc_curves=true`（CRTC CTM + 1024 项 gamma LUT 可用）。
 - **HDR 现状**：stock AD296 DT 声明 `qcom,mdss-dsi-panel-hdr-enabled`，primaries 解出为 DCI-P3 + D65，peak 20,000,000 / average 2,000,000 / blackness 4000（按 qcom 10000/nit 单位约为 2000/200/0.4 nit）；mainline msm 未在 DSI connector 上挂 `HDR_OUTPUT_METADATA`、`Colorspace`、`max_bpc`，也没有面板 EDID/HDR sink metadata，Denial 只能显示 SDR。
@@ -107,7 +109,7 @@
   - `denialctl color tune`
   - `denialctl color hdr DSI-1 on 203 bt2020`（或 `srgb` 兼容面板把 BT.2020 PQ 当 sRGB 显示；默认白点 203 cd/m²）；`denialctl color hdr DSI-1 off`。
 - 花屏 A/B（用户态）：在 `/etc/denial/session.conf` 加 `export DENIAL_NO_VULKAN=1`（或 systemd drop-in `Environment=DENIAL_NO_VULKAN=1`），重启 denial；对比 journal 里 `output pool` 的 `format/modifier` 与画面。可同时试 `export DENIAL_RENDER_AHEAD=0`、`export DENIAL_COMPOSER_CATCH_UP=redraw`。
-- 花屏 A/B（内核）：把 `0031-dpu-restrict-10bit-ubwc-to-vendor-formats.patch` 应用进 `linux-perpetua` 重新构建 boot、启动后确认 journal 中 output pool 不再是 `XR30 + Qcom_compressed`（应为 `XR30 + Linear` 或 `XR24`），对比画面；若仍花屏再试 `XRGB8888` 也禁用压缩/`DENIAL_NO_VULKAN`。
+- 花屏 A/B（内核）：把 `0031-dpu-restrict-10bit-ubwc-to-vendor-formats.patch` 应用进 `linux-perpetua` 重新构建 boot、启动后确认 journal 中 output pool 不再是 `XR30 + Qcom_compressed`（应为 `XR30 + Linear` 或 `XR24`），对比画面；若仍花屏再试 `XRGB8888` 也禁用压缩/`DENIAL_NO_VULKAN`。（历史记录：v3 已执行并仍花屏；当前路径见 [`extroot-v6-bringup.md`](extroot-v6-bringup.md)。）
 - 刷新率：应用 `0031-panel-ad296-modeset-free-refresh-switch.patch` 后，从 journal 检查 `refresh: rates the output switches between without a modeset` 是否包含 90/120（同一 link profile）；在 `/etc/denial/session.conf` 可加 `export DENIAL_REFRESH_FLOOR=60`；启动固定 mode 可在 `/etc/denial/outputs.conf.d/10-panel.conf` 写 `mode=DSI-1,1272,2772,60000`（或 120000/144000 做对照，启动即一次性 modeset）。
 
 ## 4. Stock AD296 颜色/Gamma/HDR/刷新能力（DTBO / persist / vendor）

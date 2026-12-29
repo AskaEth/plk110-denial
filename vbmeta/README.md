@@ -1,8 +1,10 @@
 # OnePlus 15 (PLK110) 关闭校验 vbmeta 镜像
 
-最后更新：2026-12-25
+最后更新：2026-12-29
 
-这些镜像用于在安装 Denial Mobile 前关闭 AVB 校验（`flags=3`：`disable-verity` + `disable-verification`）。安装前请先阅读 [`../docs/FLASHING.md`](../docs/FLASHING.md) 第 2.5 节并备份原厂 `vbmeta` / `vbmeta_system` / `vbmeta_vendor`。
+这些镜像用于在安装 Denial Mobile 前关闭 AVB 校验（`flags=3`：`disable-verity` + `disable-verification`）。使用步骤与数据/安全边界以 [`../docs/FLASHING.md`](../docs/FLASHING.md) 第 2.5 节为准；安装前请备份原厂 `vbmeta` / `vbmeta_system` / `vbmeta_vendor`。
+
+当前状态（2026-12-29）：`vbmeta-a17.img` 已在真机验证可引导 Denial（含 2026-12-29 v6-nodp extroot 启动）；`vbmeta-a16.img` 为 A16 基线、`vbmeta-generic-disabled.img` 尚未真机刷写。release `0.2.0` 与官方 0.2.0 镜像尚待发布；发布时需复核与当前固件大版本匹配的镜像，不改变本节用法。
 
 ## 文件
 

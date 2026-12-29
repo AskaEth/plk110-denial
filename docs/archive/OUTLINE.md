@@ -1,6 +1,6 @@
 # OnePlus 15 (PLK110) Denial Mobile 主线适配大纲
 
-> **归档说明（2026-12-25）**：本文件是 2026-12-24 的调研/实施大纲，保留作历史记录；其中面板状态、补丁列表、vbmeta 与刷机步骤已被后续工作取代。当前状态以 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md)、[`README.md`](../../README.md) 与 [`docs/FLASHING.md`](../FLASHING.md) 为准。
+> **归档说明（2026-12-25；2026-12-29 补充基线说明）**：本文件是 2026-12-24 的调研/实施大纲，保留作历史记录；其中面板状态、补丁列表、vbmeta 与刷机步骤已被后续工作取代。文中 `denialwm/linux-perpetua` 的 `perpetua/v7.3` 基线（kernel `7.3.10`）及 `denial-mobile-2026.12.20.zip` 等官方镜像示例均为 2026-12-24 时点信息，属历史记录；当前内核基线为 `perpetua/v7.4`（kernel `7.4.0`，2026-12-27 迁移，见 [`notes/v74.md`](../../notes/v74.md) Part 1），官方安装/下载示例以 [`manual.denialwm.org`](https://manual.denialwm.org/docs/install-on-a-phone/) 当前发布为准。当前状态以 [`HARDWARE_ADAPTATION.md`](../../HARDWARE_ADAPTATION.md)、[`README.md`](../../README.md) 与 [`docs/FLASHING.md`](../FLASHING.md) 为准。
 
 目标：在 OnePlus 15 / PLK110（Qualcomm SM8850，代号 `kaanapali` / `infiniti`）上运行 **Denial Mobile**，走官方 **init_boot 安装器** 路线：使用 Linux Perpetua 主线内核 + 设备专属 `boot.img` + 通用 `init_boot.img` / `userdata.img`。
 

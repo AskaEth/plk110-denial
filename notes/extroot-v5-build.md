@@ -1,6 +1,8 @@
 # extroot debug v5 多方向诊断镜像构建（M67）
 
-最后更新：2026-12-28
+最后更新：2026-12-29（补历史快照标注；原构建日期 2026-12-28）
+
+> **历史快照 / 诊断变体（2026-12-29 标注）**：v5a–f 均为临时单变量诊断变体，已被 v6 真机 bringup 取代；v6 以 v5d（`f58332f47`，`qcom,dpu-disable-multirect`）为基线再禁用 `mdss_dp0`。当前真机事实以 [`extroot-v6-bringup.md`](extroot-v6-bringup.md) 与 [`extroot-v6-build.md`](extroot-v6-build.md) 为准。下文 6 个变体的定义、补丁、哈希、静态验证与刷写步骤保留作历史证据。
 
 范围：纯离线构建与静态验证，未接触真机/SSD、未 push、未改写已有 normal v74 / v2 / v3 / v4
 产物。在 WSL 中基于 `linux-perpetua-v74` `plk110` HEAD `96936b752` 的 v4 诊断基线

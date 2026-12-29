@@ -1,0 +1,44 @@
+From d064c5d45eb4a9f886542b8221d9a679a857791d Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Tue, 29 Dec 2026 18:05:00 +0800
+Subject: [PATCH] drm/msm/dsi: TEMP v7b: save and load boot PHY timing on
+ handover stop
+
+Extroot v7b diagnostic variant (M103), single-variable on the v6-nodp
+baseline (24acf19e0, which adds 0039 disable mdss_dp0 on top of v5d).
+Equivalent to v5b (M67), rebased unchanged onto v6-nodp for boot-animation
+A/B on external SSD. PR #341 style: in the non boot-stream pll->handover
+branch (the path PLK110 takes), save the bootloader PHY lane timings and
+reload them before stopping the handover PLL, so the current enable uses
+the boot tuning instead of the recomputed values. Add a dsi-phy log line
+with T_LPX, hs_rqst and bit clock for verification.
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+index df17d4751..1319c5d4d 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+@@ -1151,6 +1151,16 @@ static int dsi_7nm_phy_enable(struct msm_dsi_phy *phy,
+ 	if (pll->handover) {
+ 		pll->handover = false;
+ 		if (dsi_phy_hw_v4_0_is_pll_on(phy)) {
++			/*
++			 * PR #341 style: keep the bootloader lane timing before
++			 * stopping the handover PLL. On PLK110 boot_stream is false
++			 * so the save in the branch above was skipped.
++			 */
++			dsi_7nm_phy_save_boot_timing(phy, clk_req);
++			dsi_7nm_phy_load_boot_timing(phy, clk_req);
++			pr_info_ratelimited("dsi-phy: handover save+load boot timing t_lpx=%u hs_rqst=%u bitclk=%lu\n",
++					    pll->boot_timing[8], timing->hs_rqst,
++					    clk_req->bitclk_rate);
+ 			dsi_pll_7nm_take_bias(pll, 1);
+ 			if (pll->slave)
+ 				dsi_pll_7nm_take_bias(pll->slave, 1);
+-- 
+2.34.1
+

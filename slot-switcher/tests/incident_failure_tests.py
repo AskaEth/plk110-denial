@@ -637,6 +637,58 @@ def test_persistent_ssd_logging(cmd, tmp, label):
           "explicit log-file hook verified" % label)
 
 
+def test_lz4_legacy_initramfs_concat(cmd, tmp, label):
+    vendor_blob = t.build_newc([
+        ("dev", 0o040755, b""),
+        ("first_stage_ramdisk", 0o040755, b""),
+        ("first_stage_ramdisk/fstab.qcom", 0o100644, b"vendor\n"),
+        ("lib", 0o040755, b""),
+        ("lib/modules", 0o040755, b""),
+        ("lib/modules/vendor.ko", 0o100644, b"VENDOR-MODULE"),
+    ])
+    init_blob = t.build_newc([
+        ("dev", 0o040755, b""),
+        ("dev/console", 0o020600, b"", 5, 1),
+        ("dev/kmsg", 0o020600, b"", 1, 11),
+        ("dev/null", 0o020666, b"", 1, 3),
+        ("proc", 0o040555, b""),
+        ("sys", 0o040555, b""),
+        ("init", 0o100755, b"INIT-MARKER"),
+    ])
+    vendor = t.lz4_legacy_compress(vendor_blob, tmp, "inc-vendor.cpio")
+    ours = t.lz4_legacy_compress(init_blob, tmp, "inc-ours.cpio")
+    assert vendor[:4] == t.LZ4_LEGACY_MAGIC, vendor[:4].hex()
+    assert ours[:4] == t.LZ4_LEGACY_MAGIC, ours[:4].hex()
+
+    decoded = t.lz4_legacy_decompress(vendor + ours)
+    layers = t.parse_newc_layers(decoded)
+    assert len(layers) == 2, (
+        "%s: concatenated LZ4 legacy streams produced %d cpio layers"
+        % (label, len(layers)))
+    assert "first_stage_ramdisk/fstab.qcom" in layers[0], label
+    assert "lib/modules/vendor.ko" in layers[0], label
+    assert "init" not in layers[0], label
+    assert "init" in layers[1], label
+    for node, rmaj, rmin in (("dev/console", 5, 1), ("dev/kmsg", 1, 11),
+                             ("dev/null", 1, 3)):
+        mode, data, major, minor = layers[1][node]
+        assert (mode & 0o170000) == 0o020000, (label, node, oct(mode))
+        assert (major, minor) == (rmaj, rmin), (label, node, major, minor)
+        assert data == b"", (label, node)
+
+    gz = t.gzip_bytes(init_blob)
+    assert gz[:4] == b"\x1f\x8b\x08\x00", gz[:4].hex()
+    proc = t.run_lz4_decode(vendor + gz)
+    assert proc.returncode != 0, (
+        "%s: gzip second segment did not fail legacy LZ4 decoding" % label)
+    bad_layers = t.parse_newc_layers(proc.stdout)
+    assert len(bad_layers) == 1, (label, len(bad_layers))
+    assert "first_stage_ramdisk/fstab.qcom" in bad_layers[0], label
+    assert "init" not in bad_layers[0], label
+    print("PASS %s: vendor+recovery LZ4 legacy concatenation decodes both "
+          "cpio layers and gzip second segment fails" % label)
+
+
 def make_metadata_dumps(base):
     """Build 8-sector head/tail dumps from plk110_gpt_metadata.json so the
     real-GPT replay script runs offline without device dumps."""
@@ -737,6 +789,7 @@ def main():
             test_dry_run_blu_validation,
             test_persistent_ssd_logging,
             test_usb_role_host_force,
+            test_lz4_legacy_initramfs_concat,
         ]
 
         def run_regular(cmd, binary_path, qemu_prefix, label):
