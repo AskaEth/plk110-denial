@@ -6,7 +6,9 @@
 # stock/TWRP recovery and boot/init_boot convention:
 #   recovery-slot-switch-dryrun.img  (write-disabled default dry-run image)
 #   recovery-slot-switch-write.img   (write-enabled image)
-# Each image contains one static aarch64 /init. No Android userspace, kernel
+# Each image contains one static aarch64 /init plus static /dev/console,
+# /dev/kmsg and /dev/null nodes so very early diagnostics (before devtmpfs is
+# mounted) reach the console and kernel log. No Android userspace, kernel
 # image, vendor files, or device access is involved.
 #
 # Usage: build.sh [--output DIR] [--test] [--clean]
@@ -163,9 +165,10 @@ import gzip, io, sys
 
 init_path, gz_path = sys.argv[1:3]
 
-def newc_entry(name, mode, data=b"", ino=0):
+def newc_entry(name, mode, data=b"", ino=0, rdevmajor=0, rdevminor=0):
     namesize = len(name.encode()) + 1
-    fields = [ino, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, namesize, 0]
+    fields = [ino, mode, 0, 0, 1, 0, len(data), 0, 0,
+              rdevmajor, rdevminor, namesize, 0]
     hdr = b"070701" + b"".join(b"%08x" % f for f in fields)
     out = hdr + name.encode() + b"\0"
     out += b"\0" * ((-len(out)) & 3)
@@ -174,15 +177,20 @@ def newc_entry(name, mode, data=b"", ino=0):
     return out
 
 entries = [
-    ("dev", 0o040755, b""),
-    ("proc", 0o040555, b""),
-    ("sys", 0o040555, b""),
+    ("dev", 0o040755, b"", 0, 0),
+    ("dev/console", 0o020600, b"", 5, 1),
+    ("dev/kmsg", 0o020600, b"", 1, 11),
+    ("dev/null", 0o020666, b"", 1, 3),
+    ("proc", 0o040555, b"", 0, 0),
+    ("sys", 0o040555, b"", 0, 0),
 ]
 init_data = open(init_path, "rb").read()
-entries.append(("init", 0o100755, init_data))
+entries.append(("init", 0o100755, init_data, 0, 0))
 blob = bytearray()
-for ino, (name, mode, data) in enumerate(entries, start=1):
-    blob += newc_entry(name, mode, data, ino=ino)
+for ino, (name, mode, data, rdevmajor, rdevminor) in enumerate(entries,
+                                                               start=1):
+    blob += newc_entry(name, mode, data, ino=ino,
+                       rdevmajor=rdevmajor, rdevminor=rdevminor)
 blob += newc_entry("TRAILER!!!", 0, b"", ino=0)
 with open(gz_path, "wb") as raw:
     with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as gz:
@@ -253,8 +261,9 @@ raw_size = PAGE + ((rsize + PAGE - 1) // PAGE) * PAGE
 assert raw_size <= PARTITION_SIZE - 65536, raw_size
 ram = img[PAGE:PAGE + rsize]
 cpio = gzip.decompress(ram)
-assert cpio.count(b"070701") >= 5
+assert cpio.count(b"070701") >= 7
 assert b"init" in cpio
+assert b"dev/console" in cpio and b"dev/kmsg" in cpio
 
 magic, fver_major, fver_minor, orig_size, vbmeta_offset, vbmeta_size = \
     struct.unpack_from(">4s2L3Q", img, PARTITION_SIZE - 64)

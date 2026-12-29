@@ -166,6 +166,7 @@ static void path_at(const char *rel, char *buf, size_t n)
 static int log_fds[16];
 static int log_nfds;
 static int kmsg_fd = -1;
+static int pmsg_fd = -1;
 
 /* Persistent log file on the external Denial ext4 partition. */
 static int persist_fd = -1;
@@ -173,7 +174,21 @@ static bool persist_mounted;
 static bool persist_write_failed;
 static char persist_mount_dir[PATH_MAX];
 
+/* Lines logged before the SSD log is open are buffered with their boottime
+ * timestamps and flushed once the file is opened, so early /init progress is
+ * preserved even if the run stops before or while waiting for the SSD. */
+#define PERSIST_BACKLOG_MAX 128
+#define PERSIST_LINE_MAX 512
+struct persist_backlog_line {
+	char ts[32];
+	char text[PERSIST_LINE_MAX];
+};
+static struct persist_backlog_line persist_backlog[PERSIST_BACKLOG_MAX];
+static int persist_backlog_n;
+static bool persist_backlog_dropped;
+
 static void persist_write_line(const char *line);
+static void log_line(const char *fmt, ...);
 static int read_text_file(const char *rel, char *buf, size_t n);
 
 static char screen_lines[MAX_SCREEN_LINES][192];
@@ -318,25 +333,34 @@ static void fb_redraw_visible(void)
 
 static int fb_init(void)
 {
-	if (g_no_fb)
+	if (g_no_fb) {
+		log_line("fb0: disabled (slotswitcher.nofb/--no-fb)");
 		return -1;
+	}
 	char path[PATH_MAX];
 	path_at("/dev/fb0", path, sizeof(path));
 	fb.fd = open(path, O_RDWR | O_CLOEXEC);
-	if (fb.fd < 0)
+	if (fb.fd < 0) {
+		log_line("fb0: open %s failed: %s (screen output unavailable)",
+			 path, strerror(errno));
 		return -1;
+	}
 	struct fb_fix_screeninfo fix;
 	struct fb_var_screeninfo var;
 	memset(&fix, 0, sizeof(fix));
 	memset(&var, 0, sizeof(var));
 	if (ioctl(fb.fd, FBIOGET_FSCREENINFO, &fix) < 0 ||
 	    ioctl(fb.fd, FBIOGET_VSCREENINFO, &var) < 0) {
+		int e = errno;
 		close(fb.fd);
 		fb.fd = -1;
+		log_line("fb0: FBIOGET_FSCREENINFO/VSCREENINFO failed: %s",
+			 strerror(e));
 		return -1;
 	}
 	if (var.bits_per_pixel != 32 && var.bits_per_pixel != 16 &&
 	    var.bits_per_pixel != 24) {
+		log_line("fb0: unsupported bpp %u", var.bits_per_pixel);
 		close(fb.fd);
 		fb.fd = -1;
 		return -1;
@@ -347,12 +371,15 @@ static int fb_init(void)
 	if (len == 0 || fix.line_length == 0) {
 		close(fb.fd);
 		fb.fd = -1;
+		log_line("fb0: zero framebuffer geometry");
 		return -1;
 	}
 	void *mem = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fb.fd, 0);
 	if (mem == MAP_FAILED) {
+		int e = errno;
 		close(fb.fd);
 		fb.fd = -1;
+		log_line("fb0: mmap %zu bytes failed: %s", len, strerror(e));
 		return -1;
 	}
 	fb.mem = mem;
@@ -377,7 +404,46 @@ static int fb_init(void)
 	fb_active = true;
 	fb_clear_screen();
 	fb_redraw_visible();
+	log_line("fb0: %ux%u bpp=%u line=%u smem=%zu active",
+		 fb.xres, fb.yres, fb.bpp, fb.line_length, fb.len);
 	return 0;
+}
+
+static void open_kmsg_early(void)
+{
+	if (kmsg_fd >= 0)
+		return;
+	int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	if (fd < 0) {
+		/* The initramfs ships static /dev/kmsg; create it if missing. */
+		(void)mkdir("/dev", 0755);
+		if (mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11)) == 0 ||
+		    errno == EEXIST)
+			fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	}
+	if (fd >= 0)
+		kmsg_fd = fd;
+}
+
+static void log_open_early(bool init_invocation)
+{
+	add_fd_unique(1);
+	add_fd_unique(2);
+	if (!init_invocation)
+		return;
+	int fd = open("/dev/console",
+		      O_WRONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0) {
+		(void)mkdir("/dev", 0755);
+		if (mknod("/dev/console", S_IFCHR | 0600, makedev(5, 1)) == 0 ||
+		    errno == EEXIST)
+			fd = open("/dev/console",
+				  O_WRONLY | O_NOCTTY | O_NONBLOCK |
+					  O_CLOEXEC);
+	}
+	if (fd >= 0 && add_fd_unique(fd) != 0)
+		close(fd);
+	open_kmsg_early();
 }
 
 static void log_open_files(void)
@@ -396,7 +462,19 @@ static void log_open_files(void)
 			close(fd);
 	}
 	path_at("/dev/kmsg", path, sizeof(path));
-	kmsg_fd = open(path, O_WRONLY | O_CLOEXEC);
+	int kfd = open(path, O_WRONLY | O_CLOEXEC);
+	if (kfd >= 0) {
+		if (kmsg_fd >= 0)
+			close(kfd);
+		else
+			kmsg_fd = kfd;
+	}
+	if (pmsg_fd < 0) {
+		path_at("/dev/pmsg0", path, sizeof(path));
+		int pfd = open(path, O_WRONLY | O_CLOEXEC);
+		if (pfd >= 0)
+			pmsg_fd = pfd;
+	}
 }
 
 static void log_line(const char *fmt, ...)
@@ -423,6 +501,14 @@ static void log_line(const char *fmt, ...)
 		int len = snprintf(out, sizeof(out), "<6>slot-switch: %s\n", buf);
 		if (len > 0) {
 			ssize_t wr = write(kmsg_fd, out, (size_t)len);
+			(void)wr;
+		}
+	}
+	if (pmsg_fd >= 0) {
+		char out[600];
+		int len = snprintf(out, sizeof(out), "slot-switch: %s\n", buf);
+		if (len > 0) {
+			ssize_t wr = write(pmsg_fd, out, (size_t)len);
 			(void)wr;
 		}
 	}
@@ -455,52 +541,103 @@ static void sleep_seconds(int sec)
 
 /* ------------------------------------------------------------------ */
 /* Persistent logging on the external SSD "denial" ext4 partition */
-static void persist_write_line(const char *line)
+static void format_boottime(char *out, size_t n)
 {
-	if (persist_fd < 0 || persist_write_failed)
-		return;
 	struct timespec ts = { 0, 0 };
 	(void)clock_gettime(CLOCK_BOOTTIME, &ts);
+	snprintf(out, n, "[%ld.%03ld]", (long)ts.tv_sec,
+		 (long)(ts.tv_nsec / 1000000));
+}
+
+static bool persist_emit(const char *ts, const char *line)
+{
 	char out[768];
-	int n = snprintf(out, sizeof(out), "[%ld.%03ld] %s\n",
-			 (long)ts.tv_sec, (long)(ts.tv_nsec / 1000000), line);
+	int n = snprintf(out, sizeof(out), "%s %s\n", ts, line);
 	if (n < 0)
-		return;
+		return false;
 	if ((size_t)n >= sizeof(out)) {
 		n = (int)sizeof(out) - 1;
 		out[n - 1] = '\n';
 	}
 	off_t off = lseek(persist_fd, 0, SEEK_END);
-	if (off < 0) {
-		persist_write_failed = true;
-		return;
-	}
+	if (off < 0)
+		return false;
 	size_t done = 0;
 	while (done < (size_t)n) {
 		ssize_t wr = write(persist_fd, out + done, (size_t)n - done);
 		if (wr < 0) {
 			if (errno == EINTR)
 				continue;
-			persist_write_failed = true;
-			return;
+			return false;
 		}
-		if (wr == 0) {
-			persist_write_failed = true;
-			return;
-		}
+		if (wr == 0)
+			return false;
 		done += (size_t)wr;
 	}
-	if (fsync(persist_fd) != 0) {
-		persist_write_failed = true;
-		return;
-	}
+	if (fsync(persist_fd) != 0)
+		return false;
 	char rb[768];
 	ssize_t rd = pread(persist_fd, rb, (size_t)n, off);
-	if (rd != n || memcmp(rb, out, (size_t)n) != 0) {
-		persist_write_failed = true;
+	if (rd != n || memcmp(rb, out, (size_t)n) != 0)
+		return false;
+	return true;
+}
+
+static void persist_backlog_push(const char *ts, const char *line)
+{
+	if (persist_backlog_n >= PERSIST_BACKLOG_MAX) {
+		memmove(&persist_backlog[0], &persist_backlog[1],
+			sizeof(persist_backlog[0]) *
+				(PERSIST_BACKLOG_MAX - 1));
+		persist_backlog_n = PERSIST_BACKLOG_MAX - 1;
+		persist_backlog_dropped = true;
+	}
+	snprintf(persist_backlog[persist_backlog_n].ts,
+		 sizeof(persist_backlog[0].ts), "%s", ts);
+	snprintf(persist_backlog[persist_backlog_n].text,
+		 sizeof(persist_backlog[0].text), "%s", line);
+	persist_backlog_n++;
+}
+
+static void persist_flush_backlog(void)
+{
+	if (persist_fd < 0)
+		return;
+	if (persist_backlog_dropped) {
+		char ts[32];
+		format_boottime(ts, sizeof(ts));
+		if (!persist_emit(ts, "(earlier early-log lines dropped)"))
+			persist_write_failed = true;
+		persist_backlog_dropped = false;
+	}
+	int n = persist_backlog_n;
+	persist_backlog_n = 0;
+	for (int i = 0; i < n; i++) {
+		if (!persist_emit(persist_backlog[i].ts,
+				  persist_backlog[i].text)) {
+			persist_write_failed = true;
+			break;
+		}
+	}
+}
+
+static void persist_write_line(const char *line)
+{
+	if (persist_write_failed)
+		return;
+	char ts[32];
+	format_boottime(ts, sizeof(ts));
+	if (persist_fd < 0) {
+		persist_backlog_push(ts, line);
 		return;
 	}
-	(void)rd;
+	if (persist_backlog_n > 0 || persist_backlog_dropped) {
+		persist_flush_backlog();
+		if (persist_write_failed)
+			return;
+	}
+	if (!persist_emit(ts, line))
+		persist_write_failed = true;
 }
 
 /* Find a block partition whose sysfs uevent contains PARTNAME=denial.
@@ -570,6 +707,23 @@ static bool persist_find_denial(char *devname, size_t devlen,
 	return true;
 }
 
+static int count_dir_entries(const char *rel)
+{
+	char dirpath[PATH_MAX];
+	path_at(rel, dirpath, sizeof(dirpath));
+	DIR *dir = opendir(dirpath);
+	if (!dir)
+		return -1;
+	int n = 0;
+	struct dirent *de;
+	while ((de = readdir(dir)) != NULL) {
+		if (de->d_name[0] != '.')
+			n++;
+	}
+	closedir(dir);
+	return n;
+}
+
 /* Best-effort: force every kernel USB role switch to host so the external
  * SSD enumerates before we look for PARTNAME=denial. */
 static void persist_force_usb_host(void)
@@ -577,12 +731,16 @@ static void persist_force_usb_host(void)
 	char dirpath[PATH_MAX];
 	path_at("/sys/class/usb_role", dirpath, sizeof(dirpath));
 	DIR *dir = opendir(dirpath);
-	if (!dir)
+	if (!dir) {
+		log_line("persistent log: no /sys/class/usb_role entries; host force skipped");
 		return;
+	}
+	int roles = 0;
 	struct dirent *de;
 	while ((de = readdir(dir)) != NULL) {
 		if (de->d_name[0] == '.')
 			continue;
+		roles++;
 		char rel[PATH_MAX];
 		snprintf(rel, sizeof(rel), "/sys/class/usb_role/%s/role",
 			 de->d_name);
@@ -618,10 +776,13 @@ static void persist_force_usb_host(void)
 				 de->d_name, cur[0] ? cur : "?");
 	}
 	closedir(dir);
+	if (roles == 0)
+		log_line("persistent log: usb_role directory empty");
 }
 
 static void persist_init(void)
 {
+	log_line("stage: persistent log init (logwait=%d s)", g_log_wait);
 	persist_force_usb_host();
 	if (g_persist_log_file[0] != '\0') {
 		int fd = open(g_persist_log_file,
@@ -651,7 +812,10 @@ static void persist_init(void)
 		}
 	}
 	if (!found) {
-		log_line("persistent log: no PARTNAME=denial partition found; console-only");
+		log_line("persistent log: no PARTNAME=denial partition found; console-only (block_devices=%d usb_devices=%d usb_roles=%d)",
+			 count_dir_entries("/sys/class/block"),
+			 count_dir_entries("/sys/bus/usb/devices"),
+			 count_dir_entries("/sys/class/usb_role"));
 		return;
 	}
 	log_line("persistent log: found PARTNAME=denial on /dev/%s (%s)", devname,
@@ -2444,18 +2608,34 @@ static int preflight_boot_lun(char current_slot, int current_lun)
 /* Init environment */
 static void mount_pseudo_filesystems(void)
 {
-	if (g_root[0] != '\0')
+	if (g_root[0] != '\0') {
+		log_line("mounts: skipped (sysroot %s)", g_root);
 		return;
-	mkdir("/proc", 0555);
-	mkdir("/sys", 0555);
-	mkdir("/dev", 0755);
-	if (mount("proc", "/proc", "proc", 0, "") != 0 && errno != EBUSY) {
-		/* /proc may already be mounted by the kernel/initramfs */
 	}
-	if (mount("sysfs", "/sys", "sysfs", 0, "") != 0 && errno != EBUSY) {
-	}
-	if (mount("devtmpfs", "/dev", "devtmpfs", 0, "") != 0 &&
-	    errno != EBUSY) {
+	(void)mkdir("/proc", 0555);
+	(void)mkdir("/sys", 0555);
+	(void)mkdir("/dev", 0755);
+	static const struct {
+		const char *src;
+		const char *dst;
+		const char *type;
+	} mounts[] = {
+		{ "proc", "/proc", "proc" },
+		{ "sysfs", "/sys", "sysfs" },
+		{ "devtmpfs", "/dev", "devtmpfs" },
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(mounts); i++) {
+		if (mount(mounts[i].src, mounts[i].dst, mounts[i].type, 0,
+			  "") == 0) {
+			log_line("mount %s: ok", mounts[i].type);
+		} else if (errno == EBUSY) {
+			log_line("mount %s: already mounted",
+				 mounts[i].type);
+		} else {
+			log_line("ERROR: mount %s on %s failed: %s",
+				 mounts[i].type, mounts[i].dst,
+				 strerror(errno));
+		}
 	}
 }
 
@@ -2506,6 +2686,15 @@ static void usage(const char *argv0)
 
 int main(int argc, char **argv)
 {
+	bool init_invocation = (argc <= 1);
+	log_open_early(init_invocation);
+	log_line("=== /init early entry: pid=%d ppid=%d uid=%d argc=%d ===",
+		 (int)getpid(), (int)getppid(), (int)getuid(), argc);
+	struct utsname un;
+	const char *rel = "?";
+	if (uname(&un) == 0)
+		rel = un.release;
+	log_line("early: kernel %s", rel);
 	bool init_args = (argc > 1);
 	bool lun_uncertain = false;
 	bool blu_touched = false;
@@ -2570,10 +2759,17 @@ int main(int argc, char **argv)
 	while (rl > 0 && g_root[rl - 1] == '/')
 		g_root[--rl] = '\0';
 
+	log_line("stage: mounting proc/sysfs/devtmpfs");
 	mount_pseudo_filesystems();
+	log_line("stage: opening console/tty/kmsg/pmsg outputs");
 	log_open_files();
+	log_line("log outputs: %d fd(s), kmsg=%s, pmsg=%s", log_nfds,
+		 kmsg_fd >= 0 ? "open" : "unavailable",
+		 pmsg_fd >= 0 ? "open" : "unavailable");
 	if (g_root[0] == '\0' && !g_no_fb)
 		(void)fb_init();
+	else
+		log_line("fb0: skipped");
 
 	/* Kernel cmdline tunables (non-argument/init mode). */
 	if (!init_args) {
@@ -2611,13 +2807,12 @@ int main(int argc, char **argv)
 		g_log_wait = 0;
 	if (g_log_wait > 30)
 		g_log_wait = 30;
+	log_line("tunables: delay=%d target=%c logwait=%d dryrun=%d nobf=%d force=%d",
+		 g_delay, g_target_opt ? g_target_opt : '?', g_log_wait,
+		 g_dry_run ? 1 : 0, g_no_fb ? 1 : 0, g_force ? 1 : 0);
 
 	persist_init();
 
-	struct utsname un;
-	const char *rel = "?";
-	if (uname(&un) == 0)
-		rel = un.release;
 	if (SLOTSWITCHER_DRYRUN_IMAGE) {
 		g_dry_run = true;
 		g_dryrun_locked = true;
@@ -2640,12 +2835,16 @@ int main(int argc, char **argv)
 		}
 	}
 
+	log_line("stage: scanning block devices");
 	if (scan_disks() != 0)
 		goto fail;
+	log_line("stage: disks scanned (%d disk(s), %d partition(s))",
+		 ndisks, nparts);
 
 	char gpt_slot;
 	if (gpt_active_slot(&gpt_slot) != 0)
 		goto fail;
+	log_line("stage: active slot detected from GPT");
 	char slot_buf = 0, source[64] = "";
 	int have_booted = detect_booted_slot(&slot_buf, source, sizeof(source));
 	if (have_booted < 0)
@@ -2680,12 +2879,14 @@ int main(int argc, char **argv)
 	int target_lun = (target_slot == 'a') ? BOOT_LUN_A_ID : BOOT_LUN_B_ID;
 	int current_lun = (current_slot == 'a') ? BOOT_LUN_A_ID : BOOT_LUN_B_ID;
 
+	log_line("stage: validating target slot %c partitions", target_slot);
 	if (validate_target_partition(target_slot, "boot", true,
 				      100663296ULL) != 0)
 		goto fail;
 	if (validate_target_partition(target_slot, "init_boot", false,
 				      8388608ULL) != 0)
 		goto fail;
+	log_line("stage: building switch plan");
 	if (build_switch_plan(current_slot, target_slot) != 0)
 		goto fail;
 	for (int i = 0; i < npair_changes; i++) {
@@ -2724,6 +2925,7 @@ int main(int argc, char **argv)
 		log_line("UFS boot_lun_enabled before (sysfs): unavailable or invalid");
 	log_line("plan: UFS boot_lun_enabled %d (slot %c) -> %d (slot %c)",
 		 current_lun, current_slot, target_lun, target_slot);
+	log_line("stage: UFS boot LUN preflight");
 	bool preflight_ok = true;
 	if (!g_no_boot_lun) {
 		if (preflight_boot_lun(current_slot, current_lun) != 0) {
@@ -2738,6 +2940,7 @@ int main(int argc, char **argv)
 	} else {
 		log_line("UFS boot LUN preflight skipped (--no-boot-lun)");
 	}
+	log_line("stage: metadata backup");
 	if (backup_slot_metadata(current_slot, target_slot) != 0) {
 		log_line("ERROR: metadata backup failed; refusing to switch");
 		goto fail;

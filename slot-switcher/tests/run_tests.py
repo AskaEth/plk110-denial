@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -895,12 +896,14 @@ def parse_newc(cpio):
                   for k in range(13)]
         mode = fields[1]
         size = fields[6]
+        rdevmajor = fields[9]
+        rdevminor = fields[10]
         namesize = fields[11]
         name_start = i + 110
         name = cpio[name_start:name_start + namesize - 1].decode()
         data_start = (name_start + namesize + 3) & ~3
         data = cpio[data_start:data_start + size]
-        out[name] = (mode, data)
+        out[name] = (mode, data, rdevmajor, rdevminor)
         if name == "TRAILER!!!":
             break
         i = (data_start + size + 3) & ~3
@@ -1019,11 +1022,20 @@ def verify_image_and_extract(image_path, tmp, avbtool=None):
     cpio = gzip.decompress(ramdisk)
     files = parse_newc(cpio)
     assert "init" in files, "init missing from initramfs"
-    mode, init_bytes = files["init"]
+    mode, init_bytes, _rmaj, _rmin = files["init"]
     assert (mode & 0o777) == 0o755, oct(mode)
     assert elf_is_static_aarch64(init_bytes), "init is not static aarch64"
+    assert b"=== /init early entry" in init_bytes, (
+        "init lacks the early /init entry diagnostic")
     for d in ("dev", "proc", "sys"):
         assert d in files, "missing directory %s" % d
+    for node, rmaj, rmin in (("dev/console", 5, 1), ("dev/kmsg", 1, 11),
+                             ("dev/null", 1, 3)):
+        assert node in files, "missing static device node %s" % node
+        mode, data, major, minor = files[node]
+        assert (mode & 0o170000) == 0o020000, (node, oct(mode))
+        assert (major, minor) == (rmaj, rmin), (node, major, minor)
+        assert data == b"", node
     init_path = os.path.join(tmp, "init-" + os.path.basename(image_path))
     open(init_path, "wb").write(init_bytes)
     os.chmod(init_path, 0o755)
@@ -1048,6 +1060,52 @@ def test_image(image_path, tmp, qemu_cmd, avbtool=None):
     print("PASS image: header v4 kernel_size=0 ramdisk=%d total=%d "
           "sha256=%s; write image init toggle ok" %
           (rsize, total, sha))
+
+
+def test_early_diagnostics(binary, tmp, label):
+    root, attr = make_sysroot(os.path.join(tmp, "early-diag"))
+    logpath = os.path.join(root, "early.log")
+    r = run_binary(binary, root, attr,
+                   ["--dry-run", "--persist-log-file", logpath])
+    assert r.returncode == 0, (
+        "%s: early diagnostics run failed rc=%d:\n%s"
+        % (label, r.returncode, r.stdout + r.stderr))
+    for needle in ("=== /init early entry: pid=",
+                   "early: kernel ",
+                   "stage: mounting proc/sysfs/devtmpfs",
+                   "mounts: skipped (sysroot ",
+                   "stage: opening console/tty/kmsg/pmsg outputs",
+                   "log outputs:",
+                   "fb0: skipped",
+                   "tunables: delay=",
+                   "stage: persistent log init (logwait=",
+                   "stage: scanning block devices",
+                   "stage: disks scanned (",
+                   "stage: active slot detected from GPT",
+                   "stage: validating target slot ",
+                   "stage: building switch plan",
+                   "stage: UFS boot LUN preflight",
+                   "stage: metadata backup"):
+        assert needle in r.stdout, (
+            "%s: missing early diagnostic %r in stdout:\n%s"
+            % (label, needle, r.stdout[-2000:]))
+    text = open(logpath).read()
+    assert "=== /init early entry: pid=" in text, (
+        "%s: early /init entry line was not flushed to the persistent log:\n%s"
+        % (label, text[:1600]))
+    assert "log outputs:" in text and "tunables:" in text, (
+        "%s: pre-SSD diagnostic lines missing from persistent log:\n%s"
+        % (label, text[:1600]))
+    assert text.index("=== /init early entry") < text.index(
+        "=== slot-switch run start"), (
+        "%s: early log ordering wrong:\n%s" % (label, text[:1600]))
+    for line in text.splitlines():
+        if line:
+            assert re.match(r"^\[\d+\.\d{3}\] ", line), (
+                "%s: early persistent log line lacks timestamp: %r"
+                % (label, line))
+    print("PASS %s: early /init marker, stage logs, mount/fb/log-fd status and "
+          "pre-SSD backlog flush verified" % label)
 
 
 def test_dryrun_binary(binary_cmd, tmp, label):
@@ -1148,6 +1206,7 @@ def main():
             test_stale_bootconfig_after_switch,
             test_boot_lun_failure_rollback,
             test_readback_failure_rollback,
+            test_early_diagnostics,
         ]
         if args.qemu and shutil.which(args.qemu):
             qemu_cmd = [args.qemu]

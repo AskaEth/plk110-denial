@@ -538,6 +538,14 @@ def test_persistent_ssd_logging(cmd, tmp, label):
         "yet updated?" % (label, logpath))
     text1 = open(logpath).read()
     for needle in ("persistent log: appending",
+                   "=== /init early entry: pid=",
+                   "early: kernel ",
+                   "mounts: skipped (sysroot ",
+                   "log outputs:",
+                   "tunables: delay=",
+                   "stage: persistent log init (logwait=",
+                   "stage: mounting proc/sysfs/devtmpfs",
+                   "stage: scanning block devices",
                    "=== slot-switch run start",
                    "PLK110 slot-switch recovery",
                    "current slot: a",
@@ -552,6 +560,10 @@ def test_persistent_ssd_logging(cmd, tmp, label):
         assert re.match(r"^\[\d+\.\d{3}\] ", line), (
             "%s[scan]: missing timestamp prefix in persistent log line %r"
             % (label, line))
+    assert text1.index("=== /init early entry") < text1.index(
+        "persistent log: appending"), (
+        "%s[scan]: early lines were not flushed before append marker:\n%s"
+        % (label, tail(text1)))
     assert t.disk_snapshot(root) == before, (
         "%s[scan]: persistent logging run modified disks" % label)
     assert open(attr).read() == attr_before, (

@@ -53,7 +53,8 @@
 #
 # Once the root passes the rescue and trial checks it is remounted read-write
 # and left so: the kernel log is appended to /var/log/extroot-debug/early-kmsg.log
-# by a background reader started before switch_root, independent of systemd.
+# by the static /early-kmsg-reader helper started before switch_root,
+# independent of systemd, old-root and new-root binaries.
 export PATH=/bin
 /bin/busybox --install -s /bin
 mount -t proc proc /proc
@@ -254,36 +255,66 @@ fi
 # Early kernel log on the root itself, independent of systemd: the installed
 # journal only starts well after initramfs, and anything buffered in memory is
 # lost if the system hangs. Root is remounted read-write and left so, because
-# the reader keeps an append fd to the log for the whole boot. It is a busybox
-# dd started here, before switch_root: the ash read builtin reads /dev/kmsg one
-# byte at a time and the kernel rejects reads shorter than a whole record,
-# while a running dd has no dependency on ramdisk or root binaries afterwards.
+# the reader keeps an append fd to the log for the whole boot. It is the
+# static /early-kmsg-reader in the ramdisk (raw syscalls, no libc) started
+# here, before switch_root: busybox ash read() reads /dev/kmsg one byte at a
+# time and the kernel rejects reads shorter than a whole record, and busybox
+# dd is not reliable here (it can fail or exit on unknown options). The
+# helper inherits only the O_APPEND log fd 9, opens /dev/kmsg itself, writes
+# every record as it arrives without fsync (ext4's 5 s commit is enough and a
+# synchronous write was suspected of hanging), and survives switch_root with
+# no dependency on ramdisk or root binaries. The parent shell closes fd 9
+# before switch_root so systemd inherits none of the reader's fds.
 early_log=/newroot/var/log/extroot-debug/early-kmsg.log
+klog_alive() {
+	[ -r /proc/$klog_pid/stat ] || return 1
+	state=$(sed -n 's/^[^)]*) \(.\).*/\1/p' /proc/$klog_pid/stat 2>/dev/null)
+	case "$state" in Z|X|x) return 1 ;; esac
+	return 0
+}
+early_reader_ready() {
+	[ "$(grep -c '^=== phone-init: early-kmsg reader following' "$early_log" 2>/dev/null)" -gt "$ready_before" ] 2>/dev/null
+}
 if mount -o remount,rw /newroot; then
 	if mkdir -p /newroot/var/log/extroot-debug 2>/dev/null &&
-		( : >> "$early_log" ) 2>/dev/null && ( : < /dev/kmsg ) 2>/dev/null; then
-		exec 9>>"$early_log" 8</dev/kmsg
+		( : >> "$early_log" ) 2>/dev/null && ( : < /dev/kmsg ) 2>/dev/null &&
+		[ -x /early-kmsg-reader ]; then
+		exec 9>>"$early_log"
 		{
 			echo "=== phone-init: early-kmsg start on $(uname -r), root $root ==="
 			dmesg
 			echo "=== phone-init: early-kmsg follow ==="
 		} >&9 2>&1
 		sync
-		dd bs=65536 status=none conv=noerror <&8 >&9 2>/dev/null &
+		# The log is appended across boots: wait for a new reader marker, not
+		# one from an earlier boot.
+		ready_before=$(grep -c '^=== phone-init: early-kmsg reader following' "$early_log" 2>/dev/null)
+		[ -n "$ready_before" ] || ready_before=0
+		/early-kmsg-reader &
 		klog_pid=$!
-		# Wait for the applet to exec before switch_root drops the ramdisk.
+		# Wait for it to exec and open /dev/kmsg (it writes its own marker)
+		# before switch_root drops the ramdisk.
 		i=0
-		while [ "$i" -lt 100 ] && [ -d /proc/$klog_pid ]; do
-			case "$(cat /proc/$klog_pid/cmdline 2>/dev/null | tr '\0' ' ')" in
-			dd\ *|*/dd\ *) break ;;
+		while [ "$i" -lt 100 ]; do
+			klog_alive || break
+			case "$(tr '\0' ' ' < /proc/$klog_pid/cmdline 2>/dev/null)" in
+			/early-kmsg-reader*|early-kmsg-reader*) break ;;
 			esac
 			sleep 0.1
 			i=$((i+1))
 		done
-		exec 8<&- 9>&-
-		if [ -d /proc/$klog_pid ]; then
+		i=0
+		while [ "$i" -lt 100 ]; do
+			klog_alive || break
+			early_reader_ready && break
+			sleep 0.1
+			i=$((i+1))
+		done
+		exec 9>&-
+		if klog_alive && early_reader_ready; then
 			mark "extroot early kmsg log -> $early_log (pid $klog_pid)"
 		else
+			kill $klog_pid 2>/dev/null
 			sync
 			mount -o remount,ro /newroot
 			mark "extroot early kmsg reader exited; root back ro ($early_log)"

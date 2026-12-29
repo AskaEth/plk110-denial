@@ -1,0 +1,29 @@
+From 24acf19e0644c9e0d1dae5b83b81aa8f637e4260 Mon Sep 17 00:00:00 2001
+From: AskaEth <i@yeij.top>
+Date: Tue, 29 Dec 2026 15:53:29 +0800
+Subject: [PATCH] arm64: dts: qcom: kaanapali-oneplus-infiniti: disable
+ mdss_dp0
+
+Extroot v6 diagnostic variant (M85). Set mdss_dp0 status to disabled so the msm_drm component master no longer waits for the deferred DisplayPort controller and its aux_bridge, allowing DSI+DPU to bind and expose /dev/dri. Minimal board DTS override on top of v5d (qcom,dpu-disable-multirect kept).
+
+Signed-off-by: AskaEth <i@yeij.top>
+---
+ arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+index fcb7138ef..ccef068b0 100644
+--- a/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
++++ b/arch/arm64/boot/dts/qcom/kaanapali-oneplus-infiniti.dts
+@@ -1797,7 +1797,7 @@ &mdss_mdp {
+ };
+ 
+ &mdss_dp0 {
+-	status = "okay";
++	status = "disabled";
+ };
+ 
+ &mdss_dp0_out {
+-- 
+2.34.1
+

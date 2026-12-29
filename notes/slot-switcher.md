@@ -1,11 +1,25 @@
 # PLK110 最小 Linux 切槽恢复镜像（slot-switcher）
 
-最后更新：2026-12-28
+最后更新：2026-12-29
 
 > 状态：**M70 镜像已在真机 `recovery_b` 实测一次并发生故障；当前活动槽 A 已由
-> `fastboot set-active` 恢复，Android 可正常启动。M71 核心修复已合并（tip `ac1d084`），包含
-> SSD 持久化日志、dry-run 优先测试流程（含只读 BLU 预检）与 GPT+UFS 一致性加固；在新的
-> dry-run 镜像真机验证通过前，禁止再次刷入/测试写槽镜像**。
+> `fastboot set-active` 恢复，Android 可正常启动。M70 镜像只有 323,584 字节且末尾无 AVB
+> footer，疑似未通过 bootloader/AVB 校验、`/init` 可能从未执行（修订说明见 §0.1），
+> `notes/slot-switcher-incident-analysis.md` 的根因假设需据此保留余量。M71 核心修复已合并
+> （tip `ac1d084`），包含 SSD 持久化日志、dry-run 优先测试流程（含只读 BLU 预检）与
+> GPT+UFS 一致性加固；M76（合并 tip `818aa96`，分支提交 `3bc2268`）把两个 recovery 镜像
+> 重建为完整 104,857,600 字节（100 MiB）、带 `AVBf` footer 与 NONE vbmeta
+> （`partition_name=recovery`、固定 salt）的镜像，并在持久日志初始化时强制 USB role
+> 为 host、默认等待 `PARTNAME=denial` 最多 10 秒；在新的 dry-run 镜像真机验证通过前，
+> 禁止再次刷入/测试写槽镜像**。
+> **M82（2026-12-29，分支 `feat/slot-switcher-recovery-early-logging-dia`）**：M76 dry-run
+> 镜像已刷入真机 `recovery_b` 实测，仍然黑屏停在首屏且在 SSD 上**没有**产生
+> `/var/log/slot-switcher.log`。M82 离线排查后（§0.4）为 `/init` 增加极早期诊断：mount 前即在
+> fd1/2、`/dev/console`、`/dev/kmsg` 输出 `/init` 进入标记，initramfs 内置静态设备节点
+> `dev/console`、`dev/kmsg`、`dev/null`，各阶段/挂载/fb/USB/SSD 步骤均有日志，日志行同时
+> 最佳努力写入 `/dev/pmsg0`（pstore，可在重启后取回），SSD 日志打开前的所有早期日志带原始
+> 时间戳缓存并在打开后按序落盘；切槽逻辑与 dry-run 写禁用保持不变。两镜像重建并更新
+> `releases/SHA256SUMS`（dry-run `dbf52465…ec2c27`，write `2d63d1a4…0f5041`，见 §0.4）。
 > 真机测试须按本文第 4 节的顺序执行：先刷 **dry-run 镜像**验证初始化与日志，确认无写入且
 > GPT/UFS 状态一致后，才允许刷写启用（write-enabled）镜像。
 > 本工具只写槽位元数据（GPT 条目中的类型 GUID 与槽位属性字节，以及 UFS `BOOT_LU_EN` 属性），
@@ -25,8 +39,23 @@
 > `recovery-slot-switch-dryrun.img`（写禁用、不重启）与 `recovery-slot-switch-write.img`
 > （写启用），见 §2.5；(4) 新增 GPT 活动槽与 UFS `boot_lun_enabled` 的一致性前置校验
 > （dry-run 镜像同样执行只读预检，失败输出 `RESULT: DRY-RUN VALIDATION FAILED` 且零写入停机）、
-> BLU 回读/回滚验证与“状态不确定即停机不重启”规则。当前镜像哈希已与主分支
-> `releases/SHA256SUMS` 一致，见 §0.2/§4.2/§4.3。
+> BLU 回读/回滚验证与“状态不确定即停机不重启”规则。
+>
+> **M76 镜像与 USB host 等待（2026-12-29，已合并 tip `818aa96` / 分支提交 `3bc2268`）**：
+> (1) 构建改为把 dry-run/write 两个 recovery 镜像填充到完整 `recovery` 分区大小
+> **104,857,600 字节（100 MiB）**，并调用 `avbtool add_hash_footer` 写入 `AVBf` footer
+> （version 1.0，`original_image_size=vbmeta_offset=327,680`，`vbmeta_size=512`）与
+> `AVB0` vbmeta（algorithm **NONE**、无签名/公钥，单个 sha256 hash descriptor，
+> `partition_name=recovery`、固定 salt `fc8367a4b16f408b23dd92ad145d63e003716add628c13b14148fe1093d51908`、
+> flags=0），与 stock/TWRP/boot 的 AVBf 约定一致；`verify_image` 自解析并用
+> `avbtool verify_image` 校验（依赖 `avbtool`，可用 `AVBTOOL`/`TOOLS_PATH` 指定）。
+> (2) 持久日志初始化先对 `/sys/class/usb_role/*/role` 最佳努力强制写 `host`
+> （已为 host 则记录不重写），再流式扫描 `PARTNAME=denial`；默认等待
+> `slotswitcher.logwait` 由 5 秒提高到 **10 秒**（范围仍 0–30 秒，`--log-wait` 默认 10）。
+> (3) M76 当时 `releases/SHA256SUMS` 为：
+> `recovery-slot-switch-dryrun.img` = `2efa4f9add4b41312250d5936b716c55440ab5fada7b6bfa0dfc42f7f73c8b0a`，
+> `recovery-slot-switch-write.img` = `7410cdf61a660d25b1be9316ecf8de2084874c35aa807d037c75220ac11252f0`
+> （M71 旧哈希已过时；M82 已重建，当前哈希见 §0.4/§4.2/§4.3）。
 
 ## 0. 交付物与摘要
 
@@ -34,21 +63,24 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `src/slot-switch.c` | 单文件静态 Linux `/init`：检测当前槽位、全量校验、备份、按厂商 HAL 语义切换、回读校验、设置 UFS 启动 LUN、重启 |
+| `src/slot-switch.c` | 单文件静态 Linux `/init`：检测当前槽位、全量校验、备份、按厂商 HAL 语义切换、回读校验、设置 UFS 启动 LUN、重启；M82 起含极早期诊断（mount 前 console/kmsg 入口标记、分阶段/挂载/fb/USB 日志、`/dev/pmsg0` 最佳努力 pstore 日志、SSD 日志打开前内存缓存按序补写） |
 | `src/font8x8.h` | 8×8 控制台字体（ASCII 0x20–0x7e，取自 Linux 内核 `lib/fonts/font_8x8.c`），用于 `/dev/fb0` 最佳努力显示 |
-| `build.sh` | 可复现构建脚本：交叉编译静态 aarch64 init、确定性 newc+gzip initramfs、kernel-less v4 recovery 镜像、镜像校验 |
-| `tests/run_tests.py` | 离线测试：合成 PLK110 GPT 布局（含真机混合 32/128 条目几何与备份条目填充）、host/qemu-aarch64/镜像内 init 全流程、故障/回滚/字节差异校验 |
+| `build.sh` | 可复现构建脚本：交叉编译静态 aarch64 init、确定性 newc+gzip initramfs（含静态 `/dev/console`、`/dev/kmsg`、`/dev/null` 节点）、kernel-less v4 recovery 镜像、填充到 100 MiB 并加 AVBf/NONE vbmeta footer、镜像校验（需 `avbtool`） |
+| `tests/run_tests.py` | 离线测试：合成 PLK110 GPT 布局（含真机混合 32/128 条目几何与备份条目填充）、host/arm64/镜像内 init 全流程、故障/回滚/字节差异与 M82 早期诊断校验 |
 | `tests/plk110_gpt_metadata.json` | 从真机 GPT 只读转储提取并匿名化的 PLK110 分区表元数据（sda–sdf 各盘真实条目数 32/32/32/32/128/32、分区名、类型 GUID、槽位属性；唯一 GUID 由固定种子生成） |
 | `tests/replay_real_gpt.py` | 使用真机只读 8 扇区 head/tail 转储与真实备份头 `partition_entry_lba` 的真实 GPT 回放脚本 |
-| `releases/recovery-slot-switch.img` | **M70 旧镜像（已在真机 `recovery_b` 触发事故，禁止再用于写槽测试）**：323,584 字节，79 页 × 4096；仅作事故对照与离线回放保留 |
-| `releases/SHA256SUMS` | M70 旧镜像校验和：`bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534  recovery-slot-switch.img` |
-| `releases/recovery-slot-switch-dryrun.img`（M71 已合并 tip `ac1d084`） | dry-run 专用镜像：编译期写禁用（`SLOTSWITCHER_DRYRUN_IMAGE=1`），做检测/校验/计划/只读 BLU 预检/备份与日志，不写 GPT/UFS、不重启；SHA-256 `e90ccba7018978b353254d4d7d4d2d9e6371e5065e7a0f79bbde06b0305dfa7e` |
-| `releases/recovery-slot-switch-write.img`（M71 已合并 tip `ac1d084`） | 写启用镜像（`SLOTSWITCHER_WRITE_IMAGE=1`）；仅在 dry-run 镜像真机验证通过后才允许刷入；SHA-256 `6a3dbda96e3879c0221692e753bafa640d04c5c147172d6b5c81db2c91eb002a` |
+| `releases/recovery-slot-switch.img` | **M70 旧镜像（已在真机 `recovery_b` 触发事故，禁止再用于写槽测试）**：323,584 字节，79 页 × 4096，**无 AVB footer/vbmeta**（疑似被 bootloader/AVB 拒绝而从未执行 `/init`，见 §0.1）；该文件已从当前仓库树移除（`e877193` 删除），仅保留在 git 历史中供事故对照/离线回放，当前 `releases/` 下不存在此文件 |
+| `releases/SHA256SUMS` | 当前 M82 镜像校验和（两行）：`dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27  recovery-slot-switch-dryrun.img` 与 `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041  recovery-slot-switch-write.img`（亦见 §3.3；M76 旧哈希见 §0.3） |
+| `releases/recovery-slot-switch-dryrun.img`（M82） | dry-run 专用镜像：编译期写禁用（`SLOTSWITCHER_DRYRUN_IMAGE=1`），做检测/校验/计划/只读 BLU 预检/备份与日志，不写 GPT/UFS、不重启；完整 104,857,600 字节（100 MiB），带 `AVBf` footer + NONE vbmeta（`partition_name=recovery`）；ramdisk 55,740 字节、raw 61,440 字节（15 页）；静态 musl-pie `/init` 99,488 字节；含 `/init` 极早期 console/kmsg 标记与静态 `/dev` 设备节点；SHA-256 `dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27` |
+| `releases/recovery-slot-switch-write.img`（M82） | 写启用镜像（`SLOTSWITCHER_WRITE_IMAGE=1`）；仅在 dry-run 镜像真机验证通过后才允许刷入；完整 104,857,600 字节（100 MiB），带 `AVBf` footer + NONE vbmeta（`partition_name=recovery`）；ramdisk 59,858 字节、raw 65,536 字节（16 页）；静态 musl-pie `/init` 109,296 字节；SHA-256 `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041` |
 
 构建产物同时保留在构建工作区发布目录 `releases/local-slot-switcher/`；仓库内 `releases/` 已提交镜像与
 `SHA256SUMS`（该文件被仓库根 `.gitignore` 的 `*.img` 匹配，使用 `git add -f` 显式纳入版本控制）。
 M70 两次干净重复构建得到相同 SHA-256：`bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534`。
-M71 新镜像哈希已与主分支 `releases/SHA256SUMS`（M71 已合并 tip `ac1d084`）一致；不要用旧镜像哈希代替。
+当前两个镜像（M82 重建，104,857,600 字节、带 AVBf footer 与极早期诊断，静态 musl-pie `/init`）
+的哈希已与 `releases/SHA256SUMS` 一致（两次独立干净构建 SHA-256 相同）；M76 旧哈希
+`2efa4f9a…73c8b0a` / `7410cdf6…1252f0` 仅用于对照已实测无日志的 M76 镜像，不要用 M70、M71
+或 M76 旧镜像哈希代替当前刚构建的 M82 镜像。
 
 核心结论：
 
@@ -88,6 +120,19 @@ M71 新镜像哈希已与主分支 `releases/SHA256SUMS`（M71 已合并 tip `ac
   `/dev/fb0`；黑屏/未初始化显示时这些输出无法在重启后取回，因此无法确认 `/init` 执行到了哪一步、
   是否已写 GPT、是否已写 UFS BLU，以及 GPT 与 BLU 是否处于不一致状态。
 
+**M76 修订说明（重要，2026-12-29）**：M70 镜像 `recovery-slot-switch.img` 只有 323,584 字节，
+末尾**没有 `AVBf` footer/vbmeta**（见 §0/§2.2）；而真机 `recovery_b` 分区是完整的
+104,857,600 字节，且 stock recovery/TWRP 均以 `AVBf` footer + 嵌入 vbmeta 结尾（§1.1）。
+M76 已把 dry-run/write 镜像重建为完整 100 MiB、带 `AVBf` footer 与 NONE vbmeta
+（`partition_name=recovery`）的镜像。据此，“M70 镜像在真机上已运行到 `/init`”的前提本身存疑：
+M70 镜像**很可能因尺寸/无 AVB footer 被 bootloader/ABL 拒绝，`/init` 从未执行**——
+这同样可以解释“黑一下（可能伴随自动重启）之后卡首屏”、没有任何持久/控制台日志以及后续现象，且无需假设
+GPT/BLU 已被改写。因此下方及
+[`notes/slot-switcher-incident-analysis.md`](slot-switcher-incident-analysis.md) 中关于
+M70 写入顺序、SG_IO 误判成功、`fail:`/回滚自动重启 B 槽等根因分析都只能视为**候选假设，
+而非已证实的事实**；M71/M76 的持久日志、预检、回滚停机不重启与 AVB footer 修复仍全部保留
+并继续作为真机写槽前提。后续测试前建议重新采集 GPT 基线，确认 M70 未改动设备元数据。
+
 事故后确认/落地的工程结论：
 
 1. **禁止在写槽路径未验证前再次刷入旧 M70 镜像**；下一步必须先使用 dry-run 镜像证明
@@ -99,17 +144,21 @@ M71 新镜像哈希已与主分支 `releases/SHA256SUMS`（M71 已合并 tip `ac
 3. **GPT 活动槽与 UFS `BOOT_LU_EN` 必须作为一个整体保持一致**：任何一侧写失败、回读失败、
    值解析失败或回滚后无法同时验证 GPT 与 BLU 回到一致的当前槽时，必须输出 `CRITICAL`
    并停机保持当前屏幕，**不得重启**（避免在未知/不匹配状态重启导致 bootloader 卡首屏）。
-4. 故障的具体根因仍属**待验证假设**（候选：BLU 写入/回读与 GPT 写入顺序，或失败回滚路径遗留
-   GPT/BLU 不一致；内核/面板初始化导致 `/dev/fb0` 不可见使过程无法观察）。M70 已使用
+4. 故障的具体根因仍属**待验证假设**。M76 修订后首选候选是 **M70 镜像无 AVB footer/尺寸不足被
+   bootloader/ABL 拒绝，`/init` 可能从未运行**（可解释黑屏/卡首屏/无日志）；其他候选（BLU
+   写入/回读与 GPT 写入顺序，或失败回滚路径遗留 GPT/BLU 不一致；内核/面板初始化导致
+   `/dev/fb0` 不可见使过程无法观察）仍保留但均为未证实假设。M70 已使用
    `strtoul(buf, &end, 0)` 解析 sysfs 数值，十六进制解析不是可能根因；M71 对解析失败/负值/尾随字符
    与“无验证源”的拒绝属于健壮性加固。独立只读分析见
-   [`notes/slot-switcher-incident-analysis.md`](slot-switcher-incident-analysis.md)。
+   [`notes/slot-switcher-incident-analysis.md`](slot-switcher-incident-analysis.md)；其根因结论
+   应按上述 M76 修订保留余量。
 
 ### 0.2 M71 核心修复摘要（已合并 tip `ac1d084`，以当前主分支代码为准）
 
 - **持久化日志**：启动早期流式扫描全部 `/sys/class/block/*/uevent` 条目（`ac1d084` 修复：不再有 64
   条目上限，PLK110 有 166+ 块设备；若多个条目同名 `denial` 则按条目名典序最小确定选取）中
-  `PARTNAME=denial` 的分区（等待最多 `slotswitcher.logwait` 默认 5 秒，可在 cmdline 调整 0–30 秒），以 ext4 读写挂载到
+  `PARTNAME=denial` 的分区（M76 起默认等待 `slotswitcher.logwait` 最多 **10 秒**，可在 cmdline 调整 0–30 秒；
+  等待前先对 `/sys/class/usb_role/*/role` 最佳努力强制写 `host`，见 §0.3），以 ext4 读写挂载到
   `/mnt/denial` 后创建/追加 `/mnt/denial/var/log/slot-switcher.log`（Denial 根文件系统中即
   `/var/log/slot-switcher.log`）。每行带 `[boottime秒.毫秒]` 时间戳，写入后 `fsync` 并回读比对；
   任一步失败则停止后续文件日志（标记 `WARNING: persistent log write/readback failed`），
@@ -149,9 +198,128 @@ M71 新镜像哈希已与主分支 `releases/SHA256SUMS`（M71 已合并 tip `ac
   dry-run 零写入与持久日志相关回归测试。
 - **镜像与分支状态**：M71 已合并到主分支，tip `ac1d084`（`slot-switcher: stream all block devices
   for denial log, validate BLU in dry-run`，含 `e877193` 持久化日志/dry-run 镜像/BLU 加固）；
-  当前主分支 `Project/PLK110-denial/slot-switcher/releases/SHA256SUMS` 为：
-  - `recovery-slot-switch-dryrun.img`：SHA-256 `e90ccba7018978b353254d4d7d4d2d9e6371e5065e7a0f79bbde06b0305dfa7e`
-  - `recovery-slot-switch-write.img`：SHA-256 `6a3dbda96e3879c0221692e753bafa640d04c5c147172d6b5c81db2c91eb002a`
+  M71 合并时主分支 `Project/PLK110-denial/slot-switcher/releases/SHA256SUMS` 为 M71 镜像；
+  M76 以 tip `818aa96`（分支提交 `3bc2268`）重建镜像并加入 USB host 等待（历史哈希
+  `2efa4f9a…73c8b0a` / `7410cdf6…1252f0`）；**当前 M82 分支重建后的哈希见 §0.4**：
+  - `recovery-slot-switch-dryrun.img`：SHA-256 `dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27`
+  - `recovery-slot-switch-write.img`：SHA-256 `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041`
+
+### 0.3 M76 修改摘要（已合并 tip `818aa96` / `3bc2268`，2026-12-29）
+
+- **100 MiB 完整分区镜像 + AVBf/NONE vbmeta**：`build.sh` 在生成原始 page 对齐镜像后调用
+  `avbtool add_hash_footer --partition_size 104857600 --partition_name recovery
+  --hash_algorithm sha256 --salt fc8367a4b16f408b23dd92ad145d63e003716add628c13b14148fe1093d51908
+  --algorithm NONE`，把镜像填充到 `recovery` 分区完整大小 104,857,600 字节（100 MiB）。
+  末尾 64 字节为 `AVBf` footer（version 1.0，`original_image_size = vbmeta_offset = 327,680`，
+  `vbmeta_size = 512`；其 raw 镜像为 80 页 × 4096 = 327,680 字节）；偏移 327,680 处为 `AVB0` vbmeta
+  （algorithm NONE、`auth_size=0`、无哈希/签名/公钥、flags=0），含一个 sha256 hash descriptor：
+  `partition_name=recovery`、固定 salt、`digest=sha256(salt + raw_image)`、flags=0。
+  该格式与 stock/TWRP/boot 的 AVBf 约定一致（仍无签名/公钥，真机仍须解锁 + vbmeta 校验关闭，
+  `flags=3`）。dry-run/write 镜像 SHA-256 见 §0 与 §0.2（当前 `SHA256SUMS`）。
+- **构建校验**：`verify_image` 自解析 footer/vbmeta/hash descriptor 并计算 digest；同时以
+  `avbtool verify_image` 校验，要求输出包含 `Successfully verified footer and NONE vbmeta struct`
+  与 `Successfully verified sha256 hash`。构建依赖 `avbtool`（`AVBTOOL` 或 `TOOLS_PATH` 指定）。
+- **USB host 强制与 10 秒等待**：`persist_init()` 在查找持久日志分区前扫描
+  `/sys/class/usb_role/*/role`：若当前不是 `host` 则最佳努力写入 `host`（失败仅记日志继续），
+  已为 host 则记录 `already host`；再流式扫描 `PARTNAME=denial`，默认等待
+  `logwait` 最多 **10 秒**（原 5 秒；cmdline `slotswitcher.logwait=0..30`、`--log-wait` 默认 10），
+  以便外置 SSD 枚举后写入 `/var/log/slot-switcher.log`。离线测试 `incident_failure_tests.py`
+  新增 usb_role host 强制与默认 10 秒用例。
+
+### 0.4 M82 极早期诊断与 M76 黑屏/无 SSD 日志根因排查（2026-12-29，分支 `feat/slot-switcher-recovery-early-logging-dia`）
+
+**现象（用户真机反馈）**：M76 dry-run 镜像（SHA-256 `2efa4f9a…73c8b0a`，完整 100 MiB、AVBf/NONE
+footer）刷入 `recovery_b` 后启动仍黑屏停在首屏，外置 SSD 上**没有**出现
+`/var/log/slot-switcher.log`。此前 M70 小镜像无 footer 被拒绝的假设（§0.1）因此不充分。
+
+**离线证据与 M76 路径排查（未接触真机/SSD/分区）**：
+
+1. **内核配置核对（只读 `backup/boot_a.img`、`backup/boot_b.img`，从内核嵌入式 IKCONFIG 解压）**：
+   2026-12-24 备份的 PLK110 stock Android 17 内核（`boot_a`/`boot_b`）均启用
+   `CONFIG_BLK_DEV_INITRD=y`、`CONFIG_RD_GZIP=y`、`CONFIG_RD_LZ4=y`、`CONFIG_RD_ZSTD=y`、
+   `CONFIG_DEVTMPFS=y`、`CONFIG_EXT4_FS=y`、`CONFIG_USB_UAS=y`、`CONFIG_USB_STORAGE=y`、
+   `CONFIG_USB_DWC3=y`/`DWC3_DUAL_ROLE=y`、`CONFIG_SCSI_UFS_BSG=y`、`CONFIG_PSTORE=y`、
+   `CONFIG_PSTORE_CONSOLE=y`、`CONFIG_PSTORE_PMSG=y`。因此在 stock 内核上可以排除“gzip initramfs
+   不被支持 / ext4、UAS、BSG 未编译进内核”这一旧疑点（§0.1 候选 F5 与 incident-analysis #11）。
+   注意当前 B 槽 `boot_b` 是 Denial 7.4 内核（仓库内无其最终 `.config`），离线无法核对全部配置；
+   M82 的 kmsg/pmsg/持久日志会在真机上直接实证它是否执行了 `/init`。
+2. **M76 日志时序决定了“无 SSD 日志”无法区分故障点**：M76 在 `persist_init()` 成功挂载
+   `PARTNAME=denial` 并打开 `/var/log/slot-switcher.log` **之前**，所有 `log_line` 只写
+   console/tty/kmsg（黑屏时不可见，重启后 RAM 日志丢失）；`mount_pseudo_filesystems()` 静默吞掉
+   mount 失败，`fb_init()` 静默失败，`persistent log: waiting...`、usb_role 结果与
+   `no PARTNAME=denial partition found; console-only` 均未落盘；SSD 打开后第一行只有
+   `persistent log: appending ...`。故无 SSD 文件至少对应三类互斥原因：
+   - (a) bootloader/AVB 拒绝、实际未启动 `recovery_b` 镜像，或内核在 `/init` 前 panic →
+     `/init` 从未执行；
+   - (b) `/init` 执行了，但在 `persist_init()` 打开 SSD 日志前阻塞/失败（mount/sysfs usb_role/
+     fb0 ioctl 等）；
+   - (c) `/init` 执行到 `persist_init()`，但在默认 10 秒等待内未找到 `PARTNAME=denial`、
+     ext4 挂载失败或块设备节点缺失（USB role/VBUS/OTG 供电/UAS/UCSI/DTB 与正常 Denial 根启动路径
+     不同），于是降级 `console-only`，SSD 上自然没有文件。
+   其中 (c) 在 M76 没有任何持久线索，(a)(b) 同样无痕。黑屏本身符合既有记录：Denial 内核关闭
+   framebuffer console，极简 initramfs 未加载面板模块时 `/dev/fb0` 可能不存在（§4.5）。
+3. **现有镜像格式证据**：M76 镜像的 boot header v4、100 MiB 分区尺寸、AVBf/NONE vbmeta 与
+   自解析/avbtool 校验均通过（§3.3），但“bootloader 会把 `boot_b` 的 Denial 内核与 `recovery_b`
+   的极简 ramdisk 组合并执行 `/init`”“algorithm NONE 无签名 vbmeta 在 flags=3/解锁下被接受”这两个
+   前提仍只能由真机实证；只有先拿到“`/init` 是否执行/执行到哪一步”的证据，才能区分 (a)(b)(c)。
+
+**M82 新增极早期诊断（切槽逻辑不变；dry-run 镜像仍编译期写禁用、不重启）**：
+
+- **进入即证明**：`main()` 第一条动作（参数解析与任何 mount 之前）调用 `log_open_early()`，在真实
+  init 形态（`argc<=1`）下打开 `/dev/console` 与 `/dev/kmsg`（失败时尝试 `mknod`），立即向
+  fd1/2、console、kmsg 输出 `=== /init early entry: pid=... ppid=... uid=... argc=1 ===` 与
+  `early: kernel <release>`（kmsg 带 `<6>slot-switch:` 前缀）。initramfs 现内置静态设备节点
+  `/dev/console`(5:1)、`/dev/kmsg`(1:11)、`/dev/null`(1:3)，即使 `devtmpfs` 挂载失败也能在
+  mount 前写内核日志；内核本身也会把 `/dev/console` 作为 PID1 的 fd1/2。
+- **全阶段步骤日志**：逐项记录 `stage: mounting proc/sysfs/devtmpfs` 与每个 mount 的
+  `ok`/`already mounted`/`ERROR ...`；`stage: opening console/tty/kmsg/pmsg outputs` 后记录
+  `log outputs: N fd(s), kmsg=open|unavailable, pmsg=open|unavailable`；`fb0:` 记录
+  open/ioctl/mmap 失败原因或分辨率/bpp；`tunables:` 记录 delay/target/logwait/dryrun/nobf/force；
+  `stage: persistent log init (logwait=N s)`；usb_role 无目录/为空/强制结果；找不到 denial 时附带
+  `(block_devices=... usb_devices=... usb_roles=...)` 计数；后续还有 `stage: scanning block devices`、
+  `disks scanned`、`active slot detected from GPT`、`validating target slot`、`building switch plan`、
+  `UFS boot LUN preflight`、`metadata backup` 等标记。
+- **重启后可取的 pstore 通道**：若 `/dev/pmsg0` 存在，所有日志行同时写入 pmsg
+  （`CONFIG_PSTORE_PMSG=y`）；若内核/DT 预留了 ramoops，可在 Android/Denial 中读取
+  `/sys/fs/pstore/pmsg-ramoops-*` 或 `console-ramoops-*` 取回重启前输出（未预留时打开/写入失败
+  为无害 no-op）。
+- **SSD 日志不再只见于打开之后**：所有在 SSD 日志打开前产生的日志行（早期入口标记、mount/fb/
+  tunables、usb_role、等待/找到 denial 等）带 `CLOCK_BOOTTIME` 时间戳缓存在内存（128 行环形缓冲，
+  溢出写 `(earlier early-log lines dropped)`），日志文件一打开即按原顺序、原时间戳补写（每行仍
+  追加 + fsync + 回读校验）。因此：只要 SSD 上出现 `/var/log/slot-switcher.log`，第一行即可证明
+  `/init` 已执行，并完整保留打开日志前的每一步；若确认 SSD 可挂载而文件仍缺失，则只能是 `/init`
+  未执行或 SSD 未枚举/挂载。
+- **安全边界**：仅新增日志/缓存与只读探测；dry-run 镜像编译期写禁用、所有 GPT/BLU 预检、回滚与
+  停机不重启规则保持不变；写入的唯一文件仍是 SSD `denial` 分区的 `/var/log/slot-switcher.log`
+  （以及可能的 pstore pmsg）。
+- **下次真机判断方法**：
+  1. 若 pstore/kmsg 出现 `slot-switch: ... === /init early entry` → `/init` 确实执行；出现
+     `mount ... failed` / `fb0:` / `waiting ...` / `no PARTNAME=denial ... console-only
+     (block_devices=... usb_devices=...)` 可定位阻塞或 SSD 枚举问题；
+  2. 若 SSD 日志文件存在：第一行即早期入口标记与各阶段，按最后一条 `stage:` 判断停点；
+  3. 若 pstore/console/SSD 均无任何 `/init` 痕迹：优先怀疑镜像未被启动/bootloader 不接受/内核在
+     用户态前 panic，应检查实际启动的分区与内核、vbmeta flags 及串口/ABL 日志，而不是槽位逻辑。
+
+**M82 重建镜像（离线）**：
+
+| 镜像 | 总大小 | ramdisk | raw / vbmeta 偏移 | `/init` | SHA-256 |
+| --- | --- | --- | --- | --- | --- |
+| `recovery-slot-switch-dryrun.img` | 104,857,600 | 55,740 | 61,440（15 页） | 99,488 B | `dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27` |
+| `recovery-slot-switch-write.img` | 104,857,600 | 59,858 | 65,536（16 页） | 109,296 B | `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041` |
+
+两镜像均为 boot header v4 `kernel_size=0`、`header_size=1584`、`os_version=0xc75d263c`、
+`signature_size=0`，末尾 `AVBf` footer（version 1.0，`original_image_size=vbmeta_offset=raw`，
+`vbmeta_size=512`）与 `AVB0` NONE vbmeta（`partition_name=recovery`、固定 salt、sha256 hash
+descriptor）；`verify_image` 自解析与 `avbtool verify_image` 通过；cpio 含 `dev/console`、
+`dev/kmsg`、`dev/null`、`dev`、`proc`、`sys`、`init`（0755，静态 musl-pie aarch64，无 `PT_INTERP`）。
+M82 使用 Termux clang 21.1.8 + 从源码构建的 musl 1.2.5 静态 sysroot（`MUSL_SYSROOT`，
+`--disable-shared`；内核 UAPI 头来自 `kernel_common-6.12.81` 的 `headers_install`）构建，`/init`
+由 glibc 静态改为 musl 静态 PIE，体积明显减小（raw 327,680 → 61,440/65,536 字节），头部/AVB/静态
+二进制校验全部通过；两次独立干净构建得到相同 SHA-256。离线测试：`tests/run_tests.py` 20 个用例在
+host 与 arm64（本机 aarch64 直接运行）各全部通过，另有 dryrun 二进制与两个镜像测试通过；
+`tests/incident_failure_tests.py` host/arm64 各 8 个用例 + 真实 GPT 回放全部通过、dryrun 镜像 2 项
+通过；新增 `test_early_diagnostics` 校验早期入口行、各 `stage:`、mount/fb 日志、持久日志时间戳与
+“SSD 打开前缓存按序补写”。
 
 ## 1. 机制研究结论与证据
 
@@ -314,18 +482,24 @@ HAL 列表中写的是 `tme_cfg` 而设备 GPT 名为 `tme_config`，因此 `tme
 ```sh
 cd Project/PLK110-denial/slot-switcher
 ./build.sh --output <输出目录>              # 构建 dryrun + write 两个镜像 + 静态校验
-./build.sh --output <输出目录> --clean --test   # 同时运行完整离线测试（host + qemu-aarch64 + 两镜像）
+./build.sh --output <输出目录> --clean --test   # 同时运行完整离线测试（host + arm64 + 两镜像）
+# M82 Termux 环境（无 aarch64-linux-gnu-gcc 时）：
+#   MUSL_SYSROOT=<musl-aarch64 sysroot> CLANG=clang ./build.sh --output releases --clean --test
 ```
 
 M71 起 `build.sh` 一次生成 `recovery-slot-switch-dryrun.img` 与 `recovery-slot-switch-write.img`
 并写入同一 `SHA256SUMS`；M70 的单镜像 `recovery-slot-switch.img` 仅保留作事故对照。
+M76 起构建还需要 `avbtool`（可用 `AVBTOOL` 指定可执行文件，或通过 `TOOLS_PATH` 加入 PATH）：
+生成 page 对齐 raw 镜像后调用 `avbtool add_hash_footer` 填充到 104,857,600 字节并写入
+`AVBf` footer/NONE vbmeta（`partition_name=recovery`、固定 salt，见 §0.3/§2.2）。
 
 - 交叉编译器：`aarch64-linux-gnu-gcc`（可用 `CC_AARCH64` 覆盖）；host 测试用 `cc`（`CC_HOST`）。
 - 编译选项：`-O2 -static -s -Wall -Wextra -Wno-format-truncation -Wl,--build-id=none`；
-  生成的 `/init` 为静态 aarch64 ELF（无 `PT_INTERP`，约 641 KiB）。
+  生成的 `/init` 为静态 aarch64 ELF（无 `PT_INTERP`，M76 提取尺寸约 638–646 KiB，dry-run/write 不同）。
 - initramfs：Python 生成确定性 newc cpio（固定 mtime=0、uid/gid=0、顺序固定），
   内容仅目录 `dev`、`proc`、`sys` 与可执行文件 `init`（0755）；gzip `mtime=0 -9` 压缩。
-- 镜像头：手工写入 boot header v4（与 stock recovery/TWRP 相同字段），页大小 4096。
+- 镜像头：手工写入 boot header v4（与 stock recovery/TWRP 相同字段），页大小 4096；
+  raw 镜像（头+ramdisk 页对齐）之后补零到 104,857,600 字节，再写入 AVB footer/vbmeta。
 
 ### 2.2 镜像布局
 
@@ -333,7 +507,7 @@ M71 起 `build.sh` 一次生成 `recovery-slot-switch-dryrun.img` 与 `recovery-
 | --- | --- |
 | 魔数 | `ANDROID!` |
 | `kernel_size` @8 | `0`（kernel-less，bootloader 使用当前活动槽 `boot_<slot>` 的内核） |
-| `ramdisk_size` @12 | `315,981`（gzip 压缩的 initramfs） |
+| `ramdisk_size` @12 | dry-run `55,740`；write `59,858`（gzip 压缩的 initramfs；M76 旧镜像曾为 `322,121`/`321,660`，M70 旧镜像为 `315,981`） |
 | `os_version` 编码 @16 | `0xc75d263c`（与 stock recovery/TWRP 相同；`unpack_bootimg` 原样显示为 99.87.36 / 2099-12） |
 | `header_size` @20 | `1584` |
 | 保留区 @24–39 | 0 |
@@ -341,29 +515,48 @@ M71 起 `build.sh` 一次生成 `recovery-slot-switch-dryrun.img` 与 `recovery-
 | `cmdline` @44–1579 | 空 |
 | `signature_size` @1580 | `0` |
 | 头部页填充 | 4096 字节页；ramdisk 从 `0x1000` 开始 |
-| ramdisk 页对齐填充 | 总计 323,584 字节 = 79×4096 |
-| AVB | **无 AVB footer/签名**（stock/TWRP 的 AVBf 指向嵌入 vbmeta；本镜像未签名，需解锁 + vbmeta 校验关闭） |
+| raw 镜像（头部+ramdisk 页对齐） | dry-run 61,440 字节 = 15×4096；write 65,536 字节 = 16×4096（M76 旧镜像为 327,680 = 80×4096；M70 为 323,584 = 79×4096 且无 footer） |
+| 镜像总大小 | **104,857,600 字节（100 MiB）** = `recovery` 分区完整大小；raw 镜像之后补零到该大小 |
+| AVB footer @末尾 64 字节 | `AVBf`、version 1.0、`original_image_size=vbmeta_offset`（dry-run `61,440`；write `65,536`）、`vbmeta_size=512` |
+| 嵌入 vbmeta @raw 末尾 | `AVB0`、algorithm **NONE**（`auth_size=0`、无哈希/签名/公钥、flags=0）；单个 sha256 hash descriptor：`partition_name=recovery`、固定 salt `fc8367a4b16f408b23dd92ad145d63e003716add628c13b14148fe1093d51908`、`digest=sha256(salt + raw_image)`、descriptor flags=0。与 stock/TWRP/boot 的 AVBf 约定一致；因无签名/公钥仍须解锁 + vbmeta 校验关闭（`flags=3`） |
 
-`unpack_bootimg` 实测：`kernel_size=0`、`ramdisk size=315981`、`boot image header version: 4`、
-`boot.img signature size: 0`；解压 ramdisk 后 `cpio -itv`：
+`unpack_bootimg` 实测（M82 镜像）：`kernel_size=0`、`ramdisk size=55740`（dry-run）/`59858`（write）、
+`boot image header version: 4`、`boot.img signature size: 0`；gzip 解压 ramdisk 后 cpio 条目：
 
 ```
-drwxr-xr-x  dev
-dr-xr-xr-x  proc
-dr-xr-xr-x  sys
--rwxr-xr-x  init   (641000 字节，静态 aarch64 ELF，无 PT_INTERP)
+d---------  dev                  (040755)
+crw-------  dev/console          (020600, rdev 5:1)
+crw-------  dev/kmsg             (020600, rdev 1:11)
+crw-rw-rw-  dev/null             (020666, rdev 1:3)
+dr-xr-xr-x  proc                 (040555)
+dr-xr-xr-x  sys                  (040555)
+-rwxr-xr-x  init                 (dry-run 99488 字节 / write 109296 字节，静态 musl-pie aarch64 ELF，无 PT_INTERP)
 ```
+
+写入真机时 `fastboot flash recovery_b` 刷入的是完整 100 MiB 镜像（末尾 footer/vbmeta 必须随镜像
+一起写入 `recovery_b` 分区）；刷入前确认 `partition-size:recovery_b` = 104857600 且 `sha256sum`
+与 `releases/SHA256SUMS` 一致。
 
 ### 2.3 运行流程与安全设计
 
 `/init` 是 PID1，直接运行（不依赖 Android init/ueventd/binder）。
 以下 1–15 条为 M70 基线流程；M71 的增量变更（SSD 持久日志、写前 BLU 预检、
-失败/回滚后一律停机不重启、dry-run 镜像写锁定、GPT+BLU 双验证）见 §2.5，冲突处以 §2.5 为准：
+失败/回滚后一律停机不重启、dry-run 镜像写锁定、GPT+BLU 双验证）见 §2.5，冲突处以 §2.5 为准；
+M76 的增量变更（强制 USB role host、持久日志等待默认 10 秒）见 §0.3；M82 的极早期诊断
+（mount 前 `/init` 入口标记与静态 `/dev` 节点、阶段/挂载/fb/USB 日志、`/dev/pmsg0`、SSD 打开前
+日志缓存补写）见 §0.4：
 
-1. 挂载 `devtmpfs`/`proc`/`sysfs`（已挂载则忽略）；打开输出到 `/dev/console`、`/dev/tty0`、
-   `/dev/tty1`、`/dev/ttyMSM0`、`/dev/ttyS0`、`/dev/ttyGS0`、`/dev/kmsg`（去重）。
+0. （M82）`main()` 开头在任何 mount/参数解析之前即打开 fd1/2、`/dev/console`、`/dev/kmsg`，
+   输出 `=== /init early entry: pid=... ppid=... uid=... argc=1 ===` 与 `early: kernel <release>`；
+   initramfs 内置 `/dev/console`、`/dev/kmsg`、`/dev/null` 静态节点；若 `/dev/pmsg0` 存在则
+   每条日志同步写 pmsg；日志行在 SSD 日志打开前带 `CLOCK_BOOTTIME` 时间戳缓存，打开后按序补写。
+1. 挂载 `devtmpfs`/`proc`/`sysfs`（已挂载则记录 `already mounted`，失败记录 `ERROR` 原因）；
+   打开输出到 `/dev/console`、`/dev/tty0`、`/dev/tty1`、`/dev/ttyMSM0`、`/dev/ttyS0`、
+   `/dev/ttyGS0`、`/dev/kmsg`、`/dev/pmsg0`（去重）并记录打开数量与可用性。
    若 `/dev/fb0` 存在且可 mmap，则以最佳努力方式把日志/倒计时绘制到屏幕（32/16/24bpp，自动缩放）；
-   失败则静默跳过，不影响切槽逻辑。
+   M82 起失败会记录 `fb0: ... failed` 原因，不影响切槽逻辑。M76 起在持久日志初始化时先对
+   `/sys/class/usb_role/*/role` 强制写 `host`（失败仅记日志），并默认最多等待 10 秒让外置 SSD 的
+   `PARTNAME=denial` 分区枚举；M82 找不到时日志附带 block/usb/usb_role 计数。
 2. 扫描 `/dev/sd[a-z]`（只读打开）：解析主/备 GPT，校验保护性 MBR+`EFI PART`、头 CRC、
    条目 CRC、备份头链接、主/备条目数组逐字节一致；任何异常（含保护性 MBR 在但 GPT 魔数丢失）
    直接拒绝并回退。
@@ -395,7 +588,7 @@ dr-xr-xr-x  sys
 9. 倒计时（默认 5 秒，自动切换，无需按键；每次计时 1 秒刷新日志/屏幕）；倒计时前不做任何写入，
    所有块设备仍为只读 fd。可用内核 cmdline 调整：`slotswitcher.delay=0..30`、
    `slotswitcher.target=a|b`、`slotswitcher.dryrun=1`、`slotswitcher.nofb=1`、
-   `slotswitcher.force=1`、`slotswitcher.logwait=0..30`。
+   `slotswitcher.force=1`、`slotswitcher.logwait=0..30`（M76 起默认 10 秒，原 5 秒）。
    M71 起在写入前增加 `preflight_boot_lun` 只读校验（sysfs/BSG 读取并解析当前 BLU，必须与当前槽一致），
    不通过时写启用镜像零写入拒绝（`RESULT: REFUSED`），dry-run 镜像输出
    `RESULT: DRY-RUN VALIDATION FAILED ...; no writes` 并停机；dry-run 预检一致时在备份校验后输出
@@ -446,9 +639,10 @@ dr-xr-xr-x  sys
 [--simulate-boot-lun-readback-fail] [--force]`
 
 这些选项仅用于离线测试/调试；正常 initramfs 启动不传参数，默认行为为 5 秒倒计时后自动切换并重启。
+`--log-wait SECONDS` 默认 10（M76 起，原 5），并在等待前强制 `/sys/class/usb_role/*/role` 为 host。
 M71 cmdline 可调项：`slotswitcher.delay=0..30`、`slotswitcher.target=a|b`、
 `slotswitcher.dryrun=1`（写启用镜像可用；dry-run 镜像编译期锁定）、`slotswitcher.nofb=1`、
-`slotswitcher.force=1`、`slotswitcher.logwait=0..30`（等待 `PARTNAME=denial` 秒数）。
+`slotswitcher.force=1`、`slotswitcher.logwait=0..30`（等待 `PARTNAME=denial` 秒数，M76 起默认 10）。
 
 ### 2.5 持久化日志、dry-run 镜像与 GPT+UFS 一致性规则（M71）
 
@@ -460,6 +654,11 @@ M71 cmdline 可调项：`slotswitcher.delay=0..30`、`slotswitcher.target=a|b`�
   镜像模式（`DRY-RUN (write-disabled)` / `WRITE-ENABLED`）、cmdline、磁盘扫描、当前/目标槽、
   校验结果、每对分区计划（旧/新槽位字节与 GUID 交换）、每盘 CRC 变化、BLU 前后值、
   备份 manifest、倒计时、写入/回读/回滚/最终 `RESULT:` 行。
+- M76 起 `persist_init()` 在查找/挂载 SSD 前先扫描 `/sys/class/usb_role/*/role`：
+  非 `host` 则最佳努力写 `host`（日志 `persistent log: forced usb_role <name> <old> -> host`，
+  失败只记录继续），已为 `host` 记录 `already host`；然后默认最多等待 **10 秒**
+  （原 5 秒；cmdline `slotswitcher.logwait=0..30`、`--log-wait` 默认 10）让外置 SSD 枚举。
+  这些早期 usb_role/等待行在持久日志挂载前输出到控制台/kmsg。
 - 无 SSD 或分区不可用时日志降级为仅控制台，并记录
   `persistent log: no PARTNAME=denial partition found; console-only`（不影响切槽）。
 
@@ -527,8 +726,10 @@ M71 cmdline 可调项：`slotswitcher.delay=0..30`、`slotswitcher.target=a|b`�
 
 ### 3.1 合成 PLK110 布局全流程测试
 
-（以下为 M70 基线测试记录；M71 已在源码与两镜像中合并 GPT/BLU 预检、dry-run 镜像零写入、
-持久日志与回滚失败停机逻辑，新增回归用例由 M72 补充后以新测试结果为准。）
+（M82 最新结果：在 Termux aarch64 主机上 `tests/run_tests.py` 20 个用例在 host 与 arm64 各全部
+通过、dryrun 二进制与 dryrun/write 两镜像测试通过；`tests/incident_failure_tests.py` host/arm64
+各 8 个用例 + 真实 GPT 回放通过、dryrun 镜像 2 项通过。arm64 二进制直接在本机 aarch64 内核上运行，
+host 二进制为 Termux cc 编译的 aarch64 Android 动态二进制。）
 
 测试数据 `tests/plk110_gpt_metadata.json` 来自真机 GPT 只读转储的分区名/类型 GUID/属性字节
 （唯一 GUID 与 LBA 在夹具中规范化/匿名化；`boot_a/b` 跨度 100,663,296 字节，
@@ -536,10 +737,10 @@ M71 cmdline 可调项：`slotswitcher.delay=0..30`、`slotswitcher.target=a|b`�
 合法 `ANDROID!` v4 头部）。
 
 运行：`./build.sh --output <dir> --clean --test`
-结果：**18 个用例在 host 与 qemu-aarch64 上全部通过（各 18 项），镜像内解包出的 `/init`
-在 qemu-aarch64 上再跑 A→B 切换通过**。夹具包含真机混合几何：sda/sdb/sdc/sdd/sdf 32 条目
-（备份条目位于 `alt_lba - 4`，后接 3 个全零填充扇区），sde 128 条目（`alt_lba - 4`）。
-覆盖项：
+结果：**20 个用例在 host 与 arm64 上全部通过（各 20 项），镜像内解包出的 `/init`
+再跑 A→B 切换通过**（M82；原 18 项 + `test_early_diagnostics`）。夹具包含真机混合几何：
+sda/sdb/sdc/sdd/sdf 32 条目（备份条目位于 `alt_lba - 4`，后接 3 个全零填充扇区），
+sde 128 条目（`alt_lba - 4`）。覆盖项：
 
 - A→B→A 往返切换（40 对更新、14 对保持；字节级差异断言仅 40 对条目的偏移 0–15 与 54 变化，
   其他条目逐字节不变，头仅偏移 16–19 与 88–91 CRC 变化；32 条目盘的 3 个备份填充扇区保持全零）；
@@ -558,8 +759,13 @@ M71 cmdline 可调项：`slotswitcher.delay=0..30`、`slotswitcher.target=a|b`�
   `RESULT: REFUSED ... old slot restored and verified (GPT+BLU); NOT rebooting` 并停机；
 - 模拟回读失败 → GPT 字节级恢复并返回失败；
 - 镜像校验：v4 头、`kernel_size=0`、`header_size=1584`、`os_version=0xc75d263c`、
-  `signature_size=0`、页对齐、≤100 MiB、cpio 中 `init` 0755 且为静态 aarch64 ELF、
-  镜像内 `init` 经 qemu 完成一次 A→B 切换。
+  `signature_size=0`、页对齐、**104,857,600 字节完整分区大小**、`AVBf` footer + NONE vbmeta
+  （`partition_name=recovery`、固定 salt、sha256 hash digest 自校验，必要时 `avbtool verify_image`）、
+  cpio 中 `init` 0755 且为静态 aarch64 ELF（含 `=== /init early entry` 字符串）、静态设备节点
+  `dev/console`(5:1)、`dev/kmsg`(1:11)、`dev/null`(1:3)；镜像内 `init` 完成一次 A→B 切换；
+  M82 新增 `test_early_diagnostics`：验证 mount 前入口标记、`stage:` 步骤日志、mount/fb 状态、
+  持久日志每行时间戳与 SSD 打开前缓存按序补写；M76 新增的 `usb_role` 强制 host 与默认 10 秒
+  `logwait` 用例仍在 `incident_failure_tests.py`，M82 补充早期日志行与顺序断言。
 
 ### 3.2 真机只读 GPT 转储回放（已提交脚本）
 
@@ -594,27 +800,40 @@ python3 tests/replay_real_gpt.py --dumps <dumps> --binary <slot-switch 可执行
 
 ### 3.3 镜像/AVB 校验结果
 
-- `unpack_bootimg`：`kernel_size: 0`、`ramdisk size: 315981`、
-  `boot image header version: 4`、`boot.img signature size: 0`；
-  解包出 0 字节 `kernel` 与 315,981 字节 `ramdisk`；
-  gzip 解压 cpio 列表：`dev`、`proc`、`sys`、`init`（641,000 字节，0755，静态 aarch64，无 `PT_INTERP`）。
-- 镜像末尾 64 字节全零（无 `AVBf` footer），`avbtool info_image` 不识别为 vbmeta 镜像——这是预期：
-  本镜像未做 AVB 签名；stock recovery/TWRP 虽带 `AVBf` footer，但 TWRP 内嵌 vbmeta 与 stock
-  完全相同（哈希见 §1.1），说明其同样依赖解锁 + vbmeta 校验关闭。刷入前必须确认目标槽 vbmeta
-  `flags=3` 且 bootloader 解锁；否则 bootloader 的 AVB 校验不会接受本镜像。
-- 两次干净构建 SHA-256 相同：
-  `bf5fb7b6798661fa37c2812d2df8fb7b5c81f8a51edfaaeced827d539714d534`；
-  仓库内已提交 `slot-switcher/releases/recovery-slot-switch.img` 与 `SHA256SUMS`。
-- 可复现构建环境（Linux x86_64 主机/WSL）：Ubuntu 22.04.5 LTS，Linux
-  6.6.114.1-microsoft-standard-WSL2 x86_64；`aarch64-linux-gnu-gcc (Ubuntu
-  11.4.0-1ubuntu1~22.04.4) 11.4.0`（包 `gcc-aarch64-linux-gnu
-  4:11.2.0-1ubuntu1`、`libc6-dev-arm64-cross 2.35-0ubuntu1cross3`、
-  `linux-libc-dev-arm64-cross 5.15.0-22.22cross3`）；host `gcc 11.4.0`；
-  Python 3.10.12 + zlib 1.2.11（initramfs gzip 由 Python `gzip.GzipFile` 生成）；
-  `gzip 1.10`、`file 5.41`、`cpio 2.13`。
-  构建命令：`cd Project/PLK110-denial/slot-switcher && ./build.sh --output releases --clean --test`
-  （或 `--output <dir>`；`build.sh` 仅依赖 `aarch64-linux-gnu-gcc`、Python3 标准库与可选 `file`/`readelf` 校验）。
-  镜像内 `init` 为 641,000 字节静态 aarch64 ELF（无 `PT_INTERP`，已 strip）。
+- M82 镜像 `unpack_bootimg`：`kernel_size: 0`、`ramdisk size: 55740`（dry-run）/`59858`（write）、
+  `boot image header version: 4`、`boot.img signature size: 0`；解包出 0 字节 `kernel` 与对应大小
+  `ramdisk`；gzip 解压 cpio 列表：`dev`、`dev/console`(char 5:1)、`dev/kmsg`(char 1:11)、
+  `dev/null`(char 1:3)、`proc`、`sys`、`init`（dry-run 99,488 字节 / write 109,296 字节，0755，
+  静态 musl-pie aarch64，无 `PT_INTERP`）。
+- 镜像总大小 **104,857,600 字节**（100 MiB，dry-run 15 页 raw 61,440 + 零填充 + footer/vbmeta；
+  write 16 页 raw 65,536 + 零填充 + footer/vbmeta）；末尾 64 字节为 `AVBf` footer（version 1.0，
+  `original_image_size=vbmeta_offset=61,440/65,536`、`vbmeta_size=512`）；raw 末尾处 `AVB0` vbmeta
+  algorithm NONE（无签名/公钥），单个 sha256 hash descriptor `partition_name=recovery`、
+  salt `fc8367a4b16f408b23dd92ad145d63e003716add628c13b14148fe1093d51908`，
+  `sha256(salt + raw_image)` 与 digest 一致。`build.sh verify_image` 自解析校验并执行
+  `avbtool verify_image`，要求出现 `Successfully verified footer and NONE vbmeta struct` 与
+  `Successfully verified sha256 hash`。M76 旧镜像（ramdisk 322,121/321,660、raw 327,680、SHA
+  `2efa4f9a…73c8b0a`/`7410cdf6…1252f0`）为实测无日志的对照版本；M70 旧镜像为 323,584 字节、
+  末尾 64 字节全零（无 `AVBf` footer），仅作事故对照保留（见 §0.1）。
+- 当前 `slot-switcher/releases/SHA256SUMS`（M82）：
+  `recovery-slot-switch-dryrun.img` = `dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27`；
+  `recovery-slot-switch-write.img` = `2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041`。
+  M70 旧镜像历史哈希 `bf5fb7b6…4d534` 仅对旧 `recovery-slot-switch.img` 有效；M76 历史哈希
+  `2efa4f9a…73c8b0a` / `7410cdf6…1252f0` 对应无早期日志版本。
+- 镜像带 AVBf/NONE vbmeta 只是与 stock/TWRP/boot 的 footer 约定对齐；由于 algorithm NONE 无签名/公钥，
+  仍须 bootloader 解锁且目标槽 vbmeta `flags=3`（关闭校验）；刷入前确认 `recovery_b` 分区大小
+  104857600 并核对 SHA-256。
+- 可复现构建环境（M82，Termux Android aarch64 主机）：Linux
+  `6.12.81-android16-6-g04fc93f4380d-4k` aarch64；Termux `clang 21.1.8`（`--target=aarch64-linux-musl`）、
+  `llvm-ar`/`llvm-ranlib`、`lld`；musl 1.2.5 源码以 `--disable-shared --enable-static` 构建到临时
+  `MUSL_SYSROOT`（`$TMPDIR/m82-toolchain/musl-aarch64`），内核 UAPI 头由
+  `kernel_common-6.12.81-android16-6` `make ARCH=arm64 headers_install` 生成；host 测试二进制由
+  Termux `cc`（clang 21.1.8，aarch64-linux-android24 动态 bionic）编译并在本机直接运行；arm64
+  静态 Linux `/init` 在本机 aarch64 内核直接运行（无 qemu）。Python 3.x 标准库 `gzip`（initramfs
+  `GzipFile(mtime=0)` 确定性）、`avbtool`、`file`/`readelf`/`unpack_bootimg`。构建命令：
+  `cd Project/PLK110-denial/slot-switcher && MUSL_SYSROOT=<musl-aarch64> CLANG=clang ./build.sh --output releases --clean --test`
+  （或 `--output <dir>`；仅 `build.sh` + Python 标准库 + `avbtool` + clang/musl）。两次独立干净构建
+  的 dry-run 与 write 镜像 SHA-256 完全相同。
 
 ### 3.4 强制安全要求对照
 
@@ -626,7 +845,7 @@ python3 tests/replay_real_gpt.py --dumps <dumps> --binary <slot-switch 可执行
 | 切换前验证目标 `boot_<slot>`/`init_boot_<slot>` 存在、大小 100663296/8388608、合法 ANDROID! 头 | `validate_target_partition()` 严格检查大小、魔数、v4/header_size、kernel/ramdisk 边界、init_boot kernel_size=0；测试覆盖错误魔数/头部版本/init_boot/大小 |
 | 单次/循环保护；幂等；前后槽位与结果日志 | 单次尝试+磁盘复核活动槽；目标 unbootable 默认拒绝；启动槽/GPT 不一致拒绝；显式目标已活动为 no-op；日志 `before/after/RESULT`；不写无关分区持久标记（说明见 §2.3/§5） |
 | 不额外改 priority/tries/successful；保留其他分区；A 槽严格只读 | 目标槽字节严格 `0x3F`，旧成员仅 `&~0x04`（HAL 同款）；只改 HAL 列表内 40 对；其他 14 对和非对条目逐字节断言未变；全程只读打开，倒计时后仅对修改盘重开 `O_RDWR`；不写任何分区数据（`misc` 只读备份） |
-| 离线测试覆盖损坏 CRC/错误魔数/截断/主备不一致/目标无效/已切换/字节差异 | 18 用例（host+qemu）+ 镜像内 init 测试 + 已提交 `replay_real_gpt.py` 真实 GPT 转储回放，见 §3.1–3.2 |
+| 离线测试覆盖损坏 CRC/错误魔数/截断/主备不一致/目标无效/已切换/字节差异 | 20 用例（host + arm64，含 M82 早期诊断；M82 环境为 Termux aarch64 本机运行）+ 镜像内 init 测试 + 已提交 `replay_real_gpt.py` 真实 GPT 转储回放，见 §3.1–3.2 |
 
 ## 4. 真机 B 槽刷入与回滚步骤（dry-run 优先；仅在评审/用户确认后）
 
@@ -644,7 +863,8 @@ fastboot getvar unlocked
 fastboot getvar partition-size:recovery_b
 
 # 2) 确认 B 槽 vbmeta 为 flags=3（关闭校验）且 bootloader 已解锁；
-#    未关闭 vbmeta 校验时不要刷入本未签名镜像。
+#    M82 镜像带 AVBf/NONE vbmeta（partition_name=recovery）但 algorithm NONE 无签名/公钥，
+#    未关闭 vbmeta 校验时不要刷入。
 
 # 3) 只读记录当前 UFS boot_lun_enabled（槽 A 应为 0x00000001，槽 B 应为 0x00000002）
 su -c 'cat /sys/devices/platform/soc/1d84000.ufshc/attributes/boot_lun_enabled'
@@ -666,13 +886,19 @@ sha256sum <outdir>/* > <outdir>/SHA256SUMS
 
 ### 4.2 第一步：刷入并运行 dry-run 镜像（必须先通过）
 
-镜像：`recovery-slot-switch-dryrun.img`。SHA-256：`e90ccba7018978b353254d4d7d4d2d9e6371e5065e7a0f79bbde06b0305dfa7e`
-（来自 M71 已合并 tip `ac1d084`，与主分支 `releases/SHA256SUMS` 一致；不要用 M70 旧镜像的 `bf5fb7b6…4d534` 代替）。
-确认 SSD（`PARTNAME=denial`）已接好，以便写入持久日志。
+镜像：`recovery-slot-switch-dryrun.img`，完整 **104,857,600 字节（100 MiB）**，带 `AVBf` footer 与
+NONE vbmeta（`partition_name=recovery`、固定 salt）。SHA-256：`dbf52465d6b018984ccc80b0d7e37f508a3bfd4078eb59d178b66970d7ec2c27`
+（来自 M82 分支重建，与 `releases/SHA256SUMS` 一致；不要用 M70 的 `bf5fb7b6…4d534`、M71 或已被
+实测无日志的 M76 旧镜像 `2efa4f9a…73c8b0a` 代替）。
+确认 SSD（`PARTNAME=denial`）已接好，以便写入持久日志；M82 镜像启动时会在 mount 前先输出
+`/init` 早期入口标记（console/kmsg/pmsg），再强制 USB role 为 host 并默认等待最多 10 秒让 SSD 枚举；
+即使黑屏/无 SSD 日志，也可先检查 pstore（`/sys/fs/pstore/pmsg-ramoops-*` / `console-ramoops-*`）。
 
 ```sh
-sha256sum recovery-slot-switch-dryrun.img   # 应为 e90ccba7…5dfa7e，并与 releases/SHA256SUMS 一致
-fastboot flash recovery_b recovery-slot-switch-dryrun.img
+stat -c %s recovery-slot-switch-dryrun.img  # 应为 104857600
+sha256sum recovery-slot-switch-dryrun.img   # 应为 dbf52465…ec2c27，并与 releases/SHA256SUMS 一致
+fastboot flash recovery_b recovery-slot-switch-dryrun.img   # 刷入完整 100MiB 镜像（含末尾 AVB footer/vbmeta）
+fastboot getvar partition-size:recovery_b   # 应为 104857600
 fastboot getvar current-slot      # 刷入前应为 b（若当前是 a，先用 TWRP/fastboot 切到 b 做 B→A dry-run）
 ```
 
@@ -681,8 +907,14 @@ fastboot getvar current-slot      # 刷入前应为 b（若当前是 a，先用 
 2. dry-run 镜像**不会写 GPT/UFS，也不会重启**；屏幕可能短暂黑屏或卡住，这是预期，设备会停在该 recovery。
    不要立即强制重启，先完成日志读取。
 3. 读取持久日志（见 §2.5 的读取方法），**通过标准**要求日志包含：
+   - 第一行 `=== /init early entry: pid=... ppid=... uid=... argc=1 ===`、`early: kernel ...`、
+     `mount proc: ok` / `mount sysfs: ok` / `mount devtmpfs: ok`（失败会写 `ERROR: mount ... failed`）、
+     `log outputs: ... kmsg=open, pmsg=...`、`fb0: <res> ... active` 或 `fb0: ... failed`、`tunables: ...`
+     （这些均来自 SSD 日志打开前缓存补写）
    - `=== slot-switch run start ... ===`、`image mode: DRY-RUN (write-disabled)`
    - `persistent log: found PARTNAME=denial ...` 与 `persistent log: appending .../var/log/slot-switcher.log`
+     （若启动时 USB role 非 host，早期控制台/kmsg 可见 `persistent log: forced usb_role ... -> host`；
+     未见 SSD 时应在 10 秒等待期后出现 `no PARTNAME=denial partition found; console-only`，视为未通过）
    - `PLK110 slot-switch recovery (kernel ...)`、`current slot: b (...; GPT active boot_b)`、`target slot: a (toggle)`
    - `target boot_a: size=100663296 ANDROID! v4 ...`、`target init_boot_a: size=8388608 ANDROID! v4 ...`
    - `plan:` 每对分区槽位字节与 GUID 交换、`sda: 1 pairs updated ...`、`sde: 39 pairs updated ...`
@@ -713,13 +945,15 @@ fastboot getvar current-slot      # 刷入前应为 b（若当前是 a，先用 
 
 ### 4.3 第二步：写启用镜像测试（仅在 dry-run 全部通过后）
 
-镜像：`recovery-slot-switch-write.img`。SHA-256：`6a3dbda96e3879c0221692e753bafa640d04c5c147172d6b5c81db2c91eb002a`
-（来自 M71 已合并 tip `ac1d084`，与主分支 `releases/SHA256SUMS` 一致）。
+镜像：`recovery-slot-switch-write.img`，完整 **104,857,600 字节（100 MiB）**，带 `AVBf` footer 与
+NONE vbmeta（`partition_name=recovery`、固定 salt）。SHA-256：`2d63d1a476a06eb97597a0648c7210976f0e2519fb431f394897a623d04f5041`
+（来自 M82 分支重建，与 `releases/SHA256SUMS` 一致）。
 仅在 §4.2 的日志（含 BLU 预期行与无 BLU 警告）及零变更验证全部通过后才允许刷入：
 
 ```sh
-sha256sum recovery-slot-switch-write.img    # 应为 6a3dbda9…b002a，并与 releases/SHA256SUMS 一致
-fastboot flash recovery_b recovery-slot-switch-write.img
+stat -c %s recovery-slot-switch-write.img   # 应为 104857600
+sha256sum recovery-slot-switch-write.img    # 应为 2d63d1a4…0f5041，并与 releases/SHA256SUMS 一致
+fastboot flash recovery_b recovery-slot-switch-write.img   # 刷入完整 100MiB 镜像
 fastboot getvar current-slot                # 应为 b
 ```
 
@@ -741,8 +975,9 @@ fastboot getvar current-slot                # 应为 b
 
 ### 4.4 回滚
 
-1. **恢复 recovery_b 原始镜像**（首选，验证 SHA-256 后）：
+1. **恢复 recovery_b 原始镜像**（首选，验证 SHA-256 与完整 100MiB 大小后）：
    ```sh
+   stat -c %s <outdir>/recovery_b-stock.img   # 应为 104857600（完整 recovery 分区）
    sha256sum <outdir>/recovery_b-stock.img
    fastboot flash recovery_b <outdir>/recovery_b-stock.img
    ```
@@ -765,10 +1000,15 @@ fastboot getvar current-slot                # 应为 b
 
 - **dry-run 优先是硬性门槛**：未通过 §4.2 的 dry-run 真机验证前，不得刷入/运行 write-enabled 镜像，
   也不得再使用 M70 的 `recovery-slot-switch.img`。
-- **未签名/无 AVB**：本镜像 header 为 v4 `kernel_size=0`，无 AVB footer/vbmeta；
-  必须保持 bootloader 解锁且 B 槽 vbmeta `flags=3`（关闭校验），与 TWRP/Denial 流程一致。
+- **100 MiB AVBf/NONE vbmeta（无签名）**：M82 镜像 header 为 v4 `kernel_size=0`，完整
+  104,857,600 字节，末尾带 `AVBf` footer 与 NONE vbmeta（`partition_name=recovery`、固定 salt），
+  与 stock/TWRP/boot 的 footer 约定一致；但 algorithm NONE 无签名/公钥，仍必须保持 bootloader
+  解锁且 B 槽 vbmeta `flags=3`（关闭校验），与 TWRP/Denial 流程一致。M70 旧镜像（323,584 字节、
+  无 AVB footer）疑似因此被 bootloader 拒绝，不得再使用。
 - **持久日志依赖外置 SSD `denial` 分区**：测试前确认 SSD 已插入且 `PARTNAME=denial` 可被内核枚举；
-  SSD 缺失时日志仅输出到控制台，黑屏现场将再次无法回溯。
+  M82 启动时先强制 USB role 为 host 并默认等待最多 10 秒（`slotswitcher.logwait` 可调）；
+  SSD 缺失或未枚举时日志降级 console-only，但 M82 起早期日志同时写 `/dev/kmsg` 与最佳努力
+  `/dev/pmsg0`，且 SSD 打开前的日志缓存会在打开后补写；仍无任何痕迹时按 §0.4 判断 `/init` 是否执行。
 - **GPT+UFS 一致性**：任何 GPT/BLU 写入、回读或回滚验证失败都会停机不重启（`CRITICAL`），
   不会再在状态不确定时自动重启；遇到该状态请保留现场并读取日志。
 - **屏幕可能黑屏**：Denial 内核配置 `# CONFIG_FRAMEBUFFER_CONSOLE is not set`，且面板驱动未初始化时
@@ -782,13 +1022,24 @@ fastboot getvar current-slot                # 应为 b
 
 ## 5. 后续
 
-- [x] M71 核心修复已合并到主分支（tip `ac1d084`）；§0/§4.2/§4.3 中记录的 dry-run/write 镜像
-      SHA-256 已按主分支 `releases/SHA256SUMS` 同步为 `e90ccba7…5dfa7e` / `6a3dbda9…b002a`
-      （`ac1d084` 重建镜像后的最终哈希）。
-- [ ] 评审确认后，按 §4.2 先在真机 `recovery_b` 执行 **dry-run 镜像**测试，读取 SSD 持久日志并确认
+- [x] M71 核心修复已合并到主分支（tip `ac1d084`）；dry-run/write 镜像与文档持续同步。
+- [x] M76 已合并到主分支（tip `818aa96` / 分支提交 `3bc2268`）：两个镜像重建为完整 100 MiB、
+      带 `AVBf` footer + NONE vbmeta（`partition_name=recovery`、固定 salt）；`persist_init()` 强制
+      USB role host 并默认等待 `PARTNAME=denial` 最多 10 秒。
+- [x] M82（分支 `feat/slot-switcher-recovery-early-logging-dia`）：排查 M76 真机仍黑屏且无 SSD 日志
+      的原因（§0.4，离线内核 IKCONFIG 证据 + 启动日志时序分析）；加入 mount 前 `/init` 早期入口
+      标记、静态 `/dev/console`/`/dev/kmsg`/`/dev/null`、阶段/挂载/fb/USB 日志、`/dev/pmsg0` pstore
+      日志与 SSD 打开前日志缓存补写；重建两个镜像（musl 静态 PIE `/init`）并更新 `releases/SHA256SUMS`
+      为 `dbf52465…ec2c27`（dry-run）/`2d63d1a4…0f5041`（write）；离线测试（20 用例 host+arm64、
+      incident 套件、真实 GPT 回放、两镜像 AVB/头/静态校验及确定性）全部通过。
+- [ ] 评审/合并 M82 后，按 §4.2 用新 dry-run 镜像（`dbf52465…ec2c27`）在真机 `recovery_b` 测试：
+      先读 pstore（`/sys/fs/pstore/pmsg-ramoops-*`/`console-ramoops-*`）确认是否出现
+      `=== /init early entry` 与最后 `stage:`；再读 SSD `/var/log/slot-switcher.log`（应含早期缓存行）并确认
       `current-slot`/`boot_lun_enabled` 未变化。
+- [ ] 若 M82 真机仍无任何 `/init` 痕迹：按 §0.4 末段检查实际启动分区/内核、vbmeta flags 与串口/ABL，
+      确认 `recovery_b` ramdisk 与 `boot_b` Denial 内核组合及无签名 AVBf/NONE vbmeta 是否被接受。
 - [ ] 仅当 dry-run 通过后，按 §4.3 执行 write-enabled 镜像测试，记录 GPT/UFS 回读、启动结果与回滚情况。
 - [ ] 真机若显示可用，可检查 fbdev 文本渲染效果；不可用也可接受（不影响切槽）。
 - [ ] 若后续需要跨重启防重复切换的持久闭锁，可在评审后选择专门的持久存储方案（当前有意不写无关分区）。
 - [ ] 若真机发现 bootloader 对 recovery 的 AVB 校验策略与 TWRP 不同，再评估是否需要关闭 vbmeta 或使用
-  匹配密钥签名（本镜像当前为未签名版本）。
+  匹配密钥签名（M82 镜像当前为 AVBf/NONE vbmeta、无签名版本）。

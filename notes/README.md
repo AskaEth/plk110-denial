@@ -68,6 +68,8 @@
 | [`usb-gadget.md`](usb-gadget.md) | USB gadget 预设（`0025`，默认不启动）、configfs 路径、启用/恢复、真机验证 | 2026-12-25 | 当前记录 |
 | [`external-usb-root.md`](external-usb-root.md) | 外置 USB SSD `denial` 分区根文件系统：可行性、内核配置片段、v7.4 extroot 构建、M55 早期 USB host/VBUS 修复 | 2026-12-28 | 当前记录（extroot debug-only 变体） |
 | [`extroot-early-logging.md`](extroot-early-logging.md) | M79 initramfs 早期内核日志：切根前用预打开 `/dev/kmsg`/日志 fd 写 SSD `early-kmsg.log`，`init_boot-extroot-earlylog.img` 构建与 B 槽刷写/回滚 | 2026-12-29 | 当前记录（离线验证通过，待刷 B 槽） |
+| [`extroot-v6-build.md`](extroot-v6-build.md) | M85 extroot debug v6（nodp）离线构建：板级 DTS 禁用 `mdss_dp0`（`0039`）、`boot-debug-extroot-v6-nodp.img` 哈希与可复现性、静态验证 | 2026-12-29 | 当前记录（离线构建） |
+| [`extroot-v6-bringup.md`](extroot-v6-bringup.md) | 2026-12-29 v6-nodp + 自定义 udev probe rootfs 真机 bringup：`msm_drm`/`msmdrmfb` 绑定、Denial OOBE 可用、已验证硬件、剩余问题（颜色映射/开机动画/165 Hz/audio-codec USBSS/DP0 workaround） | 2026-12-29 | 当前记录（真机验证） |
 
 ### 8. Phonewave 离线验证与补丁
 
